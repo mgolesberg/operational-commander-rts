@@ -74,7 +74,7 @@ namespace OCP
             return id;
         }
 
-        public int SpawnTank(float x, float z, int side, SlotArgs[] slots = null)
+        public int SpawnTank(float x, float z, int side, SlotArgs[] slots = null, int inside = 0, int outside = 0, int directArmor = 0)
         {
             int id = tracker.Add(x, z, 0f, 3f);
             var a = new SpawnArgs();
@@ -84,6 +84,9 @@ namespace OCP
             a.side = side;
             a.domain = DirectFireDomain.Vehicle;
             a.hp = 200f;
+            a.internalSpots = inside;
+            a.armorDirect = directArmor;
+            a.externalSpots = outside;
             a.radius = 3f;
             a.topY = 3f;
             a.topSpeed = 8f;
@@ -102,7 +105,7 @@ namespace OCP
         const float Dt = 1f / 30f;
         static int failures;
 
-        public static int Run()
+        public static int Run(string terrainCsv)
         {
             failures = 0;
             ScenarioQueuedLegsRunInOrder();
@@ -110,18 +113,194 @@ namespace OCP
             ScenarioStopClearsQueue();
             ScenarioHoldFire();
             ScenarioIndependentMounts();
+            ScenarioTankCannonTraverse();
             ScenarioMountMovementPenalties();
             ScenarioWeaponProtection();
             ScenarioMortarMobility();
             ScenarioMortarBrowning();
+            ScenarioLocomotionHeight();
+            ScenarioTerrainSpeeds(terrainCsv);
+            ScenarioAccelerationAndBraking(new TerrainSpeedTable(terrainCsv));
             ScenarioMoveArrival();
             ScenarioPriorityMove();
             ScenarioAttackMoveResume();
             ScenarioChaseTargetDeath();
             ScenarioAttackGroundOverride();
             ScenarioIdleAndHide();
+            ScenarioHealthBars();
+            ScenarioTransport();
+            ScenarioTransportDirectFire();
+            ScenarioTransportPenetration();
             Console.WriteLine(failures == 0 ? "UNITCOMMANDS OK" : "UNITCOMMANDS FAIL (" + failures + ")");
             return failures;
+        }
+
+        static void ScenarioTransport()
+        {
+            var sim = new CommandSim();
+            var vehicle = sim.SpawnTank(100f, 100f, 0, inside: 1, outside: 1);
+            var interior = sim.SpawnInf(87f, 100f, 0);
+            var exterior = sim.SpawnInf(86f, 100f, 0);
+            var overflow = sim.SpawnInf(85f, 100f, 0);
+            var enemy = sim.SpawnTank(90f, 120f, 1, outside: 1);
+            sim.book.SetHoldFire(enemy);
+            Check("transport validates board orders",
+                !sim.book.SetBoard(interior, enemy) && !sim.book.SetBoard(vehicle, enemy)
+                && !sim.book.SetBoard(interior, -1), "enemy carrier, non-infantry and invalid target");
+            sim.book.SetBoard(interior, vehicle);
+            // Let the first passenger board from outside the boarding radius.
+            for (var i = 0; i < 240; i++)
+                sim.Tick(Dt);
+            sim.book.SetBoard(exterior, vehicle);
+            sim.book.SetBoard(overflow, vehicle);
+            for (var i = 0; i < 300; i++)
+                sim.Tick(Dt);
+            Check("transport approaches, fills interior first and rejects overflow",
+                sim.book.IsInside(interior) && sim.book.IsRiding(exterior) && !sim.book.IsInside(exterior)
+                && !sim.book.IsRiding(overflow) && sim.book.GetOrder(overflow) == UnitOrder.Idle,
+                "1 interior + 1 exterior, 3 infantry");
+
+            sim.book.SetHoldFire(overflow);
+            sim.firedTotal = 0;
+            sim.book.SetAttackGround(interior, 125f, 110f);
+            sim.book.SetAttackGround(exterior, 125f, 110f);
+            sim.book.SetMove(vehicle, 125f, 100f);
+            for (var i = 0; i < 180; i++)
+                sim.Tick(Dt);
+            TrackedUnit hull, inside, outside;
+            sim.tracker.TryGet(vehicle, out hull);
+            sim.tracker.TryGet(interior, out inside);
+            sim.tracker.TryGet(exterior, out outside);
+            Check("mounted riders follow the hull with no firing",
+                hull.x > 115f && Math.Abs(inside.x - hull.x) < 0.01f
+                && Math.Abs(outside.x - hull.x) <= 2.51f
+                && Math.Abs(sim.book.BaseY(exterior) - sim.book.BaseY(vehicle) - 3f) < 0.01f
+                && sim.firedTotal == 0, "180 ticks, 0 shots");
+            sim.book.ApplyExplosionDamage(interior, 2f, sim.clock);
+            var before = sim.book.HP(exterior);
+            sim.book.ApplyExplosionDamage(exterior, 2f, sim.clock);
+            Check("interior shields blast while exterior takes resolved damage",
+                sim.book.HP(interior) == sim.book.MaxHP(interior) && sim.book.HP(exterior) == before - 2f,
+                "2 HP resolved blast damage");
+            Check("unload clears both seats and returns riders to the ground",
+                sim.book.Unload(vehicle) && !sim.book.IsRiding(interior) && !sim.book.IsRiding(exterior)
+                && sim.book.BaseY(exterior) == 0f && !sim.book.Unload(vehicle),
+                "both seats released, second unload is a no-op");
+            sim.book.SetBoard(interior, vehicle);
+            for (var i = 0; i < 180; i++)
+                sim.Tick(Dt);
+            var reboarded = sim.book.IsInside(interior);
+            sim.book.ApplyExplosionDamage(vehicle, 1000f, sim.clock);
+            sim.Tick(Dt);
+            Check("vehicle loss dismounts surviving riders",
+                reboarded && !sim.book.IsAlive(vehicle) && sim.book.IsAlive(interior)
+                && !sim.book.IsRiding(interior) && sim.book.HP(interior) == 7.5f,
+                "10 HP rider loses 2.5 HP on emergency exit");
+        }
+
+        static void ScenarioTransportDirectFire()
+        {
+            var sim = new CommandSim();
+            var vehicle = sim.SpawnTank(100f, 100f, 0, inside: 1, outside: 1);
+            var interior = sim.SpawnInf(96f, 100f, 0);
+            var exterior = sim.SpawnInf(104f, 100f, 0);
+            sim.book.SetBoard(interior, vehicle);
+            sim.book.SetBoard(exterior, vehicle);
+            sim.Tick(Dt);
+            var gun = new SlotArgs { damage = 30f, period = 1f, maxRange = 50f,
+                traverseHalfRad = (float)Math.PI };
+            var shooter = sim.SpawnTank(120f, 102.5f, 1, new[] { gun });
+            sim.tracker.Move(shooter, 120f, 102.5f, -(float)Math.PI * 0.5f);
+            sim.book.SetChase(shooter, interior);
+            sim.Tick(Dt);
+            Check("direct chase drops an interior target",
+                sim.book.GetOrder(shooter) == UnitOrder.Idle && sim.firedTotal == 0,
+                "one tick, no shot at the interior rider");
+            sim.book.SetChase(shooter, exterior);
+            sim.Tick(Dt);
+            var aimedAtSeatedCenter = false;
+            if (sim.firedTotal == 1)
+            {
+                var shot = sim.book.FiredShots[0];
+                var aimY = shot.oy + shot.dy * (100f - shot.ox) / shot.dx;
+                aimedAtSeatedCenter = Math.Abs(aimY - 3.5f) < 0.01f;
+            }
+            Check("direct fire aims at the center of the one-meter seated profile",
+                aimedAtSeatedCenter, "3 m deck, expected aim height 3.5 m");
+            Check("a single exterior rider hit damages both passenger and hull",
+                sim.firedTotal == 1 && !sim.book.IsAlive(exterior)
+                && sim.book.HP(vehicle) < sim.book.MaxHP(vehicle),
+                "shots=" + sim.firedTotal + ", HP exterior / carrier / interior: "
+                    + sim.book.HP(exterior) + " / " + sim.book.HP(vehicle) + " / " + sim.book.HP(interior));
+        }
+
+        static void ScenarioTransportPenetration()
+        {
+            const int samples = 256;
+            for (var lane = 0; lane < 2; lane++)
+            {
+                var sim = new CommandSim();
+                var hull = sim.SpawnTank(100f, 100f, 0, inside: 2, directArmor: lane == 0 ? 0 : 50);
+                var first = sim.SpawnInf(96f, 100f, 0);
+                var second = sim.SpawnInf(104f, 100f, 0);
+                sim.book.SetBoard(first, hull);
+                sim.book.SetBoard(second, hull);
+                sim.Tick(Dt);
+                var gun = new SlotArgs { damage = 16f, period = Dt / 2f, maxRange = 50f };
+                var shooter = sim.SpawnTank(120f, 100f, 1, new[] { gun });
+                sim.tracker.Move(shooter, 120f, 100f, -(float)Math.PI * 0.5f);
+                sim.book.SetChase(shooter, hull);
+                var firstHits = 0;
+                var secondHits = 0;
+                var transferMatches = true;
+                for (var i = 0; i < samples; i++)
+                {
+                    sim.book.SetHP(hull, 200f);
+                    sim.book.SetHP(first, 10f);
+                    sim.book.SetHP(second, 10f);
+                    sim.Tick(Dt);
+                    var firstLoss = 10f - sim.book.HP(first);
+                    var secondLoss = 10f - sim.book.HP(second);
+                    if (firstLoss > 0f)
+                        firstHits++;
+                    if (secondLoss > 0f)
+                        secondHits++;
+                    if (firstLoss + secondLoss > 0f)
+                        transferMatches &= (firstLoss == 0f || secondLoss == 0f)
+                            && Math.Abs(firstLoss + secondLoss - (200f - sim.book.HP(hull)) * 0.25f) < 0.001f;
+                }
+                var total = firstHits + secondHits;
+                Check(lane == 0 ? "penetrations roll once and can select either interior seat"
+                    : "nonpenetrating chip damage cannot hit occupants",
+                    sim.firedTotal == samples && transferMatches
+                    && (lane == 0 ? total >= 40 && total <= 90 && firstHits > 0 && secondHits > 0 : total == 0),
+                    samples + " shots, rider hits " + firstHits + " / " + secondHits);
+            }
+        }
+
+        static void ScenarioHealthBars()
+        {
+            var modes = new[] { HealthBarMode.InjuredAndHover, HealthBarMode.Always, HealthBarMode.SelectedAndHover };
+            var visibleCases = new[] { 0xFE, 0xFF, 0xFC };
+            var match = true;
+            for (var i = 0; i < modes.Length; i++)
+            {
+                for (var flags = 0; flags < 8; flags++)
+                {
+                    var visible = HealthBars.Visible(modes[i], (flags & 1) != 0,
+                        (flags & 2) != 0, (flags & 4) != 0);
+                    match &= visible == ((visibleCases[i] & (1 << flags)) != 0);
+                }
+            }
+            Check("all health bar modes show selected units", match, "24 visibility cases");
+            Check("health fills clamp at both ends and handle zero maximum",
+                HealthBars.Fraction(-2f, 10f) == 0f && HealthBars.Fraction(12f, 10f) == 1f
+                    && HealthBars.Fraction(1f, 0f) == 0f && HealthBars.Fraction(5f, 10f) == 0.5f,
+                "four fill cases");
+            Check("health colors change at the quarter and half thresholds",
+                HealthBars.ColorIndex(0.25f) == 0 && HealthBars.ColorIndex(0.26f) == 1
+                    && HealthBars.ColorIndex(0.50f) == 1 && HealthBars.ColorIndex(0.51f) == 2,
+                "four threshold cases");
         }
 
         static SlotArgs[] OrderTestWeapon()
@@ -139,6 +318,254 @@ namespace OCP
             if (!sim.tracker.TryGet(id, out unit))
                 throw new InvalidOperationException("Expected unit " + id + " in the tracker");
             return unit;
+        }
+
+        static void ScenarioLocomotionHeight()
+        {
+            var classes = new[]
+            {
+                LocomotionClass.Leg, LocomotionClass.Track, LocomotionClass.Wheeled,
+                LocomotionClass.Walker, LocomotionClass.Hover, LocomotionClass.Unspecified,
+                LocomotionClass.Unspecified
+            };
+            for (var i = 0; i < classes.Length; i++)
+            {
+                var sim = new CommandSim();
+                // Deliberately cross locomotion and combat domain to catch a domain-based branch.
+                var domain = i == 0 || i == 6 ? DirectFireDomain.Vehicle : DirectFireDomain.Infantry;
+                var id = sim.tracker.Add(50.5f, 50.5f, 0f, 0.5f);
+                sim.book.Spawn(id, new SpawnArgs
+                {
+                    x = 50.5f, z = 50.5f, hp = 10f, radius = 0.5f, topY = 2f,
+                    domain = domain, locomotion = classes[i]
+                });
+                sim.map.FillRect(48, 48, 52, 52, TerrainType.Open, 3);
+                sim.Tick(Dt);
+                var expected = i == 0 || i == 5 ? Dt : 3f;
+                var actual = sim.book.BaseY(id);
+                Check("height follows " + classes[i] + " locomotion (" + domain + ")",
+                    Math.Abs(actual - expected) < 0.0001f, actual.ToString("F4") + "m");
+            }
+        }
+
+        static void ScenarioTerrainSpeeds(string csv)
+        {
+            var table = new TerrainSpeedTable(csv);
+            var rows = csv.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            Console.WriteLine("Terrain speed matrix (measured fraction of flat-ground maximum)");
+            Console.WriteLine("| Ground | Vegetation | Soil | Moisture | Leg | Track | Wheeled | Walker |");
+            Console.WriteLine("| --- | --- | --- | --- | ---: | ---: | ---: | ---: |");
+            var wetRows = new List<string>();
+            var cells = 0;
+            var maxError = 0f;
+            for (var r = 1; r < rows.Length; r++)
+            {
+                var row = rows[r].Split(',');
+                var ground = (TerrainType)Enum.Parse(typeof(TerrainType), row[0]);
+                var vegetation = row[1] == "VegLight" ? VegLevel.Light
+                    : row[1] == "VegThick" ? VegLevel.Thick : VegLevel.None;
+                var map = new MapData(30, 30);
+                for (var z = 0; z < 30; z++)
+                {
+                    for (var x = 0; x < 30; x++)
+                    {
+                        map.SetCell(x, z, ground, 0, row[2] == "Soft", row[3] == "Wet");
+                        map.SetOverlays(x, z, ground == TerrainType.Rough, vegetation, false);
+                    }
+                }
+                var values = new string[5];
+                for (var c = 0; c < values.Length; c++)
+                {
+                    const float startX = 5.5f;
+                    const float topSpeed = 10f;
+                    var tracker = new UnitTracker(1, 0f, 0f, 10f, 3, 3);
+                    var flow = new FlowField(0f, 0f, 10f, 3, 3);
+                    var book = new OrderBook(1, map, tracker, flow, 1234u, null, table);
+                    var id = SpawnTerrainProbe(book, tracker, (LocomotionClass)(c + 1), startX, 5.5f, topSpeed);
+                    book.SetMove(id, 13.5f, 5.5f);
+                    book.Tick(Dt, Dt);
+                    TrackedUnit pose;
+                    tracker.TryGet(id, out pose);
+                    var measured = (pose.x - startX) / (topSpeed * Dt);
+                    values[c] = measured.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                    var expected = float.Parse(row[4 + c], System.Globalization.CultureInfo.InvariantCulture);
+                    maxError = Math.Max(maxError, Math.Abs(measured - expected));
+                    cells++;
+                }
+                var line = "| " + string.Join(" | ", row, 0, 4) + " | " + string.Join(" | ", values, 0, 4) + " |";
+                if (row[3] == "Wet")
+                    wetRows.Add(line);
+                else
+                    Console.WriteLine(line);
+            }
+            foreach (var line in wetRows)
+                Console.WriteLine(line);
+            Console.WriteLine("Hover speed: 70% in VegDense (VegThick), 100% on other passable terrain.");
+            Check("all 155 locomotion and terrain pairs match authored speed factors",
+                cells == 155 && maxError < 0.0001f, "max error " + maxError.ToString("G4"));
+
+            var demoMap = new MapData(200, 200);
+            MapPresets.PaintDemo(demoMap);
+            var demoTracker = new UnitTracker(2, 0f, 0f, 10f, 20, 20);
+            var demo = new OrderBook(2, demoMap, demoTracker, new FlowField(0f, 0f, 10f, 20, 20),
+                1234u, null, table);
+            var arrival = new int[2];
+            var factors = new[] { 1f, 0.64f };
+            for (var lane = 0; lane < 2; lane++)
+            {
+                var z = MapPresets.SpeedLaneZ(lane);
+                var yaw = MathF.PI / 2f;
+                var id = demoTracker.Add(MapPresets.SpeedLaneStartX, z, yaw, 1f);
+                demo.Spawn(id, new SpawnArgs
+                {
+                    x = MapPresets.SpeedLaneStartX, z = z, yaw = yaw, hp = 48f, radius = 1f, topY = 2f,
+                    domain = DirectFireDomain.Vehicle, locomotion = LocomotionClass.Wheeled,
+                    topSpeed = 28f, forwardAcceleration = 10f, braking = 70f,
+                    turnRadius = 8f, rotRadS = MathF.PI / 3f
+                });
+                demo.SetMove(id, MapPresets.SpeedLaneEndX, z);
+            }
+            for (var tick = 1; tick <= 300; tick++)
+            {
+                demo.Tick(Dt, tick * Dt);
+                for (var lane = 0; lane < 2; lane++)
+                    if (arrival[lane] == 0 && demo.GetOrder(lane) == UnitOrder.Idle)
+                        arrival[lane] = tick;
+            }
+            for (var lane = 0; lane < 2; lane++)
+            {
+                var cap = 28f * factors[lane];
+                var distance = 60f - OrderBook.ArrivalM * 0.75f;
+                var expected = distance / cap + cap / (2f * 10f * factors[lane]) + cap / (2f * 70f);
+                Check(lane == 0 ? "road lane Move arrival" : "rough lane Move arrival",
+                    arrival[lane] > 0 && Math.Abs(arrival[lane] * Dt - expected) <= 0.15f,
+                    arrival[lane] + " ticks");
+            }
+
+            var barrierMap = new MapData(30, 30);
+            var barrierTracker = new UnitTracker(1, 0f, 0f, 10f, 3, 3);
+            barrierMap.FillRect(8, 0, 8, 29, TerrainType.WaterDeep, 0);
+            var barrierBook = new OrderBook(1, barrierMap, barrierTracker,
+                new FlowField(0f, 0f, 10f, 3, 3), 1234u, null, table);
+            var probe = SpawnTerrainProbe(barrierBook, barrierTracker, LocomotionClass.Hover, 5.5f, 5.5f, 150f);
+            barrierBook.SetMove(probe, 15.5f, 5.5f);
+            barrierBook.Tick(Dt, Dt);
+            TrackedUnit blocked;
+            barrierTracker.TryGet(probe, out blocked);
+            Check("a single large Move step cannot cross a one-cell deep-water barrier",
+                blocked.x < 8f, "x=" + blocked.x.ToString("F2"));
+            barrierMap.SetCell(8, 5, TerrainType.Water1m, 0);
+            barrierBook.Tick(Dt, 2f * Dt);
+            barrierTracker.TryGet(probe, out blocked);
+            Check("shallow water admits the same Move step", blocked.x > 9f, "x=" + blocked.x.ToString("F2"));
+        }
+
+        static int SpawnTerrainProbe(OrderBook book, UnitTracker tracker, LocomotionClass locomotion,
+            float x, float z, float topSpeed)
+        {
+            var yaw = MathF.PI / 2f;
+            var id = tracker.Add(x, z, yaw, 0.5f);
+            book.Spawn(id, new SpawnArgs
+            {
+                x = x, z = z, yaw = yaw, hp = 10f, radius = 0.5f, topY = 2f,
+                locomotion = locomotion, topSpeed = topSpeed, rotRadS = 10f
+            });
+            return id;
+        }
+
+        static void ScenarioAccelerationAndBraking(TerrainSpeedTable terrainSpeeds)
+        {
+            var names = new[] { "Infantry sprint", "Pulsar Buggy", "Iron Curtain Tank", "Mortar carrier" };
+            // The infantry probe starts its stop at the worst-case sprint speed.
+            var caps = new[] { 3.34f, 28f, 16.67f, 21f };
+            var rates = new[] { 1f, 10f, 1.11f, 2.25f };
+            var brakes = new[] { 8f, 70f, 35f, 48f };
+            var budgets = new[] { 1f, 6f, 4.25f, 5f };
+            for (var i = 0; i < caps.Length; i++)
+            {
+                var sim = new CommandSim();
+                var args = new SpawnArgs
+                {
+                    x = 30.5f, z = 50.5f, yaw = MathF.PI / 2f, hp = 10f, radius = 0.5f,
+                    locomotion = i == 0 ? LocomotionClass.Leg : LocomotionClass.Track,
+                    topSpeed = caps[i], forwardAcceleration = rates[i], braking = brakes[i], rotRadS = 10f
+                };
+                var id = sim.tracker.Add(args.x, args.z, args.yaw, args.radius);
+                sim.book.Spawn(id, args);
+                sim.book.SetMove(id, 380.5f, args.z);
+                var warmup = (int)Math.Ceiling((caps[i] / rates[i] + 0.5f) / Dt);
+                for (var tick = 0; tick < warmup; tick++)
+                    sim.Tick(Dt);
+                var before = Pose(sim, id).x;
+                sim.Tick(Dt);
+                var atSpeed = Pose(sim, id).x;
+                sim.book.Stop(id);
+                for (var tick = 0; tick < 30; tick++)
+                    sim.Tick(Dt);
+                var distance = Pose(sim, id).x - atSpeed;
+                var expected = caps[i] * caps[i] / (2f * brakes[i]);
+                Check(names[i] + " stops within its budget",
+                    Math.Abs((atSpeed - before) / Dt - caps[i]) < 0.01f
+                        && Math.Abs(distance - expected) < 0.01f && distance <= budgets[i],
+                    distance.ToString("F3") + " m");
+            }
+
+            var map = new MapData(200, 40);
+            var tracker = new UnitTracker(1, 0f, 0f, 10f, 20, 4);
+            var flow = new FlowField(0f, 0f, 10f, 20, 4);
+            var book = new OrderBook(1, map, tracker, flow, 1234u, null, terrainSpeeds);
+            var vehicle = new SpawnArgs
+            {
+                x = 20.5f, z = 15.5f, yaw = MathF.PI / 2f, hp = 50f, radius = 1f,
+                topSpeed = 10f, reverseSpeed = 4f, reverseMoveDistance = 15f,
+                forwardAcceleration = 10f, reverseAcceleration = 4f, braking = 20f,
+                rotRadS = 1f, locomotion = LocomotionClass.Wheeled
+            };
+            var car = tracker.Add(vehicle.x, vehicle.z, vehicle.yaw, vehicle.radius);
+            map.SetCell(20, 15, TerrainType.Rough, 0);
+            book.Spawn(car, vehicle);
+            book.SetMove(car, 100.5f, vehicle.z);
+            book.Tick(Dt, Dt);
+            TrackedUnit position;
+            tracker.TryGet(car, out position);
+            Check("rough-terrain launch scales forward acceleration",
+                Math.Abs(position.x - vehicle.x - 0.5f * 6.4f * Dt * Dt) < 0.00001f,
+                (position.x - vehicle.x).ToString("F6") + " m");
+            for (var tick = 2; tick <= 90; tick++)
+                book.Tick(Dt, tick * Dt);
+
+            tracker.TryGet(car, out position);
+            var roughStart = position.x;
+            map.SetCell((int)roughStart, 15, TerrainType.Rough, 0);
+            book.Tick(Dt, 91 * Dt);
+            tracker.TryGet(car, out position);
+            Check("entering rough ground brakes instead of jumping to the cap",
+                Math.Abs((position.x - roughStart) - (10f * Dt - 10f * Dt * Dt)) < 0.0001f,
+                (position.x - roughStart).ToString("F6") + " m");
+            map.SetCell((int)roughStart, 15, TerrainType.Even, 0);
+
+            var reverseStart = position.x;
+            var destination = reverseStart - 8f;
+            book.SetMove(car, destination, vehicle.z);
+            book.Tick(Dt, 92 * Dt);
+            tracker.TryGet(car, out position);
+            var firstReverseTick = position.x;
+            var turned = false;
+            var previous = firstReverseTick;
+            var peak = previous;
+            for (var tick = 93; tick <= 300 && book.GetOrder(car) != UnitOrder.Idle; tick++)
+            {
+                book.Tick(Dt, tick * Dt);
+                tracker.TryGet(car, out position);
+                peak = Math.Max(peak, position.x);
+                turned |= position.x < previous;
+                previous = position.x;
+            }
+            Check("reverse brakes to zero before backing up and stops inside the arrival radius",
+                firstReverseTick > reverseStart && turned && peak - reverseStart < 2.6f
+                    && Math.Abs(position.x - destination) <= OrderBook.ArrivalM
+                    && book.GetOrder(car) == UnitOrder.Idle,
+                "braking travel " + (peak - reverseStart).ToString("F3") + " m");
         }
 
         static void ScenarioMoveArrival()
@@ -334,6 +761,42 @@ namespace OCP
                 failures++;
         }
 
+        static void ScenarioTankCannonTraverse()
+        {
+            foreach (var bearing in new[] { -1f, 1f })
+            {
+                var sim = new CommandSim();
+                const float x = 150.5f;
+                const float z = 150.5f;
+                var id = sim.tracker.Add(x, z, 0f, 3f);
+                sim.book.Spawn(id, new SpawnArgs
+                {
+                    x = x, z = z, hp = 180f, radius = 3f, topY = 3f,
+                    domain = DirectFireDomain.Vehicle, locomotion = LocomotionClass.Track,
+                    rotRadS = 0f,
+                    slots = new[] { new SlotArgs
+                    {
+                        damage = 132f, period = 8f, maxRange = 4000f,
+                        traverseHalfRad = MathF.PI, traverseRadS = MathF.PI / 6f
+                    } }
+                });
+                sim.book.SetAttackGround(id, x + bearing * 50f, z);
+                var firedAt = 0f;
+                for (var i = 0; i < 110 && firedAt == 0f; i++)
+                {
+                    sim.Tick(Dt);
+                    if (sim.book.FiredShots.Count > 0)
+                        firedAt = sim.clock;
+                }
+                var hullYaw = Pose(sim, id).yaw;
+                var turretYaw = sim.book.VisualMountYaw(id, 0, hullYaw);
+                Check("tank cannon traverses " + (bearing < 0f ? "left" : "right") + " without hull rotation",
+                    firedAt >= 2.93f && firedAt <= 3.01f && Math.Abs(hullYaw) < 0.0001f
+                        && Math.Abs(turretYaw - bearing * MathF.PI / 2f) <= OrderBook.AimEpsilonRad,
+                    "first fire " + firedAt.ToString("F2") + "s, turret yaw " + turretYaw.ToString("F3"));
+            }
+        }
+
         static void ScenarioIndependentMounts()
         {
             var sim = new CommandSim();
@@ -348,14 +811,29 @@ namespace OCP
             var id = sim.SpawnTank(50.5f, 50.5f, 0, new[] { fixedGun, browning });
             sim.book.SetAttackGround(id, 50.5f, 70.5f);
             var sawSecondaryOnly = false;
+            var sawIndependentVisualAim = false;
             for (var i = 0; i < 35; i++)
             {
                 sim.Tick(Dt);
                 var shots = sim.book.FiredShots;
                 if (shots.Count == 1 && shots[0].damage == browning.damage)
+                {
                     sawSecondaryOnly = true;
+                    var pose = Pose(sim, id);
+                    var hullTurn = pose.yaw + 0.6f;
+                    var primaryYaw = sim.book.VisualMountYaw(id, 0, hullTurn);
+                    var secondaryYaw = sim.book.VisualMountYaw(id, 1, pose.yaw);
+                    var secondaryAfterHullTurn = sim.book.VisualMountYaw(id, 1, hullTurn);
+                    var targetYaw = MathF.Atan2(50.5f - pose.x, 70.5f - pose.z);
+                    sawIndependentVisualAim |= Math.Abs(primaryYaw - hullTurn) < 0.0001f
+                        && Math.Abs(secondaryYaw - targetYaw) < 0.15f
+                        && Math.Abs(secondaryAfterHullTurn - secondaryYaw) < 0.0001f;
+                }
             }
             Check("secondary mount fires before fixed primary aligns", sawSecondaryOnly, "independent slot traverse");
+            Check("visual mount yaw exposes independent aim while fixed mount tracks hull",
+                sawIndependentVisualAim,
+                "fixed mount follows hull turns while a full-traverse mount retains world bearing");
 
             sim = new CommandSim();
             fixedGun.limitElevation = true;

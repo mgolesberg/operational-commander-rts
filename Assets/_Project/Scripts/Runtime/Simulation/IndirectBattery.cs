@@ -80,7 +80,7 @@ namespace OCP
                 return false;
             var weapon = mount.weapon;
             origin = new Vector3(shooter.x, orders.BaseY(id) + units[id].def.heightM, shooter.z);
-            var visible = target >= 0 && orders.IsAlive(target);
+            var visible = target >= 0 && orders.IsAlive(target) && !orders.IsInside(target);
             if (visible && tracker.TryGet(target, out var tracked))
             {
                 point = new Vector3(tracked.x, orders.BaseY(target), tracked.z);
@@ -130,7 +130,7 @@ namespace OCP
 
             for (var id = 0; id < units.Length; id++)
             {
-                if (units[id] == null || !orders.IsAlive(id))
+                if (units[id] == null || !orders.IsAlive(id) || orders.IsRiding(id))
                     continue;
                 var order = orders.GetOrderState(id);
                 var target = order.order == UnitOrder.Chase ? order.targetId : -1;
@@ -190,12 +190,12 @@ namespace OCP
             for (var i = 0; i < count; i++)
             {
                 var id = candidates[i];
-                if (!orders.IsAlive(id) || !tracker.TryGet(id, out var target))
+                if (!orders.IsAlive(id) || orders.IsInside(id) || !tracker.TryGet(id, out var target))
                     continue;
                 var def = units[id].def;
                 var point = new Vector3(target.x, orders.BaseY(id), target.z);
                 var distance = IndirectTrajectory.PlanarRange(burst, point);
-                var exposure = distance <= weapon.craterRadiusM
+                var exposure = orders.IsExteriorRider(id) || distance <= weapon.craterRadiusM
                     ? new ExplosionExposure { blast = 1f, fragments = 1f }
                     : ExplosionExposure.Sample(map, burst.x, burst.y, burst.z, point.x, point.y, point.z,
                         def.heightM, def.widthM, def.lengthM, Mathf.Sin(target.yaw), Mathf.Cos(target.yaw),

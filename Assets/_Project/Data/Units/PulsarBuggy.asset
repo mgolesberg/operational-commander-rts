@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: motorized
   specializedClass: light
+  prototypeVehicleShape: 2
   health: 48
   directArmor: 4
   blastArmor: 4
@@ -25,12 +26,13 @@ MonoBehaviour:
   widthM: 3
   heightM: 3
   sizeClass: small
-  movementClass: wheel
+  locomotionClass: 3
   topSpeedForwardMS: 28
   cruiseSpeedMS: 28
   accelerationForwardMS2: 10
   topSpeedReverseMS: 20
   accelerationReverseMS2: 8
+  brakingMS2: 70
   turnRadiusM: 8
   rotationDegS: 60
   visionDegRight: 0

@@ -39,8 +39,12 @@ namespace OCP
         public static int SubmeshAt(MapData map, int x, int z)
         {
             var terrain = map.TerrainAt(x, z);
-            if (terrain != TerrainType.Open)
-                return (int)terrain;
+            if (terrain == TerrainType.Road)
+                return 1;
+            if (terrain == TerrainType.Impassable || terrain == TerrainType.WaterDeep)
+                return 2;
+            if (terrain == TerrainType.Water1m)
+                return 0;
 
             var veg = map.VegAt(x, z);
             var rough = map.IsRough(x, z);

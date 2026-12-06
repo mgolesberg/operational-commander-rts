@@ -73,7 +73,7 @@ namespace OCP
                     PlayerColorButton(color);
             }
             GUILayout.Label("Health bars");
-            HealthBarModeButton("Injured + Hover", HealthBarMode.InjuredAndHover);
+            HealthBarModeButton("Injured + Selected + Hover", HealthBarMode.InjuredAndHover);
             HealthBarModeButton("Always", HealthBarMode.Always);
             HealthBarModeButton("Selected + Hover", HealthBarMode.SelectedAndHover);
             if (GUILayout.Button("Close"))

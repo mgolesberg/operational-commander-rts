@@ -1,21 +1,31 @@
 namespace OCP
 {
-    // Health bar visibility truth table. Pure C# so the modes are
-    // verifiable outside Unity; Unit.cs evaluates this every frame.
+    public enum HealthBarMode
+    {
+        InjuredAndHover,
+        Always,
+        SelectedAndHover
+    }
+
     public static class HealthBars
     {
         public static bool Visible(
             HealthBarMode mode, bool injured, bool hovered, bool selected)
         {
-            switch (mode)
-            {
-                case HealthBarMode.Always:
-                    return true;
-                case HealthBarMode.SelectedAndHover:
-                    return selected || hovered;
-                default: // InjuredAndHover
-                    return injured || hovered;
-            }
+            return selected || hovered || mode == HealthBarMode.Always
+                || (mode == HealthBarMode.InjuredAndHover && injured);
+        }
+
+        public static float Fraction(float health, float maximum)
+        {
+            return maximum > 0f ? System.Math.Max(0f, System.Math.Min(1f, health / maximum)) : 0f;
+        }
+
+        public static int ColorIndex(float fraction)
+        {
+            if (fraction > 0.5f)
+                return 2;
+            return fraction > 0.25f ? 1 : 0;
         }
     }
 }

@@ -5,27 +5,28 @@
 // cliffs render as stepped skirts. Out-of-bounds reads as Impassable so
 // units stay in.
 //
-// Terrain byte is a bitmask: bits 0-1 exclusive base (open/road/
-// impassable), bit 2 rough, bits 3-4 vegetation (none/light/thick),
-// bit 5 tracks. Rough and vegetation freely combine; road and open
-// never overlap anything else. Wrecks are NOT tracked: a hull is just
-// raised elevation until something digs through it.
+// Terrain byte: bits 0-2 ground category, 3-4 vegetation, 5 tracks,
+// 6 soft soil, 7 wet ground. Only even/rough ground carries vegetation.
 using System;
 
 namespace OCP
 {
-    public enum TerrainType : byte { Open, Road, Impassable }
+    public enum TerrainType : byte { Even = 0, Open = Even, Road, Impassable, Rough, Water1m, WaterDeep }
 
     public enum VegLevel : byte { None, Light, Thick }
 
     public sealed class MapData
     {
-        public const byte BaseMask = 0x03;
-        public const byte RoughFlag = 0x04;
+        public const byte BaseMask = 0x07;
         public const byte VegLightFlag = 0x08;
         public const byte VegThickFlag = 0x10;
         public const byte VegMask = 0x18;
         public const byte TracksFlag = 0x20;
+        const byte SoftFlag = 0x40;
+        const byte WetFlag = 0x80;
+        internal const int ImpassableProfile = 28;
+        internal const int DeepWaterProfile = 30;
+        internal const int SpeedProfileCount = 31;
 
         public readonly int width;
         public readonly int height;
@@ -80,9 +81,75 @@ namespace OCP
 
         public bool IsRough(int x, int z)
         {
+            return TerrainAt(x, z) == TerrainType.Rough;
+        }
+
+        public bool IsPassable(int x, int z)
+        {
+            var ground = TerrainAt(x, z);
+            return ground != TerrainType.Impassable && ground != TerrainType.WaterDeep;
+        }
+
+        public int SpeedProfileAt(int x, int z)
+        {
             if (!InBounds(x, z))
-                return false;
-            return (terrain[z * width + x] & RoughFlag) != 0;
+                return ImpassableProfile;
+            var cell = terrain[z * width + x];
+            return SpeedProfileIndex((TerrainType)(cell & BaseMask), (VegLevel)((cell & VegMask) >> 3),
+                (cell & SoftFlag) != 0, (cell & WetFlag) != 0);
+        }
+
+        internal static int SpeedProfileIndex(TerrainType ground, VegLevel vegetation, bool soft, bool wet)
+        {
+            var condition = (soft ? 2 : 0) + (wet ? 1 : 0);
+            switch (ground)
+            {
+                case TerrainType.Even: return (int)vegetation * 4 + condition;
+                case TerrainType.Rough: return 12 + (int)vegetation * 4 + condition;
+                case TerrainType.Road: return 24 + condition;
+                case TerrainType.Impassable: return ImpassableProfile;
+                case TerrainType.Water1m: return 29;
+                case TerrainType.WaterDeep: return DeepWaterProfile;
+                default: throw new ArgumentOutOfRangeException("ground");
+            }
+        }
+
+        // Walk the cells the movement segment crosses, including thin barriers
+        // that the coarse flow field does not represent.
+        public bool CanTraverse(float fromX, float fromZ, float toX, float toZ)
+        {
+            var x = (int)fromX;
+            var z = (int)fromZ;
+            var endX = (int)toX;
+            var endZ = (int)toZ;
+            if (x == endX && z == endZ)
+                return IsPassable(x, z);
+            var stepX = Math.Sign(endX - x);
+            var stepZ = Math.Sign(endZ - z);
+            var strideX = stepX == 0 ? float.PositiveInfinity : 1f / Math.Abs(toX - fromX);
+            var strideZ = stepZ == 0 ? float.PositiveInfinity : 1f / Math.Abs(toZ - fromZ);
+            var nextX = stepX == 0 ? strideX : Math.Abs((stepX > 0 ? x + 1 : x) - fromX) * strideX;
+            var nextZ = stepZ == 0 ? strideZ : Math.Abs((stepZ > 0 ? z + 1 : z) - fromZ) * strideZ;
+            while (x != endX || z != endZ)
+            {
+                var crossesX = nextX <= nextZ;
+                var crossesZ = nextZ <= nextX;
+                if (crossesX && crossesZ && (!IsPassable(x + stepX, z) || !IsPassable(x, z + stepZ)))
+                    return false;
+                if (crossesX)
+                {
+                    x += stepX;
+                    nextX = x == endX ? float.PositiveInfinity : nextX + strideX;
+                }
+                if (crossesZ)
+                {
+                    z += stepZ;
+                    nextZ = z == endZ ? float.PositiveInfinity : nextZ + strideZ;
+                }
+                if (!IsPassable(x, z))
+                    return false;
+            }
+            return true;
         }
 
         public VegLevel VegAt(int x, int z)
@@ -105,12 +172,15 @@ namespace OCP
         }
 
         // Sets base + height and clears overlays (repaint semantics).
-        public void SetCell(int x, int z, TerrainType terrain, short height)
+        public void SetCell(int x, int z, TerrainType terrain, short height,
+            bool soft = false, bool wet = false)
         {
             if (!InBounds(x, z))
                 return;
             var i = z * width + x;
             this.terrain[i] = (byte)terrain;
+            if (terrain == TerrainType.Even || terrain == TerrainType.Rough || terrain == TerrainType.Road)
+                this.terrain[i] |= (byte)((soft ? SoftFlag : 0) | (wet ? WetFlag : 0));
             elevation[i] = height;
             if (height > maxElevation)
                 maxElevation = height;
@@ -121,9 +191,11 @@ namespace OCP
             if (!InBounds(x, z))
                 return;
             var i = z * width + x;
-            var b = (byte)(terrain[i] & BaseMask);
-            if (rough)
-                b |= RoughFlag;
+            var ground = TerrainAt(x, z);
+            if (ground != TerrainType.Even && ground != TerrainType.Rough)
+                return;
+            var b = (byte)((terrain[i] & (SoftFlag | WetFlag))
+                | (byte)(rough ? TerrainType.Rough : TerrainType.Even));
             if (veg == VegLevel.Light)
                 b |= VegLightFlag;
             else if (veg == VegLevel.Thick)
@@ -184,6 +256,8 @@ namespace OCP
             {
                 case TerrainType.Open:
                 case TerrainType.Road:
+                case TerrainType.Rough:
+                case TerrainType.Water1m:
                     return 1f;
                 default:
                     return float.PositiveInfinity;
@@ -297,7 +371,9 @@ namespace OCP
                     var t = 1f - (d / radius) * (d / radius);
                     var i = z * width + x;
                     elevation[i] = (short)Math.Round(elevation[i] - depth * t);
-                    terrain[i] = (byte)((terrain[i] & BaseMask) | RoughFlag);
+                    var ground = (TerrainType)(terrain[i] & BaseMask);
+                    if (ground == TerrainType.Even || ground == TerrainType.Rough || ground == TerrainType.Road)
+                        terrain[i] = (byte)((terrain[i] & (SoftFlag | WetFlag)) | (byte)TerrainType.Rough);
                 }
             }
         }
@@ -333,7 +409,7 @@ namespace OCP
                 var nx = bx + px * off;
                 var nz = bz + pz * off;
                 if (off != 0f && (!InBounds((int)nx, (int)nz)
-                    || TerrainAt((int)nx, (int)nz) == TerrainType.Impassable))
+                    || !IsPassable((int)nx, (int)nz)))
                 {
                     nx = bx;
                     nz = bz;
@@ -359,7 +435,7 @@ namespace OCP
             {
                 var x = (int)(x0 + dx * s / steps);
                 var z = (int)(z0 + dz * s / steps);
-                if (!InBounds(x, z))
+                if (!IsPassable(x, z))
                     continue;
                 if (!cut.Add(z * width + x))
                     continue;
@@ -401,7 +477,7 @@ namespace OCP
             if (HeightAt(x, nz) <= -1)
                 return;
             var t = TerrainAt(x, nz);
-            if (t == TerrainType.Impassable)
+            if (!IsPassable(x, nz))
                 return;
             SetCell(x, nz, t, -1);
         }
@@ -451,7 +527,8 @@ namespace OCP
                     var ddz = (z + 0.5f) - cz;
                     if (ddx * ddx + ddz * ddz > halfWidth * halfWidth)
                         continue;
-                    if (TerrainAt(x, z) != TerrainType.Open)
+                    var ground = TerrainAt(x, z);
+                    if (ground != TerrainType.Even && ground != TerrainType.Rough)
                         continue;
                     if (VegAt(x, z) == VegLevel.Thick)
                         continue;

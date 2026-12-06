@@ -21,8 +21,8 @@ MonoBehaviour:
   accuracy1m2At500M: 0.5
   mountSpot: top_center
   mountDirectionDeg: 0
-  freeTraverseDeg: 0
-  freeTraverseDegS: 0
+  freeTraverseDeg: 360
+  freeTraverseDegS: 30
   minElevationDeg: 0
   maxElevationDeg: 180
   verticalDegS: 180

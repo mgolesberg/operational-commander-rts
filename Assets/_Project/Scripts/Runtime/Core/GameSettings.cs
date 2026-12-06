@@ -22,13 +22,6 @@ namespace OCP
         White
     }
 
-    public enum HealthBarMode
-    {
-        InjuredAndHover,
-        Always,
-        SelectedAndHover
-    }
-
     public static class GameSettings
     {
         public const string TracerModeKey = "ocp.tracer_mode";

@@ -34,13 +34,34 @@ namespace OCP
         public string sizeClass;
 
         [Header("Movement")]
-        [Tooltip("Note key: movement_class (e.g. foot)")]
-        public string movementClass;
+        [Tooltip("Note key: movement_class")]
+        public LocomotionClass locomotionClass;
+        [SerializeField, HideInInspector] private string movementClass;
+
+        public LocomotionClass Locomotion
+        {
+            get
+            {
+                if (locomotionClass != LocomotionClass.Unspecified)
+                    return locomotionClass;
+                switch (movementClass)
+                {
+                    case "foot": return LocomotionClass.Leg;
+                    case "track": return LocomotionClass.Track;
+                    case "wheel": return LocomotionClass.Wheeled;
+                    case "walker": return LocomotionClass.Walker;
+                    case "hover": return LocomotionClass.Hover;
+                    default: return LocomotionClass.Unspecified;
+                }
+            }
+        }
         [Tooltip("m/s")] public float topSpeedForwardMS = 1f;
         [Tooltip("m/s")] public float cruiseSpeedMS = 1f;
         [Tooltip("m/s^2")] public float accelerationForwardMS2 = 1f;
         [Tooltip("m/s")] public float topSpeedReverseMS = 1f;
         [Tooltip("m/s^2")] public float accelerationReverseMS2 = 1f;
+        [Tooltip("m/s^2 in both directions, independent of terrain. Zero uses immediate braking.")]
+        [Min(0f)] public float brakingMS2;
         [Tooltip("Meters, 0 = turn in place")] public float turnRadiusM;
         [Tooltip("Degrees/second")] public float rotationDegS = 1f;
         [Tooltip("Maximum short rearward move distance in meters. Zero disables automatic reverse.")]
@@ -60,6 +81,14 @@ namespace OCP
         public string wings;
         public string internalSpots;
         public string externalSpots;
+
+        public int InternalCapacity => ReadCapacity(internalSpots);
+        public int ExternalCapacity => ReadCapacity(externalSpots);
+
+        static int ReadCapacity(string spots)
+        {
+            return int.TryParse(spots, out var capacity) && capacity > 0 ? capacity : 0;
+        }
         public string carryValue;
 
         [Header("Loadout (up to 3 weapon slots per template)")]
@@ -85,6 +114,8 @@ namespace OCP
         public List<VisionWindow> vision = new List<VisionWindow>();
 
         [Header("Art (billboard plates)")]
+        [Tooltip("Optional prototype shape for 3D test views.")]
+        public PrototypeVehicleShape prototypeVehicleShape;
         [Tooltip("Front view; sized from length/height")]
         public Texture2D billboard;
         [Tooltip("Rear view when facing away from the camera; null reuses front")]

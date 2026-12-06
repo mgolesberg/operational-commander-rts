@@ -20,6 +20,7 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: armor
+  prototypeVehicleShape: 1
   health: 180
   directArmor: 14
   blastArmor: 40
@@ -27,12 +28,13 @@ MonoBehaviour:
   widthM: 7
   heightM: 3
   sizeClass: medium
-  movementClass: track
+  locomotionClass: 2
   topSpeedForwardMS: 16.67
   cruiseSpeedMS: 12
   accelerationForwardMS2: 1.11
   topSpeedReverseMS: 3
   accelerationReverseMS2: 1
+  brakingMS2: 35
   turnRadiusM: 3
   rotationDegS: 36
   visionDegRight: 1
@@ -54,8 +56,8 @@ MonoBehaviour:
   directMounts:
   - mountSpot: top_center
     mountDirectionDeg: 0
-    freeTraverseDeg: 0
-    freeTraverseDegS: 0
+    freeTraverseDeg: 360
+    freeTraverseDegS: 30
     minElevationDeg: 0
     maxElevationDeg: 180
     verticalDegS: 180

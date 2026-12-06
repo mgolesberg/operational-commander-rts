@@ -25,12 +25,13 @@ MonoBehaviour:
   widthM: 1
   heightM: 2
   sizeClass: micro
-  movementClass: foot
+  locomotionClass: 1
   topSpeedForwardMS: 1.67
   cruiseSpeedMS: 1.67
   accelerationForwardMS2: 1
   topSpeedReverseMS: 0.8
   accelerationReverseMS2: 1
+  brakingMS2: 8
   turnRadiusM: 0
   rotationDegS: 120
   visionDegRight: 1

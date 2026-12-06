@@ -19,7 +19,7 @@ namespace OCP
 {
     public enum UnitOrder : byte
     {
-        Idle, Hide, Move, PriorityMove, AttackMove, Chase, AttackGround, HoldFire
+        Idle, Hide, Move, PriorityMove, AttackMove, Chase, AttackGround, HoldFire, Board
     }
     // No Stop state: Stop() issues Idle (confirmed design).
 
@@ -54,8 +54,19 @@ namespace OCP
         public bool avoidInfantry;
     }
 
+    public enum LocomotionClass
+    {
+        Unspecified = 0,
+        Leg = 1,
+        Track = 2,
+        Wheeled = 3,
+        Walker = 4,
+        Hover = 5
+    }
+
     public struct SpawnArgs
     {
+        public LocomotionClass locomotion;
         public float x;
         public float z;
         public float yaw;
@@ -66,6 +77,9 @@ namespace OCP
         public float topY;
         public float topSpeed;
         public float reverseSpeed;
+        public float forwardAcceleration;
+        public float reverseAcceleration;
+        public float braking;
         public float reverseMoveDistance;
         public float rotRadS;
         public float turnRadius;
@@ -76,6 +90,8 @@ namespace OCP
         public int resistedWeaponId;
         public float damageReduction;
         public float indirectRange;
+        public int internalSpots;
+        public int externalSpots;
         public SlotArgs[] slots; // up to MaxSlots
     }
 
@@ -100,6 +116,10 @@ namespace OCP
     {
         public const int MaxSlots = 3;
         public const float ArrivalM = 2f;
+        public const float RiderSizeM = 1f;
+        public const float InteriorHitChance = 0.25f;
+        public const float InteriorDamageFraction = 0.25f;
+        public const float DestroyedHullExitDamageFraction = 0.25f;
         public const float AimEpsilonRad = 0.035f; // ~2deg turret-on-target gate
         public const float FaceEpsilonRad = 0.09f; // ~5deg aligned-enough-to-hold
         public const float ResumeMargin = 1.1f; // attack-move hysteresis
@@ -124,6 +144,12 @@ namespace OCP
         readonly OrderState[] orders;
         readonly Queue<OrderState>[] queued;
         readonly bool[] spawned;
+        readonly int[][] passengers; // seats store rider id + 1, with interior seats first
+        readonly int[] internalSpots;
+        readonly int[] carrier; // carrier id + 1, or zero on foot
+        readonly int[] seat;
+        readonly int[] bodyByTrackerSlot;
+        XorShift transportRng;
         readonly float[] hp;
         readonly float[] maxHp;
         readonly float[] radius;
@@ -134,6 +160,8 @@ namespace OCP
         readonly float[] reverseMoveDistance;
         readonly float[] rotRad;
         readonly float[] turnRadius;
+        readonly LocomotionClass[] locomotion;
+        readonly TerrainSpeedTable terrainSpeeds;
         readonly float[] groundY;
         readonly int[] side;
         readonly DirectFireDomain[] domain;
@@ -154,6 +182,10 @@ namespace OCP
         readonly float[] turretYaw;
         readonly SlotArgs[] slotMounts;
         readonly float[] movementFraction;
+        readonly float[] signedSpeed;
+        readonly float[] forwardAcceleration;
+        readonly float[] reverseAcceleration;
+        readonly float[] braking;
         readonly float[] turretPitch;
         readonly int[] slotWeaponIds;
         readonly int[] shotWeaponIds;
@@ -191,18 +223,24 @@ namespace OCP
         readonly bool[] critRolled;
 
         public OrderBook(int maxUnits, MapData map, UnitTracker tracker,
-            FlowField flow, uint seed, ObservedFn observed)
+            FlowField flow, uint seed, ObservedFn observed, TerrainSpeedTable terrainSpeeds = null)
         {
             this.maxUnits = maxUnits;
             this.map = map;
             this.tracker = tracker;
             this.flow = flow;
             this.observed = observed;
+            this.terrainSpeeds = terrainSpeeds;
             orders = new OrderState[maxUnits];
             queued = new Queue<OrderState>[maxUnits];
             for (var i = 0; i < maxUnits; i++)
                 queued[i] = new Queue<OrderState>();
             spawned = new bool[maxUnits];
+            passengers = new int[maxUnits][];
+            internalSpots = new int[maxUnits];
+            carrier = new int[maxUnits];
+            seat = new int[maxUnits];
+            bodyByTrackerSlot = new int[maxUnits];
             hp = new float[maxUnits];
             maxHp = new float[maxUnits];
             radius = new float[maxUnits];
@@ -213,6 +251,7 @@ namespace OCP
             reverseMoveDistance = new float[maxUnits];
             rotRad = new float[maxUnits];
             turnRadius = new float[maxUnits];
+            locomotion = new LocomotionClass[maxUnits];
             groundY = new float[maxUnits];
             side = new int[maxUnits];
             domain = new DirectFireDomain[maxUnits];
@@ -233,6 +272,10 @@ namespace OCP
             turretYaw = new float[maxUnits * MaxSlots];
             slotMounts = new SlotArgs[maxUnits * MaxSlots];
             movementFraction = new float[maxUnits];
+            signedSpeed = new float[maxUnits];
+            forwardAcceleration = new float[maxUnits];
+            reverseAcceleration = new float[maxUnits];
+            braking = new float[maxUnits];
             turretPitch = new float[maxUnits * MaxSlots];
             slotWeaponIds = new int[maxUnits * MaxSlots];
             shotWeaponIds = new int[maxUnits * MaxSlots];
@@ -264,6 +307,7 @@ namespace OCP
             grid.overflow = new int[maxUnits];
             grid.overflowCount = 0;
             rng = new XorShift(seed);
+            transportRng = new XorShift(seed ^ 0x8BE3F21Du);
             flow.BuildCoarse(map);
             flowValid = false;
             shotCount = 0;
@@ -284,6 +328,10 @@ namespace OCP
         public void Spawn(int id, SpawnArgs a)
         {
             indirectRange[id] = a.indirectRange;
+            carrier[id] = 0;
+            internalSpots[id] = Math.Max(0, a.internalSpots);
+            var capacity = internalSpots[id] + Math.Max(0, a.externalSpots);
+            passengers[id] = a.domain == DirectFireDomain.Vehicle && capacity > 0 ? new int[capacity] : null;
             spawned[id] = true;
             OrderState st;
             st.order = UnitOrder.Idle;
@@ -303,10 +351,17 @@ namespace OCP
             rotRad[id] = a.rotRadS;
             turnRadius[id] = a.turnRadius;
             reverseSpeed[id] = a.reverseSpeed;
+            signedSpeed[id] = 0f;
+            forwardAcceleration[id] = a.forwardAcceleration;
+            reverseAcceleration[id] = a.reverseAcceleration;
+            braking[id] = a.braking;
             reverseMoveDistance[id] = a.reverseMoveDistance;
             groundY[id] = map.HeightAt((int)a.x, (int)a.z);
             side[id] = a.side;
             domain[id] = a.domain;
+            locomotion[id] = a.locomotion;
+            if (locomotion[id] == LocomotionClass.Unspecified && a.domain == DirectFireDomain.Infantry)
+                locomotion[id] = LocomotionClass.Leg;
             hasArmor[id] = a.armorMin > 0f || a.armorMax > 0f;
             armorMin[id] = a.armorMin;
             resistedWeaponIds[id] = a.resistedWeaponId;
@@ -385,7 +440,14 @@ namespace OCP
 
         public void ApplyExplosionDamage(int id, float damage, float now)
         {
-            if (damage <= 0f || !IsAlive(id))
+            if (damage <= 0f || !IsAlive(id) || IsInside(id))
+                return;
+            ApplyDamage(id, damage, now);
+        }
+
+        void ApplyDamage(int id, float damage, float now)
+        {
+            if (!IsAlive(id))
                 return;
             var remaining = hp[id] - damage;
             hp[id] = Math.Max(0f, remaining);
@@ -396,7 +458,150 @@ namespace OCP
 
         public bool IsAlive(int id)
         {
-            return spawned[id] && hp[id] > 0f;
+            return id >= 0 && id < maxUnits && spawned[id] && hp[id] > 0f;
+        }
+
+        public bool IsRiding(int id)
+        {
+            return carrier[id] != 0;
+        }
+
+        public bool IsExteriorRider(int id)
+        {
+            return IsRiding(id) && !IsInside(id);
+        }
+
+        public bool IsInside(int id)
+        {
+            return IsRiding(id) && seat[id] < internalSpots[carrier[id] - 1];
+        }
+
+        public bool CanBoard(int id, int vehicle)
+        {
+            return IsAlive(id) && IsAlive(vehicle) && !IsRiding(id)
+                && domain[id] == DirectFireDomain.Infantry && side[id] == side[vehicle]
+                && passengers[vehicle] != null;
+        }
+
+        public bool SetBoard(int id, int vehicle, bool queue = false)
+        {
+            if (!CanBoard(id, vehicle))
+                return false;
+            var st = new OrderState { order = UnitOrder.Board, targetId = vehicle };
+            if (queue && orders[id].order != UnitOrder.Idle)
+                queued[id].Enqueue(st);
+            else
+            {
+                queued[id].Clear();
+                orders[id] = st;
+            }
+            return true;
+        }
+
+        void BoardAct(int id, ref TrackedUnit u, int vehicle, float dt, float now)
+        {
+            TrackedUnit hull;
+            if (!CanBoard(id, vehicle) || !tracker.TryGet(vehicle, out hull))
+            {
+                FinishOrder(id);
+                return;
+            }
+            var seats = passengers[vehicle];
+            var index = Array.IndexOf(seats, 0);
+            if (index < 0)
+            {
+                FinishOrder(id);
+                return;
+            }
+            var dx = hull.x - u.x;
+            var dz = hull.z - u.z;
+            var reach = radius[vehicle] + radius[id] + ArrivalM;
+            if (dx * dx + dz * dz > reach * reach)
+            {
+                FlowStep(id, ref u, hull.x, hull.z, dt, now, stoppingRadius: reach);
+                return;
+            }
+            seats[index] = id + 1;
+            carrier[id] = vehicle + 1;
+            seat[id] = index;
+            signedSpeed[id] = 0f;
+            SetOrder(id, UnitOrder.HoldFire);
+        }
+
+        public bool Unload(int vehicle)
+        {
+            return IsAlive(vehicle) && UnloadPassengers(vehicle, false);
+        }
+
+        bool UnloadPassengers(int vehicle, bool destroyed, float now = 0f)
+        {
+            var seats = passengers[vehicle];
+            TrackedUnit hull;
+            if (seats == null || !tracker.TryGet(vehicle, out hull))
+                return false;
+            var unloaded = false;
+            for (var i = 0; i < seats.Length; i++)
+            {
+                if (seats[i] == 0)
+                    continue;
+                var id = seats[i] - 1;
+                if (IsAlive(id) && !TryExit(id, hull, i, seats.Length, destroyed))
+                    continue;
+                carrier[id] = 0;
+                seats[i] = 0;
+                SetOrder(id, UnitOrder.Idle);
+                if (destroyed)
+                    ApplyDamage(id, maxHp[id] * DestroyedHullExitDamageFraction, now);
+                unloaded = true;
+            }
+            return unloaded;
+        }
+
+        bool TryExit(int id, TrackedUnit hull, int index, int capacity, bool destroyed)
+        {
+            var distance = hull.radius + radius[id] + ArrivalM + 1f;
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                var angle = hull.yaw + (index / (float)capacity + attempt / 8f) * 2f * (float)Math.PI;
+                var x = hull.x + MathF.Sin(angle) * distance;
+                var z = hull.z + MathF.Cos(angle) * distance;
+                if (x < 0f || x >= map.width || z < 0f || z >= map.height
+                    || !map.IsPassable((int)x, (int)z))
+                    continue;
+                PlaceRider(id, x, z, hull.yaw, map.HeightAt((int)x, (int)z));
+                return true;
+            }
+            if (!destroyed)
+                return false;
+            PlaceRider(id, hull.x, hull.z, hull.yaw, map.HeightAt((int)hull.x, (int)hull.z));
+            return true;
+        }
+
+        void PlaceRider(int id, float x, float z, float yaw, float y)
+        {
+            tracker.Move(id, x, z, yaw);
+            groundY[id] = y;
+            kneeling[id] = false;
+        }
+
+        void SyncRiders()
+        {
+            for (var id = 0; id < maxUnits; id++)
+            {
+                if (!IsRiding(id) || !IsAlive(id))
+                    continue;
+                var vehicle = carrier[id] - 1;
+                TrackedUnit hull;
+                if (!tracker.TryGet(vehicle, out hull))
+                    continue;
+                var inside = IsInside(id);
+                var index = seat[id] - internalSpots[vehicle];
+                var exteriorCount = passengers[vehicle].Length - internalSpots[vehicle];
+                var angle = inside ? hull.yaw : hull.yaw + index * 2f * (float)Math.PI / exteriorCount;
+                var offset = inside ? 0f : Math.Max(0f, hull.radius - radius[id]);
+                PlaceRider(id, hull.x + MathF.Sin(angle) * offset, hull.z + MathF.Cos(angle) * offset,
+                    angle, groundY[vehicle] + (inside ? 0f : topY[vehicle]));
+            }
         }
 
         public UnitOrder GetOrder(int id)
@@ -633,7 +838,7 @@ namespace OCP
             shotCount = 0;
             for (var id = 0; id < maxUnits; id++)
             {
-                if (!spawned[id] || hp[id] <= 0f)
+                if (!IsAlive(id) || IsRiding(id))
                     continue;
                 TrackedUnit u;
                 if (!tracker.TryGet(id, out u))
@@ -642,23 +847,28 @@ namespace OCP
             }
             for (var id = 0; id < maxUnits; id++)
             {
-                if (!spawned[id] || hp[id] <= 0f)
+                if (!IsAlive(id) || IsRiding(id))
                     continue;
                 TrackedUnit u;
                 if (!tracker.TryGet(id, out u))
                     continue;
                 Separate(id, ref u, dt);
             }
-            var count = tracker.Count;
-            for (var s = 0; s < count; s++)
+            SyncRiders();
+            var count = 0;
+            for (var slot = 0; slot < tracker.Count; slot++)
             {
-                var u = tracker.Slot(s);
+                var u = tracker.Slot(slot);
                 var id = u.id;
+                if (IsInside(id) || !IsAlive(id))
+                    continue;
+                var s = count++;
+                bodyByTrackerSlot[slot] = s;
                 slotIds[s] = id;
                 CombatBody b;
                 b.x = u.x;
                 b.z = u.z;
-                b.radius = radius[id];
+                b.radius = IsExteriorRider(id) ? RiderSizeM * 0.5f : radius[id];
                 b.topY = EffTop(id);
                 bodies[s] = b;
                 heights[s] = groundY[id];
@@ -676,6 +886,12 @@ namespace OCP
                 // Sky ceiling 500m above the highest terrain: climbing rays
                 // terminate there instead of flying to max range.
                 var skyY = map.MaxElevation + DirectFire.SkyMarginM;
+                for (var i = 0; i < shotCount; i++)
+                {
+                    var exclude = shots[i].excludeIndex;
+                    if (exclude >= 0)
+                        shots[i].excludeIndex = bodyByTrackerSlot[exclude];
+                }
                 DirectFire.Resolve(shots, shotCount, bodies, count, armor, memUsed, now,
                     heights, crestFlags, ref grid, ref rng, hits, skyY);
                 for (var i = 0; i < shotCount; i++)
@@ -684,17 +900,24 @@ namespace OCP
                     if (h.bodyIndex >= 0)
                     {
                         var victim = slotIds[h.bodyIndex];
-                        var before = hp[victim];
-                        var damage = h.damage;
-                        if (shotWeaponIds[i] != 0 && shotWeaponIds[i] == resistedWeaponIds[victim])
-                            damage = ApplyWeaponProtection(damage, damageReductions[victim]);
-                        hp[victim] -= damage;
-                        lastDamageAt[victim] = now;
-                        if (hp[victim] <= 0f)
+                        ApplyDirectDamage(victim, h, shotWeaponIds[i], now);
+                        if (IsExteriorRider(victim))
                         {
-                            hp[victim] = 0f;
-                            if (before > 0f)
-                                OnKilled(victim, damage - before);
+                            var vehicle = carrier[victim] - 1;
+                            var slot = tracker.SlotOf(vehicle);
+                            if (slot >= 0 && IsAlive(vehicle))
+                            {
+                                var body = bodyByTrackerSlot[slot];
+                                if (body != shots[i].excludeIndex)
+                                {
+                                    // The same projectile also strikes the hull. Use the
+                                    // original damage roll with the hull's own armor and elevation.
+                                    var hullHit = DirectFire.FinishShot(shots[i], h.damageRoll, bodies,
+                                        armor, memUsed, now, heights, crestFlags, body, h.distance,
+                                        h.distance, ref transportRng);
+                                    ApplyDirectDamage(vehicle, hullHit, shotWeaponIds[i], now);
+                                }
+                            }
                         }
                     }
                     LogShot(i, h.distance);
@@ -737,10 +960,48 @@ namespace OCP
             {
                 if (!spawned[id] || hp[id] > 0f)
                     continue;
-                TrackedUnit u;
-                if (tracker.TryGet(id, out u))
-                    tracker.Remove(id);
+                UnloadPassengers(id, true, now);
+                if (IsRiding(id))
+                {
+                    passengers[carrier[id] - 1][seat[id]] = 0;
+                    carrier[id] = 0;
+                }
+                tracker.Remove(id);
             }
+        }
+
+        void ApplyDirectDamage(int id, DirectHit hit, int weaponId, float now)
+        {
+            if (!IsAlive(id))
+                return;
+            var damage = hit.damage;
+            if (weaponId != 0 && weaponId == resistedWeaponIds[id])
+                damage = ApplyWeaponProtection(damage, damageReductions[id]);
+            var seats = passengers[id];
+            if (hit.penetrated && seats != null && internalSpots[id] > 0)
+            {
+                var occupied = 0;
+                for (var i = 0; i < internalSpots[id]; i++)
+                {
+                    if (seats[i] != 0 && IsAlive(seats[i] - 1))
+                        occupied++;
+                }
+                if (occupied > 0 && transportRng.NextUnit() < InteriorHitChance)
+                {
+                    var selected = (int)(transportRng.NextUnit() * occupied);
+                    for (var i = 0; i < internalSpots[id]; i++)
+                    {
+                        if (seats[i] == 0 || !IsAlive(seats[i] - 1))
+                            continue;
+                        if (selected-- == 0)
+                        {
+                            ApplyDamage(seats[i] - 1, damage * InteriorDamageFraction, now);
+                            break;
+                        }
+                    }
+                }
+            }
+            ApplyDamage(id, damage, now);
         }
 
         // Fresh kill: vehicles may leave a wreck. P(hull) scales with
@@ -802,7 +1063,7 @@ namespace OCP
         {
             movementFraction[id] = 0f;
             var g = map.HeightAt((int)u.x, (int)u.z);
-            if (domain[id] == DirectFireDomain.Infantry)
+            if (locomotion[id] == LocomotionClass.Leg)
             {
                 // Trench Rat: infantry climb at most 1 m/s vertically.
                 // Idle or holding fire in a trench: sit a block up (legs
@@ -832,6 +1093,9 @@ namespace OCP
             var st = orders[id];
             switch (st.order)
             {
+                case UnitOrder.Board:
+                    BoardAct(id, ref u, st.targetId, dt, now);
+                    return;
                 case UnitOrder.Hide:
                     HideAct(id, ref u, dt, now);
                     return;
@@ -862,6 +1126,7 @@ namespace OCP
 
         void IdleAct(int id, ref TrackedUnit u, float dt, float now)
         {
+            BrakeToStop(id, ref u, dt);
             var target = Acquire(id, u.x, u.z, 0, now);
             if (target >= 0)
                 FaceTarget(id, ref u, target, dt);
@@ -870,6 +1135,7 @@ namespace OCP
 
         void HoldFireAct(int id, ref TrackedUnit u, float dt, float now)
         {
+            BrakeToStop(id, ref u, dt);
             var target = Acquire(id, u.x, u.z, 0, now);
             if (target >= 0)
                 FaceTarget(id, ref u, target, dt);
@@ -881,10 +1147,12 @@ namespace OCP
             var dz = destZ - u.z;
             if (dx * dx + dz * dz <= ArrivalM * ArrivalM)
             {
-                FinishOrder(id);
+                BrakeToStop(id, ref u, dt);
+                if (signedSpeed[id] == 0f)
+                    FinishOrder(id);
                 return;
             }
-            FlowStep(id, ref u, destX, destZ, dt, EffSpeed(id, now), true);
+            FlowStep(id, ref u, destX, destZ, dt, now, true);
         }
 
         void AttackMoveAct(int id, ref TrackedUnit u, float dt, float now)
@@ -900,6 +1168,7 @@ namespace OCP
                 }
                 else
                 {
+                    BrakeToStop(id, ref u, dt);
                     var target = Acquire(id, u.x, u.z, 0, now);
                     if (target >= 0)
                         FaceTarget(id, ref u, target, dt);
@@ -913,6 +1182,7 @@ namespace OCP
                 {
                     st.holding = true;
                     orders[id] = st;
+                    BrakeToStop(id, ref u, dt);
                     var target = Acquire(id, u.x, u.z, 0, now);
                     if (target >= 0)
                         FaceTarget(id, ref u, target, dt);
@@ -928,8 +1198,9 @@ namespace OCP
             var st = orders[id];
             var tid = st.targetId;
             TrackedUnit t;
-            if (tid < 0 || !spawned[tid] || hp[tid] <= 0f || !tracker.TryGet(tid, out t))
+            if (tid < 0 || !IsAlive(tid) || IsInside(tid) || !tracker.TryGet(tid, out t))
             {
+                BrakeToStop(id, ref u, dt);
                 FinishOrder(id);
                 return;
             }
@@ -937,9 +1208,12 @@ namespace OCP
             var dz = t.z - u.z;
             var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0) * ChaseHoldFraction);
             if (dx * dx + dz * dz > holdAt * holdAt)
-                FlowStep(id, ref u, t.x, t.z, dt, EffSpeed(id, now));
+                FlowStep(id, ref u, t.x, t.z, dt, now, stoppingRadius: holdAt);
             else
+            {
+                BrakeToStop(id, ref u, dt);
                 FaceTarget(id, ref u, tid, dt);
+            }
             if (indirectRange[id] <= 0f)
                 FireAt(id, ref u, tid, dt, now);
         }
@@ -952,15 +1226,17 @@ namespace OCP
             var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0));
             if (dx * dx + dz * dz > holdAt * holdAt)
             {
-                FlowStep(id, ref u, st.attackX, st.attackZ, dt, EffSpeed(id, now));
+                FlowStep(id, ref u, st.attackX, st.attackZ, dt, now, stoppingRadius: holdAt);
                 return;
             }
+            BrakeToStop(id, ref u, dt);
             FacePoint(id, ref u, st.attackX, st.attackZ, dt);
             if (indirectRange[id] <= 0f)
                 FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
         }
 
-        void FlowStep(int id, ref TrackedUnit u, float goalX, float goalZ, float dt, float speed, bool allowReverse = false)
+        void FlowStep(int id, ref TrackedUnit u, float goalX, float goalZ, float dt, float now,
+            bool allowReverse = false, float stoppingRadius = ArrivalM)
         {
             if (!flowValid || goalX != flowGoalX || goalZ != flowGoalZ)
             {
@@ -980,7 +1256,10 @@ namespace OCP
                 var d2 = gx * gx + gz * gz;
                 var near = flow.CellSize * 1.5f;
                 if (d2 >= near * near || d2 < 1e-6f)
-                    return; // blocked or unreached: hold
+                {
+                    BrakeToStop(id, ref u, dt);
+                    return;
+                }
                 var d = MathF.Sqrt(d2);
                 fx = gx / d;
                 fz = gz / d;
@@ -992,6 +1271,11 @@ namespace OCP
             var reversing = allowReverse && reverseLimit > 0f && reverseSpeed[id] > 0f
                 && goalDx * goalDx + goalDz * goalDz <= reverseLimit * reverseLimit
                 && Math.Abs(WrapPi(desired - u.yaw)) > 2f * MathF.PI / 3f;
+            if (braking[id] > 0f && ((reversing && signedSpeed[id] > 0f) || (!reversing && signedSpeed[id] < 0f)))
+            {
+                BrakeToStop(id, ref u, dt);
+                return;
+            }
             if (reversing)
                 desired = WrapPi(desired + MathF.PI);
             var remaining = TurnToward(ref u.yaw, desired, rotRad[id] * dt);
@@ -1004,23 +1288,12 @@ namespace OCP
             }
             if (reverseLimit > 0f && turnRadius[id] <= 0f && Math.Abs(remaining) > FaceEpsilonRad)
                 factor = 0f;
-            var step = (reversing ? Math.Min(speed, reverseSpeed[id]) : speed) * factor * dt;
-            var signedStep = reversing ? -step : step;
-            var rawX = u.x + MathF.Sin(u.yaw) * signedStep;
-            var rawZ = u.z + MathF.Cos(u.yaw) * signedStep;
-            var x = ClampX(rawX);
-            var z = ClampZ(rawZ);
-            if (x != rawX || z != rawZ)
-            {
-                var dx = x - u.x;
-                var dz = z - u.z;
-                step = MathF.Sqrt(dx * dx + dz * dz);
-            }
-            if (topSpeed[id] > 0f && dt > 0f)
-                movementFraction[id] = Math.Min(1f, step / (topSpeed[id] * dt));
-            u.x = x;
-            u.z = z;
-            tracker.Move(id, u.x, u.z, u.yaw);
+            var terrainFactor = TerrainSpeedFactor(id, u.x, u.z);
+            var speed = EffSpeed(id, now, terrainFactor);
+            speed = LimitApproachSpeed(id, speed, goalDx, goalDz, stoppingRadius);
+            if (reversing)
+                speed = -Math.Min(speed, reverseSpeed[id] * terrainFactor);
+            Drive(id, ref u, speed * factor, terrainFactor, dt);
             // Tracks disabled 2026-12-04 (D-016): per-tick stamping per
             // vehicle costs too much for now. Re-enable by restoring:
             // if (domain[id] != DirectFireDomain.Infantry)
@@ -1033,7 +1306,7 @@ namespace OCP
         // for observability. Any displacement stands them back up.
         void TrackStance(int id, ref TrackedUnit u, float now)
         {
-            if (domain[id] != DirectFireDomain.Infantry)
+            if (locomotion[id] != LocomotionClass.Leg)
                 return;
             if (u.x != lastX[id] || u.z != lastZ[id])
             {
@@ -1138,18 +1411,27 @@ namespace OCP
         // would just recompute per hiding unit). Vehicles hold in place.
         void HideAct(int id, ref TrackedUnit u, float dt, float now)
         {
-            if (domain[id] != DirectFireDomain.Infantry)
+            if (locomotion[id] != LocomotionClass.Leg)
+            {
+                BrakeToStop(id, ref u, dt);
                 return;
+            }
             var st = orders[id];
             // Deep enough anywhere counts: a 1m stop radius strands units
             // on the ramp next to a 1m-wide floor, so depth rules and
             // only exact arrival backs it up.
             if (map.HeightAt((int)u.x, (int)u.z) <= map.HeightAt((int)st.destX, (int)st.destZ))
+            {
+                BrakeToStop(id, ref u, dt);
                 return;
+            }
             var dx = st.destX - u.x;
             var dz = st.destZ - u.z;
             if (dx * dx + dz * dz <= 0.09f)
+            {
+                BrakeToStop(id, ref u, dt);
                 return;
+            }
             var desired = MathF.Atan2(dx, dz);
             var remaining = TurnToward(ref u.yaw, desired, rotRad[id] * dt);
             var factor = 1f;
@@ -1159,10 +1441,9 @@ namespace OCP
                 if (factor < 0f)
                     factor = 0f;
             }
-            var step = EffSpeed(id, now) * factor * dt;
-            u.x = ClampX(u.x + MathF.Sin(u.yaw) * step);
-            u.z = ClampZ(u.z + MathF.Cos(u.yaw) * step);
-            tracker.Move(id, u.x, u.z, u.yaw);
+            var terrainFactor = TerrainSpeedFactor(id, u.x, u.z);
+            var speed = LimitApproachSpeed(id, EffSpeed(id, now, terrainFactor), dx, dz, 0.3f);
+            Drive(id, ref u, speed * factor, terrainFactor, dt);
         }
 
         // Logical base height (terrain for vehicles; eased + sit offset
@@ -1176,7 +1457,7 @@ namespace OCP
         // displacement order. Double speed, cannot fire, 5s, 60s cooldown.
         void MaybeSprint(int id, float now)
         {
-            if (domain[id] != DirectFireDomain.Infantry)
+            if (locomotion[id] != LocomotionClass.Leg)
                 return;
             if (now < sprintUntil[id])
                 return; // already sprinting
@@ -1194,10 +1475,18 @@ namespace OCP
 
         bool Sprinting(int id, float now)
         {
-            return domain[id] == DirectFireDomain.Infantry && now < sprintUntil[id];
+            return locomotion[id] == LocomotionClass.Leg && now < sprintUntil[id];
         }
 
-        float EffSpeed(int id, float now)
+        float TerrainSpeedFactor(int id, float x, float z)
+        {
+            var profile = map.SpeedProfileAt((int)x, (int)z);
+            if (profile == MapData.ImpassableProfile || profile == MapData.DeepWaterProfile)
+                return 0f;
+            return terrainSpeeds != null ? terrainSpeeds.Multiplier(profile, locomotion[id]) : 1f;
+        }
+
+        float EffSpeed(int id, float now, float terrainFactor)
         {
             var speed = topSpeed[id] * DmgSpeedMult(id);
             var order = orders[id].order;
@@ -1212,14 +1501,15 @@ namespace OCP
                 }
                 speed = Math.Max(0f, speed - reduction);
             }
-            if (domain[id] != DirectFireDomain.Infantry)
-                return speed;
-            if (Sprinting(id, now))
-                speed *= 2f;
-            // No acceleration model: half pace for 1s after standing.
-            if (now - stoodAt[id] < StoodSlowS)
-                speed *= 0.5f;
-            return speed;
+            if (locomotion[id] == LocomotionClass.Leg)
+            {
+                if (Sprinting(id, now))
+                    speed *= 2f;
+                // No acceleration model: half pace for 1s after standing.
+                if (now - stoodAt[id] < StoodSlowS)
+                    speed *= 0.5f;
+            }
+            return speed * terrainFactor;
         }
 
         float HpFrac(int id)
@@ -1257,12 +1547,12 @@ namespace OCP
 
         float EffTop(int id)
         {
-            return kneeling[id] ? KneelHeightM : topY[id];
+            return IsExteriorRider(id) ? RiderSizeM : kneeling[id] ? KneelHeightM : topY[id];
         }
 
         public bool IsKneeling(int id)
         {
-            return kneeling[id];
+            return IsExteriorRider(id) || kneeling[id];
         }
 
         // Lip survey: largest surface-normal-projected step and largest
@@ -1309,7 +1599,7 @@ namespace OCP
                 var other = tracker.Slot(queryBuf[i]);
                 if (other.id == id)
                     continue;
-                if (!spawned[other.id] || hp[other.id] <= 0f)
+                if (!IsAlive(other.id) || IsRiding(other.id))
                     continue;
                 var dx = u.x - other.x;
                 var dz = u.z - other.z;
@@ -1336,9 +1626,8 @@ namespace OCP
             }
             if (pushX != 0f || pushZ != 0f)
             {
-                u.x = ClampX(u.x + pushX);
-                u.z = ClampZ(u.z + pushZ);
-                tracker.Move(id, u.x, u.z, u.yaw);
+                if (TryMoveTo(ref u, ClampX(u.x + pushX), ClampZ(u.z + pushZ)))
+                    tracker.Move(id, u.x, u.z, u.yaw);
             }
         }
 
@@ -1358,13 +1647,67 @@ namespace OCP
         void FaceBearing(int id, ref TrackedUnit u, float desired, float dt)
         {
             var remaining = TurnToward(ref u.yaw, desired, rotRad[id] * dt);
-            if (remaining > FaceEpsilonRad && turnRadius[id] > 0f)
+            if (remaining > FaceEpsilonRad && turnRadius[id] > 0f && movementFraction[id] == 0f)
             {
-                var step = topSpeed[id] * CreepFraction * dt;
-                u.x = ClampX(u.x + MathF.Sin(u.yaw) * step);
-                u.z = ClampZ(u.z + MathF.Cos(u.yaw) * step);
+                var step = topSpeed[id] * TerrainSpeedFactor(id, u.x, u.z) * CreepFraction * dt;
+                TryMoveTo(ref u, ClampX(u.x + MathF.Sin(u.yaw) * step),
+                    ClampZ(u.z + MathF.Cos(u.yaw) * step));
             }
             tracker.Move(id, u.x, u.z, u.yaw);
+        }
+
+        float LimitApproachSpeed(int id, float speed, float dx, float dz, float stoppingRadius)
+        {
+            if (braking[id] <= 0f)
+                return speed;
+            var distance = MathF.Sqrt(dx * dx + dz * dz);
+            // Aim just inside the arrival radius so low speeds still complete the order.
+            var remaining = Math.Max(0f, distance - stoppingRadius * 0.75f);
+            return Math.Min(speed, MathF.Sqrt(2f * braking[id] * remaining));
+        }
+
+        void BrakeToStop(int id, ref TrackedUnit unit, float dt)
+        {
+            if (signedSpeed[id] != 0f)
+                Drive(id, ref unit, 0f, 1f, dt);
+        }
+
+        void Drive(int id, ref TrackedUnit unit, float targetSpeed, float terrainFactor, float dt)
+        {
+            var startSpeed = signedSpeed[id];
+            if (braking[id] > 0f && startSpeed * targetSpeed < 0f)
+                targetSpeed = 0f;
+            var accelerating = Math.Abs(targetSpeed) > Math.Abs(startSpeed);
+            var rate = accelerating
+                ? (targetSpeed < 0f ? reverseAcceleration[id] : forwardAcceleration[id]) * terrainFactor
+                : braking[id];
+            var delta = targetSpeed - startSpeed;
+            var rampTime = rate > 0f ? Math.Min(dt, Math.Abs(delta) / rate) : 0f;
+            var endSpeed = rate > 0f && Math.Abs(delta) > rate * dt
+                ? startSpeed + Math.Sign(delta) * rate * dt : targetSpeed;
+            var distance = (startSpeed + endSpeed) * 0.5f * rampTime + endSpeed * (dt - rampTime);
+            var x = ClampX(unit.x + MathF.Sin(unit.yaw) * distance);
+            var z = ClampZ(unit.z + MathF.Cos(unit.yaw) * distance);
+            var dx = x - unit.x;
+            var dz = z - unit.z;
+            if (TryMoveTo(ref unit, x, z))
+            {
+                signedSpeed[id] = endSpeed;
+                if (topSpeed[id] > 0f && dt > 0f)
+                    movementFraction[id] = Math.Min(1f, MathF.Sqrt(dx * dx + dz * dz) / (topSpeed[id] * dt));
+            }
+            else
+                signedSpeed[id] = 0f;
+            tracker.Move(id, unit.x, unit.z, unit.yaw);
+        }
+
+        bool TryMoveTo(ref TrackedUnit unit, float x, float z)
+        {
+            if (!map.CanTraverse(unit.x, unit.z, x, z))
+                return false;
+            unit.x = x;
+            unit.z = z;
+            return true;
         }
 
         static float TurnToward(ref float yaw, float desired, float maxStep)
@@ -1420,7 +1763,7 @@ namespace OCP
             for (var k = 0; k < found; k++)
             {
                 var u = tracker.Slot(queryBuf[k]);
-                if (u.id == id || !spawned[u.id] || hp[u.id] <= 0f)
+                if (u.id == id || !IsAlive(u.id) || IsInside(u.id))
                     continue;
                 if (side[u.id] == side[id])
                     continue;
@@ -1460,7 +1803,7 @@ namespace OCP
             for (var k = 0; k < found; k++)
             {
                 var u = tracker.Slot(queryBuf[k]);
-                if (u.id == id || !spawned[u.id] || hp[u.id] <= 0f)
+                if (u.id == id || !IsAlive(u.id) || IsInside(u.id))
                     continue;
                 if (side[u.id] == side[id])
                     continue;
@@ -1508,7 +1851,7 @@ namespace OCP
             {
                 var u = tracker.Slot(queryBuf[k]);
                 var tid = u.id;
-                if (tid == id || !spawned[tid] || hp[tid] <= 0f)
+                if (tid == id || !IsAlive(tid) || IsInside(tid))
                     continue;
                 if (side[tid] == side[id])
                     continue;
@@ -1638,6 +1981,16 @@ namespace OCP
         // Slews the mount toward the target bearing, clamped to its arc.
         // Fixed mounts (zero traverse) are rigid to the hull, so aiming
         // them means turning the hull. Returns true when on target.
+        public float VisualMountYaw(int id, int slot, float hullYaw)
+        {
+            var i = id * MaxSlots + slot;
+            var center = hullYaw + mountDir[i];
+            if (travHalf[i] <= 0f || travRate[i] <= 0f)
+                return center;
+            var offset = WrapPi(turretYaw[i] - center);
+            return center + Math.Min(travHalf[i], Math.Max(-travHalf[i], offset));
+        }
+
         bool AimTurret(int id, int slot, TrackedUnit u, float tx, float ty, float tz, float dt)
         {
             var i = id * MaxSlots + slot;

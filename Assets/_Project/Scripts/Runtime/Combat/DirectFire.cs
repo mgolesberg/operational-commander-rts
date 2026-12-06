@@ -70,6 +70,8 @@ namespace OCP
     {
         public int bodyIndex; // unit/building, or -1 for terrain/miss
         public float damage; // 0 for terrain/miss
+        internal float damageRoll;
+        internal bool penetrated; // positive damage before the armor chip floor
         public float distance;
     }
 
@@ -278,13 +280,14 @@ namespace OCP
             return limit;
         }
 
-        static DirectHit FinishShot(DirectShot shot, float roll,
+        internal static DirectHit FinishShot(DirectShot shot, float roll,
             CombatBody[] bodies, BodyArmor[] armor,
             FlankMemory[] flanking, float now,
             float[] baseHeights, bool[] crested,
             int bestBody, float bestT, float limit, ref XorShift rng)
         {
-            DirectHit hit;
+            DirectHit hit = new DirectHit();
+            hit.damageRoll = roll;
             if (bestBody >= 0)
             {
                 hit.bodyIndex = bestBody;
@@ -292,6 +295,7 @@ namespace OCP
                 var damage = shot.baseDamage * (0.5f + roll)
                     * shot.coverMultiplier
                     * ElevationFactor(shot, baseHeights, crested, bestBody);
+                hit.penetrated = damage > 0f;
                 if (armor != null)
                 {
                     var a = armor[bestBody];
@@ -308,6 +312,7 @@ namespace OCP
                             reduction += span * rng.NextUnit();
                         damage *= 1f - reduction;
                     }
+                    hit.penetrated = damage > 0f;
                     if (damage < 1f)
                         damage = 1f;
                 }

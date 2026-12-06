@@ -70,6 +70,7 @@ namespace OCP
         Vector3 clickDownPos;
         Vector3 rightDownPos;
         bool rightRotating;
+        bool rightStartedOnHud;
 
         void Start()
         {
@@ -93,8 +94,9 @@ namespace OCP
             {
                 rightDownPos = Input.mousePosition;
                 rightRotating = false;
+                rightStartedOnHud = CommandHud.PointerOver;
             }
-            if (Input.GetMouseButton(1))
+            if (Input.GetMouseButton(1) && !rightStartedOnHud)
             {
                 if (!rightRotating
                     && (Input.mousePosition - rightDownPos).magnitude >= clickThresholdPx)
@@ -115,7 +117,7 @@ namespace OCP
                 pitch -= keyPitchSpeed * fast * Time.deltaTime;
 
             var scroll = Input.GetAxis("Mouse ScrollWheel");
-            if (scroll != 0f)
+            if (scroll != 0f && !CommandHud.PointerOver)
             {
                 Vector3 before;
                 var anchored = GroundPoint(Input.mousePosition, out before);
@@ -183,7 +185,7 @@ namespace OCP
         {
             if (Input.GetMouseButtonDown(0))
             {
-                clickArmed = true;
+                clickArmed = !CommandHud.PointerOver;
                 clickDownPos = Input.mousePosition;
                 return;
             }
@@ -192,7 +194,7 @@ namespace OCP
             clickArmed = false;
             var suppressed = suppressEmptyClick;
             suppressEmptyClick = false;
-            if (suppressed)
+            if (suppressed || CommandHud.PointerOver)
                 return;
             if ((Input.mousePosition - clickDownPos).magnitude >= clickThresholdPx)
                 return;
@@ -205,7 +207,7 @@ namespace OCP
 
         void PanEdge(Quaternion yawOnly, float fast)
         {
-            if (!edgePan)
+            if (!edgePan || CommandHud.PointerOver)
                 return;
             if (Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2))
                 return;
@@ -232,7 +234,7 @@ namespace OCP
         {
             if (Input.GetMouseButtonDown(2))
             {
-                grabPanning = true;
+                grabPanning = !CommandHud.PointerOver;
                 lastPanMouse = Input.mousePosition;
                 return;
             }

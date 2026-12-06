@@ -26,10 +26,12 @@ namespace OCP
             BuggyVsInfantry,
             TrenchRat,
             OrderQueue,
-            MortarRange
+            MortarRange,
+            Transport
         }
 
         [Header("Presentation")]
+        public bool usePrototypeVehicleViews;
         public float tracerLife = 0.8f;
         public float tracerWidth = 0.15f;
         public int tracerPoolSize = 64;
@@ -50,6 +52,7 @@ namespace OCP
         GameObject[] cellMarkers;
         Unit[] units;
         int[] spawnSide;
+        Transform[] prototypeMounts;
         bool[] spawnInf;
         List<int> spawnedIds = new List<int>();
         readonly Dictionary<WeaponDef, int> weaponIds = new Dictionary<WeaponDef, int>();
@@ -104,7 +107,7 @@ namespace OCP
             tracker = new UnitTracker(MaxUnits, 0f, 0f, 8f, cells, cells);
             var coarse = (mapSize + 9) / 10;
             flow = new FlowField(0f, 0f, 10f, coarse, coarse);
-            book = new OrderBook(MaxUnits, map, tracker, flow, seed, null);
+            book = new OrderBook(MaxUnits, map, tracker, flow, seed, null, TerrainSpeedData.Load());
             views = new GameObject[MaxUnits];
             billboards = new YawBillboard[MaxUnits];
             cellMarkers = new GameObject[MaxUnits];
@@ -112,6 +115,7 @@ namespace OCP
             if (mortarDef != null)
                 Battery = new IndirectBattery(map, tracker, book, units, seed);
             spawnSide = new int[MaxUnits];
+            prototypeMounts = new Transform[MaxUnits];
             spawnInf = new bool[MaxUnits];
             BuildTracers();
             SpawnForces();
@@ -120,6 +124,15 @@ namespace OCP
 
         void SpawnForces()
         {
+            if (scenario == DemoScenario.Transport)
+            {
+                SpawnUnit(buggyDef, playerSide, 137f, 192f);
+                var fixture = SpawnUnit(buggyDef, playerSide, 137f, 208f, interiorFixture: true);
+                views[fixture].name = "Interior transport fixture";
+                for (var i = 0; i < 6; i++)
+                    SpawnUnit(infantryDef, playerSide, 150f + i * 2f, 200f);
+                return;
+            }
             if (scenario == DemoScenario.MortarRange)
             {
                 var mortar = SpawnUnit(mortarDef, playerSide, 25f, 200f);
@@ -277,18 +290,23 @@ namespace OCP
             }
         }
 
-        int SpawnUnit(UnitDef def, int side, float x, float z)
+        int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false)
         {
             var id = tracker.Add(x, z, 0f, Mathf.Max(def.lengthM, def.widthM) * 0.5f);
             var ground = map.HeightAt((int)x, (int)z);
-            var go = UnitFactory.Spawn(def, new Vector3(x, ground, z),
-                def.name + "_" + id);
+            var position = new Vector3(x, ground, z);
+            var name = def.name + "_" + id;
+            var go = usePrototypeVehicleViews && def.prototypeVehicleShape != PrototypeVehicleShape.None
+                ? UnitFactory.SpawnPrototypeVehicle(def, position, name, side == playerSide, out prototypeMounts[id])
+                : UnitFactory.Spawn(def, position, name);
             var unit = go.GetComponent<Unit>();
             unit.side = side;
             unit.unitId = id;
+            TeamMarker.Attach(go.transform, def, side == playerSide);
             views[id] = go;
             billboards[id] = go.GetComponent<YawBillboard>();
-            billboards[id].faceCamera = false;
+            if (billboards[id] != null)
+                billboards[id].faceCamera = false;
             units[id] = unit;
             if (scenario == DemoScenario.TrenchRat)
                 cellMarkers[id] = BuildCellMarker(id);
@@ -306,7 +324,13 @@ namespace OCP
             a.radius = Mathf.Max(def.lengthM, def.widthM) * 0.5f;
             a.topY = def.heightM;
             a.topSpeed = def.topSpeedForwardMS;
+            a.locomotion = def.Locomotion;
+            a.internalSpots = interiorFixture ? 2 : def.InternalCapacity;
+            a.externalSpots = interiorFixture ? 0 : def.ExternalCapacity;
             a.reverseSpeed = def.topSpeedReverseMS;
+            a.forwardAcceleration = def.accelerationForwardMS2;
+            a.reverseAcceleration = def.accelerationReverseMS2;
+            a.braking = def.brakingMS2;
             a.reverseMoveDistance = def.reverseMoveDistanceM;
             a.rotRadS = def.rotationDegS * Mathf.Deg2Rad;
             a.turnRadius = def.turnRadiusM;
@@ -480,6 +504,7 @@ namespace OCP
                     Object.Destroy(view);
                     views[id] = null;
                     billboards[id] = null;
+                    prototypeMounts[id] = null;
                     units[id] = null;
                     if (cellMarkers[id] != null)
                     {
@@ -491,6 +516,10 @@ namespace OCP
                 TrackedUnit u;
                 if (!tracker.TryGet(id, out u))
                     continue;
+                var inside = book.IsInside(id);
+                if (inside)
+                    units[id].selected = false;
+                view.SetActive(!inside);
                 var gy = book.BaseY(id);
                 view.transform.position = new Vector3(u.x, gy, u.z);
                 if (cellMarkers[id] != null)
@@ -506,6 +535,8 @@ namespace OCP
                     billboards[id].subjectYaw = u.yaw;
                     billboards[id].kneeling = kneeling;
                 }
+                if (prototypeMounts[id] != null)
+                    SyncPrototypeMount(id, view.transform, u.yaw);
                 // Kneeling infantry read 1x1m: full-height kneel plate at
                 // half height (width is already 1m).
                 view.transform.localScale = new Vector3(1f, kneeling ? 0.5f : 1f, 1f);
@@ -597,6 +628,29 @@ namespace OCP
 
         // Ray-march against the heightfield: exact clicks on hills with no
         // terrain colliders (an RTS staple). Returns false past the map.
+        void SyncPrototypeMount(int id, Transform hull, float hullYaw)
+        {
+            hull.rotation = Quaternion.Euler(0f, hullYaw * Mathf.Rad2Deg, 0f);
+            var yaw = book.VisualMountYaw(id, 0, hullYaw);
+            if (units[id].def.prototypeVehicleShape == PrototypeVehicleShape.MortarCarrier && Battery != null)
+            {
+                var order = book.GetOrderState(id);
+                var slot = Battery.At(id, 0);
+                if (slot != null && (order.order == UnitOrder.AttackGround || order.order == UnitOrder.Chase))
+                {
+                    var point = new Vector3(order.attackX, 0f, order.attackZ);
+                    var target = order.order == UnitOrder.Chase ? order.targetId : -1;
+                    if (Battery.Forecast(id, slot, point, target, out var origin, out var aim, out _))
+                    {
+                        var delta = aim - origin;
+                        if (delta.x != 0f || delta.z != 0f)
+                            yaw = Mathf.Atan2(delta.x, delta.z);
+                    }
+                }
+            }
+            prototypeMounts[id].rotation = Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f);
+        }
+
         public bool GroundPoint(Camera cam, Vector3 screen, out Vector3 point)
         {
             point = new Vector3();

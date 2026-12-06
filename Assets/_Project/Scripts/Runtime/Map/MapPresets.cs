@@ -6,6 +6,13 @@ namespace OCP
     {
         public const float ExplosiveCoverBurstX = 212.5f;
         public const float ExplosiveCoverTargetX = 232.5f;
+        public const float SpeedLaneStartX = 20.5f;
+        public const float SpeedLaneEndX = 80.5f;
+
+        public static float SpeedLaneZ(int lane)
+        {
+            return lane == 0 ? 100.5f : 120.5f;
+        }
 
         public static float ExplosiveCoverBurstXForLane(int lane)
         {
@@ -83,6 +90,9 @@ namespace OCP
             map.FillRect(0, 150, 60, 199, TerrainType.Open, 4); // plateau
             for (var i = 0; i < 4; i++) // stepped ramp up to it
                 map.FillRect(61 + i * 5, 150, 65 + i * 5, 199, TerrainType.Open, (short)(3 - i));
+            map.FillRect(0, 90, 99, 139, TerrainType.Impassable, 0);
+            map.FillRect(10, 100, 89, 109, TerrainType.Road, 0);
+            map.FillRect(10, 120, 89, 129, TerrainType.Rough, 0);
         }
     }
 }

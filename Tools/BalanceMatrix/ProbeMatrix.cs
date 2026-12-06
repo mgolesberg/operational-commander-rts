@@ -27,6 +27,11 @@ namespace OCP
         const float CannonDamage = 132f;
         const float CannonPeriod = 8f;
         const float CannonAcc = 0.50f;
+        const float CannonTraverseDeg = 360f;
+        const float CannonTraverseDegS = 30f;
+        const int BuggyExteriorSpots = 4;
+        const int MortarExteriorSpots = 8;
+        const int TankExteriorSpots = 12;
         const float BuggyHP = 48f;
         const float TankHP = 180f;
         const int BuggyDirectArmor = 4;
@@ -39,6 +44,10 @@ namespace OCP
         const float MortarForwardSpeed = 21f;
         const float MortarReverseSpeed = 2.5f;
         const float MortarTurnRate = 48f;
+        const float InfantryBraking = 8f;
+        const float BuggyBraking = 70f;
+        const float TankBraking = 35f;
+        const float MortarBraking = 48f;
         const float MortarRapidPeriod = 2f;
         const float MortarSustainedPeriod = 4f;
         // ---- end stat block ----
@@ -178,6 +187,11 @@ namespace OCP
         {
             var failures = 0;
             var text = new System.Text.StringBuilder();
+            text.AppendLine("Exterior transport seats (buggy / mortar / tank): "
+                + BuggyExteriorSpots + " / " + MortarExteriorSpots + " / " + TankExteriorSpots
+                + ". Duel cells use unloaded units.");
+            text.AppendLine("Transport combat: 1m seated profile, 25% interior hit chance on penetration, "
+                + "25% hull damage transferred on an interior hit, 25% max HP emergency exit damage.");
             text.AppendLine("81mm mortar scenario: " + MortarCapacity + " rounds, "
                 + MortarRapidPeriod + "s rapid, " + MortarSustainedPeriod + "s sustained (checked in Unity).");
             var sigRifle = DirectAim.SigmaFromAccuracy(RifleAcc);
@@ -197,7 +211,11 @@ namespace OCP
             tankArmor[0].directArmor = TankDirectArmor;
 
             text.AppendLine("Carrier motion: " + MortarForwardSpeed + " m/s forward, " + MortarReverseSpeed + " m/s reverse, " + MortarTurnRate + " deg/s yaw.");
+            text.AppendLine("Braking (m/s^2), recorded separately from combat: infantry " + InfantryBraking
+                + ", buggy " + BuggyBraking + ", tank " + TankBraking + ", mortar carrier " + MortarBraking + ".");
             text.AppendLine("Balance matrix: mean seconds to kill @300m (deterministic).");
+            text.AppendLine("Tank cannon traverse: " + CannonTraverseDeg + " deg at " + CannonTraverseDegS
+                + " deg/s; timing starts with aim aligned.");
             text.AppendLine("Accuracy profiles use a 1 x 1 m target at " + DirectAim.ReferenceRangeM + " m.");
             text.AppendLine("Stats: rifle " + RifleDamage + "/" + RiflePeriod + "s"
                 + " pulsar " + PulsarDamage + "/" + PulsarPeriod + "s"

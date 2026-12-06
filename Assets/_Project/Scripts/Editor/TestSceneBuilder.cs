@@ -197,7 +197,7 @@ namespace OCP.Editor
                 {
                     var sx = 5f + rng.NextUnit() * 190f;
                     var sz = 5f + rng.NextUnit() * 190f;
-                    if (map.TerrainAt((int)sx, (int)sz) == TerrainType.Impassable)
+                    if (!map.IsPassable((int)sx, (int)sz))
                         continue;
                     var infantry = SpawnInfantry(infantryMaterial,
                         new Vector3(sx, map.HeightAt((int)sx, (int)sz) + 1f, sz), "Scout_" + i);
@@ -209,6 +209,14 @@ namespace OCP.Editor
             var driverObject = new GameObject("MapTest");
             var driver = driverObject.AddComponent<MapTestDriver>();
             driver.units = scattered.ToArray();
+            driver.speedTestDef = EnsurePulsarBuggy();
+            driver.speedTestViews = new Transform[2];
+            for (var lane = 0; lane < driver.speedTestViews.Length; lane++)
+            {
+                var name = lane == 0 ? "Road Buggy" : "Rough Buggy";
+                driver.speedTestViews[lane] = UnitFactory.Spawn(driver.speedTestDef,
+                    new Vector3(MapPresets.SpeedLaneStartX, 0f, MapPresets.SpeedLaneZ(lane)), name).transform;
+            }
 
             var midpoint = new Vector3(100f, 0f, 100f);
             var cameraObject = new GameObject("Main Camera");
@@ -393,6 +401,43 @@ namespace OCP.Editor
             Debug.Log("OCP: saved " + scenePath);
         }
 
+        [MenuItem("OCP/Build Unit Presentation Scene")]
+        public static void BuildUnitPresentationScene()
+        {
+            const string scenePath = "Assets/_Project/Scenes/Test_UnitPresentation.unity";
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            ground.name = "Ground";
+            ground.transform.localScale = new Vector3(12f, 1f, 12f);
+            ApplyDirtToGroundPlane(ground);
+
+            var cameraObject = new GameObject("Main Camera");
+            cameraObject.tag = "MainCamera";
+            cameraObject.AddComponent<Camera>();
+            var rts = cameraObject.AddComponent<RtsCamera>();
+            rts.distance = 48f;
+            rts.pitch = 42f;
+            rts.minDistance = 5f;
+            rts.maxDistance = 180f;
+            rts.minX = rts.minZ = -55f;
+            rts.maxX = rts.maxZ = 55f;
+            rts.edgePan = false;
+
+            var lighting = new GameObject("Key Light");
+            lighting.AddComponent<Light>().type = LightType.Directional;
+            lighting.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+
+            var fixture = new GameObject("Unit Presentation").AddComponent<UnitPresentationComparison>();
+            fixture.infantry = EnsureInfantry();
+            fixture.vehicle = EnsurePulsarBuggy();
+            fixture.tank = EnsureIronCurtainTank();
+            fixture.mortar = EnsureMediumMortarCarrier();
+            fixture.rtsCamera = rts;
+            EditorSceneManager.SaveScene(scene, scenePath);
+            Debug.Log("OCP: saved " + scenePath);
+        }
+
         [MenuItem("OCP/Build Orders Scene")]
         public static void BuildOrdersScene()
         {
@@ -417,6 +462,7 @@ namespace OCP.Editor
 
             var driverObject = new GameObject("OrdersDriver");
             var driver = driverObject.AddComponent<OrdersDriver>();
+            driver.usePrototypeVehicleViews = true;
             driver.infantryDef = EnsureInfantry();
             driver.buggyDef = EnsurePulsarBuggy();
             driver.tankDef = EnsureIronCurtainTank();
@@ -529,15 +575,24 @@ namespace OCP.Editor
             BuildOrderScene(true);
         }
 
-        static void BuildOrderScene(bool mortar)
+        [MenuItem("OCP/Build Transport Scene")]
+        public static void BuildTransportScene()
         {
-            var scenePath = mortar ? "Assets/_Project/Scenes/Test_MortarRange.unity"
+            BuildOrderScene(false, true);
+        }
+
+        static void BuildOrderScene(bool mortar, bool transport = false)
+        {
+            var scenePath = transport ? "Assets/_Project/Scenes/Test_Transport.unity"
+                : mortar ? "Assets/_Project/Scenes/Test_MortarRange.unity"
                 : "Assets/_Project/Scenes/Test_OrderQueue.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var map = new MapData(400, 400);
             if (mortar)
                 MapPresets.PaintMortarRange(map);
+            else if (transport)
+                map.FillRect(0, 0, 399, 399, TerrainType.Open, 0);
             else
                 MapPresets.PaintOrders(map);
             var materials = MakeTerrainMaterials();
@@ -556,7 +611,9 @@ namespace OCP.Editor
 
             var driverObject = new GameObject("OrdersDriver");
             var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.scenario = mortar ? OrdersDriver.DemoScenario.MortarRange : OrdersDriver.DemoScenario.OrderQueue;
+            driver.scenario = transport ? OrdersDriver.DemoScenario.Transport
+                : mortar ? OrdersDriver.DemoScenario.MortarRange : OrdersDriver.DemoScenario.OrderQueue;
+            driver.usePrototypeVehicleViews = mortar || transport;
             if (mortar)
                 driver.mortarDef = EnsureMediumMortarCarrier();
             driver.infantryDef = EnsureInfantry();
@@ -572,14 +629,14 @@ namespace OCP.Editor
             var killObject = new GameObject("KillTracker");
             killObject.AddComponent<KillTracker>().driver = driver;
 
-            var midpoint = new Vector3(150f, 0f, 200f);
+            var midpoint = new Vector3(transport ? 145f : 150f, 0f, 200f);
             var cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
             rts.focus = midpoint;
             rts.pitch = 50f;
-            rts.distance = 250f;
+            rts.distance = transport ? 55f : 250f;
             rts.minDistance = 5f;
             rts.maxDistance = 1000f;
             rts.minX = -20f;
@@ -623,6 +680,7 @@ namespace OCP.Editor
             var driverObject = new GameObject("OrdersDriver");
             var driver = driverObject.AddComponent<OrdersDriver>();
             driver.scenario = OrdersDriver.DemoScenario.BuggyVsInfantry;
+            driver.usePrototypeVehicleViews = true;
             driver.mapSize = 1000;
             driver.simSpeed = 2f;
             driver.infantryDef = EnsureInfantry();
@@ -1235,6 +1293,8 @@ namespace OCP.Editor
             def.damagePerHit = 132f;
             def.secondsPerShot = 8f;
             def.avoidInfantry = true;
+            def.freeTraverseDeg = 360f;
+            def.freeTraverseDegS = 30f;
             EditorUtility.SetDirty(def);
             return def;
         }
@@ -1350,6 +1410,7 @@ namespace OCP.Editor
             def.naval = false;
             def.unitClass = "motorized";
             def.specializedClass = "light";
+            def.prototypeVehicleShape = PrototypeVehicleShape.Buggy;
             def.health = 48f;
             def.directArmor = 4;
             def.blastArmor = 4;
@@ -1357,12 +1418,13 @@ namespace OCP.Editor
             def.widthM = 3f;
             def.heightM = 3f;
             def.sizeClass = "small";
-            def.movementClass = "wheel";
+            def.locomotionClass = LocomotionClass.Wheeled;
             def.topSpeedForwardMS = 28f;
             def.cruiseSpeedMS = 28f;
             def.accelerationForwardMS2 = 10f;
             def.topSpeedReverseMS = 20f;
             def.accelerationReverseMS2 = 8f;
+            def.brakingMS2 = 70f;
             def.turnRadiusM = 8f;
             def.rotationDegS = 60f;
             def.visionDegRight = 0f;
@@ -1396,7 +1458,8 @@ namespace OCP.Editor
                 "Assets/_Project/Data/Units/SelfPropelledMediumMortar.asset");
             def.unitClass = "vehicle";
             def.specializedClass = "artillery";
-            def.movementClass = "track";
+            def.prototypeVehicleShape = PrototypeVehicleShape.MortarCarrier;
+            def.locomotionClass = LocomotionClass.Track;
             def.sizeClass = "small";
             def.health = 82f;
             def.directArmor = 7;
@@ -1410,6 +1473,7 @@ namespace OCP.Editor
             def.accelerationForwardMS2 = 2.25f;
             def.topSpeedReverseMS = 2.5f;
             def.accelerationReverseMS2 = 1.5f;
+            def.brakingMS2 = 48f;
             def.turnRadiusM = 0f;
             def.rotationDegS = 48f;
             def.reverseMoveDistanceM = 15f;
@@ -1435,6 +1499,7 @@ namespace OCP.Editor
             def.naval = false;
             def.unitClass = "vehicle";
             def.specializedClass = "armor";
+            def.prototypeVehicleShape = PrototypeVehicleShape.Tank;
             def.health = 180f;
             def.directArmor = 14;
             def.blastArmor = 40;
@@ -1442,12 +1507,13 @@ namespace OCP.Editor
             def.widthM = 7f;
             def.heightM = 3f;
             def.sizeClass = "medium";
-            def.movementClass = "track";
+            def.locomotionClass = LocomotionClass.Track;
             def.topSpeedForwardMS = 16.67f;
             def.cruiseSpeedMS = 12f;
             def.accelerationForwardMS2 = 1.11f;
             def.topSpeedReverseMS = 3f;
             def.accelerationReverseMS2 = 1f;
+            def.brakingMS2 = 35f;
             def.turnRadiusM = 3f;
             def.rotationDegS = 36f;
             def.visionDegRight = 1f;
@@ -1464,7 +1530,7 @@ namespace OCP.Editor
                 { EnsureTankCannon(), EnsureBrowningPulsar() };
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
             {
-                Mount("top_center", 0f, 0f, 0f, 180f, 180f, 0.20f),
+                Mount("top_center", 360f, 30f, 0f, 180f, 180f, 0.20f),
                 Mount("top_center", 360f, 120f, -45f, 135f, 140f, 0.05f)
             };
             def.abilities = new System.Collections.Generic.List<UnitAbility>
@@ -1540,12 +1606,13 @@ namespace OCP.Editor
             def.widthM = 1f;
             def.heightM = 2f;
             def.sizeClass = "micro";
-            def.movementClass = "foot";
+            def.locomotionClass = LocomotionClass.Leg;
             def.topSpeedForwardMS = 1.67f;
             def.cruiseSpeedMS = 1.67f;
             def.accelerationForwardMS2 = 1f;
             def.topSpeedReverseMS = 0.8f;
             def.accelerationReverseMS2 = 1f;
+            def.brakingMS2 = 8f;
             def.turnRadiusM = 0f;
             def.rotationDegS = 120f;
             def.standardSignature = 1f;

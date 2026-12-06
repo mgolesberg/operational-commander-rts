@@ -69,6 +69,8 @@ namespace OCP
             GUILayout.Label("ORDERS (need a selection)");
             GUILayout.Label("Right-click enemy: chase it");
             GUILayout.Label("Right-click ground / ally: move + fire");
+            GUILayout.Label("Infantry + right-click friendly transport: board");
+            GUILayout.Label("U: unload selected transports");
             GUILayout.Label("A, click: attack-move (enemy = chase)");
             GUILayout.Label("M / D, click: quiet move (no firing)");
             GUILayout.Label("G, click: attack ground point");

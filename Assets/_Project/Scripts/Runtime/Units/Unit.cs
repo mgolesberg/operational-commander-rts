@@ -21,14 +21,24 @@ namespace OCP
 
         [HideInInspector]
         public float health;
+        public float HealthFraction => HealthBars.Fraction(health, maxHealth);
 
         const float BarWidth = 1f;
         const float BarHeight = 0.12f;
 
         GameObject barRoot;
         Transform barFill;
-        Material barFillMaterial;
+        MeshRenderer barRenderer;
+        Collider bodyCollider;
+        Camera barCamera;
+        float lastFraction = -1f;
+        static Mesh barQuad;
         static Material barBackMaterial;
+        static Material[] barFillMaterials;
+        static readonly Color[] barColors =
+        {
+            new Color(1f, 0.27f, 0.25f), new Color(1f, 0.76f, 0.22f), new Color(0.30f, 0.91f, 0.42f)
+        };
         GameObject ring;
         static Material ringMaterial;
 
@@ -38,6 +48,7 @@ namespace OCP
         {
             health = maxHealth;
             UnitSelection.Register(this);
+            bodyCollider = GetComponent<Collider>();
             BuildBar();
             BuildRing();
         }
@@ -59,7 +70,7 @@ namespace OCP
 
         void OnMouseDown()
         {
-            if (OrderInput.Targeting)
+            if (CommandHud.PointerOver || OrderInput.Targeting)
                 return; // targeting click: selection stays, OrderInput assigns
             if (Input.GetMouseButton(1) || Input.GetMouseButton(2))
                 return; // selection is left-button only (OnMouseDown fires for any button)
@@ -76,58 +87,90 @@ namespace OCP
             health = Mathf.Max(0f, health - amount);
         }
 
-        void Update()
+        void LateUpdate()
         {
-            if (ring != null)
+            if (ring != null && ring.activeSelf != selected)
                 ring.SetActive(selected);
             var show = HealthBars.Visible(GameSettings.healthBarMode,
                 health < maxHealth, hovered, selected);
-            barRoot.SetActive(show);
+            if (barRoot.activeSelf != show)
+                barRoot.SetActive(show);
             if (!show)
                 return;
-            var fraction = maxHealth > 0f ? Mathf.Clamp01(health / maxHealth) : 0f;
+            var anchor = transform.position;
+            anchor.y = bodyCollider != null && bodyCollider.enabled
+                ? bodyCollider.bounds.max.y : anchor.y + (def != null ? def.heightM : 1f);
+            anchor.y += 0.3f;
+            if (barCamera == null || !barCamera.isActiveAndEnabled)
+                barCamera = Camera.main;
+            if (barCamera != null)
+            {
+                var distance = Vector3.Dot(anchor - barCamera.transform.position, barCamera.transform.forward);
+                var extent = barCamera.orthographic ? barCamera.orthographicSize
+                    : Mathf.Max(0f, distance) * Mathf.Tan(barCamera.fieldOfView * Mathf.Deg2Rad * 0.5f);
+                var metersPerPixel = 2f * extent / Mathf.Max(1, barCamera.pixelHeight);
+                var scale = Mathf.Max(1f, metersPerPixel * 26f / BarWidth);
+                barRoot.transform.localScale = Vector3.one * scale;
+                anchor += barCamera.transform.up * (metersPerPixel * 4f);
+                barRoot.transform.rotation = barCamera.transform.rotation;
+            }
+            barRoot.transform.position = anchor;
+
+            var fraction = HealthFraction;
+            if (fraction == lastFraction)
+                return;
+            lastFraction = fraction;
+            barRenderer.enabled = fraction > 0f;
             barFill.localScale = new Vector3(BarWidth * fraction, BarHeight, 1f);
-            barFill.localPosition = new Vector3(-BarWidth * (1f - fraction) / 2f, 0f, 0.01f);
-            SetBarColor(barFillMaterial, BarColor(fraction));
+            barFill.localPosition = new Vector3(-BarWidth * (1f - fraction) / 2f, 0f, -0.01f);
+            barRenderer.sharedMaterial = barFillMaterials[HealthBars.ColorIndex(fraction)];
         }
 
-        static Color BarColor(float fraction)
+        public static Color HealthColor(float fraction)
         {
-            if (fraction > 0.5f)
-                return Color.green;
-            if (fraction > 0.25f)
-                return Color.yellow;
-            return Color.red;
+            return barColors[HealthBars.ColorIndex(fraction)];
         }
 
         void BuildBar()
         {
-            var heightM = def != null ? def.heightM : 2f;
-            if (heightM <= 0f)
-                heightM = 2f;
             barRoot = new GameObject("HealthBar");
             barRoot.transform.SetParent(transform, false);
-            barRoot.transform.localPosition = new Vector3(0f, heightM / 2f + 0.25f, 0f);
-            barRoot.AddComponent<YawBillboard>();
             if (barBackMaterial == null)
             {
                 barBackMaterial = new Material(BarShader());
                 SetBarColor(barBackMaterial, Color.black);
+                barFillMaterials = new Material[barColors.Length];
+                for (var i = 0; i < barColors.Length; i++)
+                {
+                    barFillMaterials[i] = new Material(BarShader());
+                    SetBarColor(barFillMaterials[i], barColors[i]);
+                }
+                barQuad = new Mesh { name = "Health bar quad" };
+                barQuad.vertices = new[]
+                {
+                    new Vector3(-0.5f, -0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f),
+                    new Vector3(0.5f, 0.5f, 0f), new Vector3(0.5f, -0.5f, 0f)
+                };
+                barQuad.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+                barQuad.RecalculateNormals();
             }
-            var back = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            back.name = "Back";
-            back.transform.SetParent(barRoot.transform, false);
-            back.transform.localScale = new Vector3(BarWidth, BarHeight, 1f);
-            StripBarQuad(back);
-            back.GetComponent<MeshRenderer>().sharedMaterial = barBackMaterial;
-            var fillObject = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            fillObject.name = "Fill";
-            fillObject.transform.SetParent(barRoot.transform, false);
-            StripBarQuad(fillObject);
-            barFillMaterial = new Material(BarShader());
-            fillObject.GetComponent<MeshRenderer>().sharedMaterial = barFillMaterial;
-            barFill = fillObject.transform;
+            var back = AddBarFace("Back", barBackMaterial);
+            back.transform.localScale = new Vector3(BarWidth + 0.04f, BarHeight + 0.04f, 1f);
+            barRenderer = AddBarFace("Fill", barFillMaterials[2]);
+            barFill = barRenderer.transform;
             barRoot.SetActive(false);
+        }
+
+        MeshRenderer AddBarFace(string name, Material material)
+        {
+            var face = new GameObject(name);
+            face.transform.SetParent(barRoot.transform, false);
+            face.AddComponent<MeshFilter>().sharedMesh = barQuad;
+            var renderer = face.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return renderer;
         }
 
         // Flat yellow marker at the unit's feet, visible exactly while

@@ -27,6 +27,9 @@ namespace OCP
         public float clickThresholdPx = 5f;
 
         public enum PendingOrder { None, AttackMove, Move, AttackGround }
+        public enum Command { Move, AttackMove, AttackGround, Stop, Hide, HoldFire }
+
+        public bool Ready => driver != null && driver.Sim != null;
 
         static PendingOrder pending = PendingOrder.None;
 
@@ -63,46 +66,45 @@ namespace OCP
         void Awake()
         {
             cam = GetComponent<Camera>();
+            if (GetComponent<CommandHud>() == null)
+                gameObject.AddComponent<CommandHud>();
         }
 
         void Update()
         {
-            if (driver == null || driver.Sim == null)
+            if (!Ready)
                 return;
             if (Input.GetKeyDown(attackMoveKey))
-                pending = PendingOrder.AttackMove;
+                Activate(Command.AttackMove);
             else if (Input.GetKeyDown(moveKey) || Input.GetKeyDown(quietMoveKey))
-                pending = PendingOrder.Move;
+                Activate(Command.Move);
             else if (Input.GetKeyDown(attackGroundKey))
-                pending = PendingOrder.AttackGround;
+                Activate(Command.AttackGround);
             else if (Input.GetKeyDown(KeyCode.Escape))
                 pending = PendingOrder.None;
             if (Input.GetKeyDown(KeyCode.Quote))
                 JumpToSelection();
+            if (Input.GetKeyDown(KeyCode.U))
+                IssueUnload();
             if (Input.GetKeyDown(stopKey))
-            {
-                pending = PendingOrder.None;
-                IssueStop();
-            }
+                Activate(Command.Stop);
             if (Input.GetKeyDown(hideKey))
-            {
-                pending = PendingOrder.None;
-                IssueHide();
-            }
+                Activate(Command.Hide);
             if (Input.GetKeyDown(holdFireKey))
-            {
-                pending = PendingOrder.None;
-                IssueHoldFire();
-            }
+                Activate(Command.HoldFire);
             if (Input.GetMouseButtonDown(0))
             {
-                leftArmed = true;
+                leftArmed = !CommandHud.PointerOver;
                 leftDownPos = Input.mousePosition;
             }
             if (Input.GetMouseButtonUp(0) && leftArmed)
             {
                 leftArmed = false;
-                if (pending != PendingOrder.None)
+                if (CommandHud.PointerOver)
+                {
+                    RtsCamera.suppressEmptyClick = true;
+                }
+                else if (pending != PendingOrder.None)
                 {
                     if (IsClick(leftDownPos))
                     {
@@ -119,13 +121,13 @@ namespace OCP
             }
             if (Input.GetMouseButtonDown(1))
             {
-                rightArmed = true;
+                rightArmed = !CommandHud.PointerOver;
                 rightDownPos = Input.mousePosition;
             }
             if (Input.GetMouseButtonUp(1) && rightArmed)
             {
                 rightArmed = false;
-                if (!IsClick(rightDownPos))
+                if (CommandHud.PointerOver || !IsClick(rightDownPos))
                     return;
                 if (RtsCamera.suppressEmptyClick)
                 {
@@ -140,6 +142,47 @@ namespace OCP
                 ResolveSmartClick();
             }
             UpdateIndirectPreviews();
+        }
+
+        public KeyCode CommandKey(Command command)
+        {
+            switch (command)
+            {
+                case Command.Move: return moveKey;
+                case Command.AttackMove: return attackMoveKey;
+                case Command.AttackGround: return attackGroundKey;
+                case Command.Stop: return stopKey;
+                case Command.Hide: return hideKey;
+                case Command.HoldFire: return holdFireKey;
+                default: return KeyCode.None;
+            }
+        }
+
+        public void Activate(Command command)
+        {
+            if (!Ready)
+                return;
+            switch (command)
+            {
+                case Command.Move: pending = PendingOrder.Move; break;
+                case Command.AttackMove: pending = PendingOrder.AttackMove; break;
+                case Command.AttackGround: pending = PendingOrder.AttackGround; break;
+                case Command.Stop: pending = PendingOrder.None; IssueStop(); break;
+                case Command.Hide: pending = PendingOrder.None; IssueHide(); break;
+                case Command.HoldFire: pending = PendingOrder.None; IssueHoldFire(); break;
+            }
+        }
+
+        public int GetCommandSelectionCount()
+        {
+            var count = 0;
+            var selected = SelectedUnits();
+            for (var i = 0; i < selected; i++)
+            {
+                if (Controllable(selection[i]))
+                    count++;
+            }
+            return count;
         }
 
         readonly List<LineRenderer> rangePreviews = new();
@@ -170,7 +213,7 @@ namespace OCP
                 for (var i = 0; i < count; i++)
                 {
                     var unit = selection[i];
-                    if (!Usable(unit))
+                    if (!Controllable(unit))
                         continue;
                     for (var slot = 0; slot < OrderBook.MaxSlots; slot++)
                     {
@@ -255,6 +298,7 @@ namespace OCP
 
         void OnDisable()
         {
+            pending = PendingOrder.None;
             indirectRangeLabel = null;
             HidePreviews(indirectPreviews, 0);
             HidePreviews(rangePreviews, 0);
@@ -350,6 +394,11 @@ namespace OCP
             return unit != null && unit.unitId >= 0 && driver.Sim.IsAlive(unit.unitId);
         }
 
+        bool Controllable(Unit unit)
+        {
+            return Usable(unit) && unit.side == driver.playerSide && !driver.Sim.IsRiding(unit.unitId);
+        }
+
         void ResolveTargetedClick()
         {
             var mode = pending;
@@ -363,7 +412,7 @@ namespace OCP
                     var n = SelectedUnits();
                     for (var i = 0; i < n; i++)
                     {
-                        if (Usable(selection[i]))
+                        if (Controllable(selection[i]))
                         {
                             if (queue)
                                 driver.Sim.QueueChase(selection[i].unitId, picked.unitId);
@@ -391,7 +440,7 @@ namespace OCP
                 var n = SelectedUnits();
                 for (var i = 0; i < n; i++)
                 {
-                    if (Usable(selection[i]))
+                    if (Controllable(selection[i]))
                     {
                         if (queue)
                             driver.Sim.QueuePointOrder(selection[i].unitId, UnitOrder.AttackMove, point.x, point.z);
@@ -406,7 +455,7 @@ namespace OCP
                 var n = SelectedUnits();
                 for (var i = 0; i < n; i++)
                 {
-                    if (Usable(selection[i]))
+                    if (Controllable(selection[i]))
                     {
                         if (queue)
                             driver.Sim.QueuePointOrder(selection[i].unitId, UnitOrder.Move, point.x, point.z);
@@ -432,7 +481,7 @@ namespace OCP
                 var n = SelectedUnits();
                 for (var i = 0; i < n; i++)
                 {
-                    if (Usable(selection[i]))
+                    if (Controllable(selection[i]))
                     {
                         if (queue)
                             driver.Sim.QueueChase(selection[i].unitId, picked.unitId);
@@ -442,6 +491,18 @@ namespace OCP
                 }
                 return;
             }
+            if (Usable(picked) && picked.side == driver.playerSide)
+            {
+                var boarding = false;
+                var n = SelectedUnits();
+                for (var i = 0; i < n; i++)
+                {
+                    if (Controllable(selection[i]))
+                        boarding |= driver.Sim.SetBoard(selection[i].unitId, picked.unitId, queue);
+                }
+                if (boarding)
+                    return;
+            }
             Vector3 point;
             if (picked != null)
                 point = picked.transform.position;
@@ -450,7 +511,7 @@ namespace OCP
             var count = SelectedUnits();
             for (var i = 0; i < count; i++)
             {
-                if (Usable(selection[i]))
+                if (Controllable(selection[i]))
                 {
                     if (queue)
                         driver.Sim.QueuePointOrder(selection[i].unitId, UnitOrder.PriorityMove, point.x, point.z);
@@ -465,7 +526,7 @@ namespace OCP
             var n = SelectedUnits();
             for (var i = 0; i < n; i++)
             {
-                if (Usable(selection[i]))
+                if (Controllable(selection[i]))
                 {
                     if (queue)
                         driver.Sim.QueueAttackGround(selection[i].unitId, x, z);
@@ -476,12 +537,22 @@ namespace OCP
             pending = PendingOrder.None;
         }
 
+        void IssueUnload()
+        {
+            var n = SelectedUnits();
+            for (var i = 0; i < n; i++)
+            {
+                if (Controllable(selection[i]))
+                    driver.Sim.Unload(selection[i].unitId);
+            }
+        }
+
         void IssueStop()
         {
             var n = SelectedUnits();
             for (var i = 0; i < n; i++)
             {
-                if (Usable(selection[i]))
+                if (Controllable(selection[i]))
                     driver.Sim.Stop(selection[i].unitId);
             }
         }
@@ -514,7 +585,7 @@ namespace OCP
             var n = SelectedUnits();
             for (var i = 0; i < n; i++)
             {
-                if (Usable(selection[i]))
+                if (Controllable(selection[i]))
                     driver.Sim.SetHide(selection[i].unitId);
             }
         }
@@ -524,7 +595,7 @@ namespace OCP
             var n = SelectedUnits();
             for (var i = 0; i < n; i++)
             {
-                if (Usable(selection[i]))
+                if (Controllable(selection[i]))
                     driver.Sim.SetHoldFire(selection[i].unitId);
             }
         }

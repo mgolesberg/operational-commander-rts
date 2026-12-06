@@ -9,6 +9,7 @@ if ($env:OCP_PROBE_TEMP) { $env:TEMP = $env:TMP = $env:OCP_PROBE_TEMP }
 $files = @(
     "$root/Tools/BalanceMatrix/Shim.cs",
     "$root/Assets/_Project/Scripts/Runtime/Map/MapData.cs",
+    "$root/Assets/_Project/Scripts/Runtime/Map/TerrainSpeedTable.cs",
     "$root/Assets/_Project/Scripts/Runtime/Map/UnitTracker.cs",
     "$root/Assets/_Project/Scripts/Runtime/Map/FlowField.cs",
     "$root/Assets/_Project/Scripts/Runtime/Combat/DirectFire.cs",

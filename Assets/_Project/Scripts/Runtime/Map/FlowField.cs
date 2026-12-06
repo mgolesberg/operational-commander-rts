@@ -83,7 +83,7 @@ namespace OCP
                                 continue;
                             total++;
                             heightSum += map.HeightAt(x, z);
-                            if (map.TerrainAt(x, z) == TerrainType.Impassable)
+                            if (!map.IsPassable(x, z))
                                 impassable++;
                             else
                                 costSum += map.MoveCostAt(x, z);

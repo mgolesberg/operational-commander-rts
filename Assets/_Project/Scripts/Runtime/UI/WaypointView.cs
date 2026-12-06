@@ -137,6 +137,7 @@ namespace OCP
             switch (order)
             {
                 case UnitOrder.Move:
+                case UnitOrder.Board:
                     return MoveColor;
                 case UnitOrder.PriorityMove:
                     return PriorityColor;
@@ -167,6 +168,7 @@ namespace OCP
                     to = new Vector3(st.destX, from.y, st.destZ);
                     return true;
                 case UnitOrder.Chase:
+                case UnitOrder.Board:
                     var target = FindUnit(st.targetId);
                     if (target == null)
                     {

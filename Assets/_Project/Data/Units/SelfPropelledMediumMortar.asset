@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: artillery
+  prototypeVehicleShape: 3
   health: 82
   directArmor: 7
   blastArmor: 10
@@ -25,12 +26,13 @@ MonoBehaviour:
   widthM: 3
   heightM: 2
   sizeClass: small
-  movementClass: track
+  locomotionClass: 2
   topSpeedForwardMS: 21
   cruiseSpeedMS: 16
   accelerationForwardMS2: 2.25
   topSpeedReverseMS: 2.5
   accelerationReverseMS2: 1.5
+  brakingMS2: 48
   turnRadiusM: 0
   rotationDegS: 48
   reverseMoveDistanceM: 15

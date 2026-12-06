@@ -15,13 +15,17 @@ namespace OCP
     {
         static readonly Dictionary<Texture2D, Material> materials =
             new Dictionary<Texture2D, Material>();
+        static readonly Dictionary<Texture2D, Material> blockMaterials =
+            new Dictionary<Texture2D, Material>();
+        static Mesh blockMesh;
+        static Material playerPanel;
+        static Material opponentPanel;
 
         public static GameObject Spawn(UnitDef def, Vector3 position, string name)
         {
             var width = Mathf.Max(0.5f, Mathf.Max(def.lengthM, def.widthM));
             var height = Mathf.Max(0.5f, def.heightM);
-            var root = new GameObject(name);
-            root.transform.position = position; // feet on ground
+            var root = CreateRoot(def, position, name, new Vector3(width, height, 2f));
             var rear = def.billboardRear != null ? def.billboardRear : def.billboard;
             var hullFront = AddPlate(root.transform, def.billboard, rear,
                 width, height, 0f, height / 2f, "Hull");
@@ -33,9 +37,6 @@ namespace OCP
                 AddPlate(root.transform, def.turretBillboard, def.turretBillboard,
                     turretWidth, turretWidth * aspect, 0.02f, height * 0.7f, "Turret");
             }
-            var collider = root.AddComponent<BoxCollider>();
-            collider.size = new Vector3(width, height, 2f);
-            collider.center = new Vector3(0f, height / 2f, 0f);
             var billboard = root.AddComponent<YawBillboard>();
             var hullBack = hullFront.transform.GetChild(0).GetComponent<MeshRenderer>();
             var kneelFrontTex = def.billboardKneelFront != null ? def.billboardKneelFront : def.billboard;
@@ -43,11 +44,79 @@ namespace OCP
             billboard.Setup(PlateMaterial(def.billboard), PlateMaterial(rear),
                 PlateMaterial(kneelFrontTex), PlateMaterial(kneelRearTex),
                 hullFront.GetComponent<MeshRenderer>(), hullBack);
+            return root;
+        }
+
+        public static GameObject SpawnTexturedBlock(UnitDef def, Vector3 position, string name, bool friendly)
+        {
+            var size = new Vector3(Mathf.Max(0.5f, def.widthM), Mathf.Max(0.5f, def.heightM),
+                Mathf.Max(0.5f, def.lengthM));
+            var root = CreateRoot(def, position, name, size);
+            if (blockMesh == null)
+                blockMesh = PrototypeVehicleGeometry.BuildInfantryBox();
+            var body = new GameObject("Textured hull");
+            body.transform.SetParent(root.transform, false);
+            body.transform.localPosition = new Vector3(0f, size.y * 0.5f, 0f);
+            body.transform.localScale = size;
+            body.AddComponent<MeshFilter>().sharedMesh = blockMesh;
+            var front = BlockMaterial(def.billboard);
+            body.AddComponent<MeshRenderer>().sharedMaterials = new[] { front, TeamPanelMaterial(friendly) };
+            return root;
+        }
+
+        public static GameObject SpawnPrototypeVehicle(UnitDef def, Vector3 position, string name,
+            bool friendly, out Transform mount)
+        {
+            var geometry = PrototypeVehicleGeometry.For(def);
+            var size = new Vector3(def.widthM, def.heightM, def.lengthM);
+            var root = CreateRoot(def, position, name, size);
+            var texture = BlockMaterial(def.billboard);
+            var panels = TeamPanelMaterial(friendly);
+            var hull = new GameObject("Hull");
+            hull.transform.SetParent(root.transform, false);
+            hull.AddComponent<MeshFilter>().sharedMesh = geometry.hull;
+            hull.AddComponent<MeshRenderer>().sharedMaterials = new[] { texture, panels };
+            mount = new GameObject("Weapon mount").transform;
+            mount.SetParent(root.transform, false);
+            mount.localPosition = geometry.mountOffset;
+            mount.gameObject.AddComponent<MeshFilter>().sharedMesh = geometry.mount;
+            mount.gameObject.AddComponent<MeshRenderer>().sharedMaterial = texture;
+            return root;
+        }
+
+        static Material TeamPanelMaterial(bool friendly)
+        {
+            if (playerPanel == null)
+            {
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                playerPanel = new Material(shader) { color = new Color(0.10f, 0.33f, 0.92f) };
+                opponentPanel = new Material(shader) { color = new Color(0.87f, 0.13f, 0.10f) };
+            }
+            return friendly ? playerPanel : opponentPanel;
+        }
+
+        static GameObject CreateRoot(UnitDef def, Vector3 position, string name, Vector3 size)
+        {
+            var root = new GameObject(name);
+            root.transform.position = position;
+            var collider = root.AddComponent<BoxCollider>();
+            collider.size = size;
+            collider.center = new Vector3(0f, size.y / 2f, 0f);
             var unit = root.AddComponent<Unit>();
             unit.def = def;
             if (def.health > 0f)
                 unit.maxHealth = def.health;
             return root;
+        }
+
+        static Material BlockMaterial(Texture2D texture)
+        {
+            if (blockMaterials.TryGetValue(texture, out var material))
+                return material;
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            material = new Material(shader) { mainTexture = texture };
+            blockMaterials.Add(texture, material);
+            return material;
         }
 
         // Front quad + back-to-back twin (stock transparent shaders are
