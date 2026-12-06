@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0eb907c24be989749bd923b3b0f5198b, type: 3}
+  m_Name: AsteroidBelt
+  m_EditorClassIdentifier: OCP.Runtime::OCP.DirectWeaponDef
+  weaponName: Asteroid Belt
+  flavorText: Twenty-five millimeters of sustained disagreement.
+  maximumRangeM: 2500
+  damagePerHit: 19
+  secondsPerShot: 1
+  avoidInfantry: 0
+  accuracy1m2At500M: 0.3
+  mountSpot: top_center
+  mountDirectionDeg: 0
+  freeTraverseDeg: 360
+  freeTraverseDegS: 90
+  minElevationDeg: -10
+  maxElevationDeg: 75
+  verticalDegS: 90
+  topSpeedReductionWhenFiringMS: 0
+  movingAccuracyReduction: 0.1

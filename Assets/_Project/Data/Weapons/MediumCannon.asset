@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0eb907c24be989749bd923b3b0f5198b, type: 3}
+  m_Name: MediumCannon
+  m_EditorClassIdentifier: OCP.Runtime::OCP.DirectWeaponDef
+  weaponName: Medium Cannon
+  flavorText: Big enough to matter, small enough to bring along.
+  maximumRangeM: 3500
+  damagePerHit: 44
+  secondsPerShot: 3
+  avoidInfantry: 1
+  accuracy1m2At500M: 0.4
+  mountSpot: top_center
+  mountDirectionDeg: 0
+  freeTraverseDeg: 360
+  freeTraverseDegS: 45
+  minElevationDeg: -8
+  maxElevationDeg: 25
+  verticalDegS: 60
+  topSpeedReductionWhenFiringMS: 0
+  movingAccuracyReduction: 0.15

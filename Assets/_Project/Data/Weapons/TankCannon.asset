@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0eb907c24be989749bd923b3b0f5198b, type: 3}
+  m_Name: TankCannon
+  m_EditorClassIdentifier: OCP.Runtime::OCP.DirectWeaponDef
+  weaponName: Tank Cannon
+  flavorText: Hits more than you'd think against tank sized targets
+  maximumRangeM: 4000
+  damagePerHit: 132
+  secondsPerShot: 8
+  avoidInfantry: 1
+  accuracy1m2At500M: 0.5
+  mountSpot: top_center
+  mountDirectionDeg: 0
+  freeTraverseDeg: 0
+  freeTraverseDegS: 0
+  minElevationDeg: 0
+  maxElevationDeg: 180
+  verticalDegS: 180
+  topSpeedReductionWhenFiringMS: 0
+  movingAccuracyReduction: 0.2

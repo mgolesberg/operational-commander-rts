@@ -1,0 +1,89 @@
+using UnityEngine;
+
+namespace OCP
+{
+    // Controls help: draggable panel listing the camera, selection, and
+    // order controls exactly as implemented. Immediate-mode UI like the
+    // other windows. Toggle with F12 (F1-F4 are camera bookmarks).
+    // Lives in the Controls demo scene.
+    public sealed class ControlsHelp : MonoBehaviour
+    {
+        public bool visible = true;
+        public KeyCode toggleKey = KeyCode.F12;
+
+        Rect windowRect;
+        bool placed;
+        Vector2 scroll;
+
+        void Update()
+        {
+            if (Input.GetKeyDown(toggleKey))
+                visible = !visible;
+        }
+
+        void OnGUI()
+        {
+            if (!visible)
+                return;
+            if (!placed)
+            {
+                windowRect = new Rect(40f, Screen.height - 560f, 360f, 520f);
+                placed = true;
+            }
+            GUI.contentColor = Color.black;
+            windowRect = GUI.Window(2, windowRect, DrawHelp, "CONTROLS (F12)");
+            ClaimClick();
+        }
+
+        // Presses starting here must not reach the world (see RtsCamera):
+        // left would deselect, right would order or cancel targeting.
+        void ClaimClick()
+        {
+            var e = Event.current;
+            if (e.type == EventType.MouseDown && (e.button == 0 || e.button == 1)
+                && windowRect.Contains(e.mousePosition))
+                RtsCamera.suppressEmptyClick = true;
+        }
+
+        void DrawHelp(int id)
+        {
+            scroll = GUILayout.BeginScrollView(scroll);
+            GUILayout.Label("CAMERA");
+            GUILayout.Label("Wheel: zoom toward cursor");
+            GUILayout.Label("Right-drag: rotate view");
+            GUILayout.Label("Q / E or J / L: turn - R / I: tilt up - K: tilt down");
+            GUILayout.Label("Arrows: pan (WASD free for orders)");
+            GUILayout.Label("Middle-drag: grab pan");
+            GUILayout.Label("Screen edge: pan (Shift = fast)");
+            GUILayout.Label("F1-F4: recall view - Ctrl+F1-F4: store");
+            GUILayout.Label("': jump to selection");
+            GUILayout.Label("---");
+            GUILayout.Label("SELECT");
+            GUILayout.Label("Yellow marker: selected");
+            GUILayout.Label("Left-click: select one unit");
+            GUILayout.Label("Shift + left-click: add / remove");
+            GUILayout.Label("Left-drag: box select (Shift adds)");
+            GUILayout.Label("Double-click: all like units on screen");
+            GUILayout.Label("Left-click ground: clear selection");
+            GUILayout.Label("---");
+            GUILayout.Label("ORDERS (need a selection)");
+            GUILayout.Label("Right-click enemy: chase it");
+            GUILayout.Label("Right-click ground / ally: move + fire");
+            GUILayout.Label("A, click: attack-move (enemy = chase)");
+            GUILayout.Label("M / D, click: quiet move (no firing)");
+            GUILayout.Label("G, click: attack ground point");
+            GUILayout.Label("S: stop - H: hide in trench (no fire)");
+            GUILayout.Label("F: hold fire (stay, no fire)");
+            GUILayout.Label("Shift + order: queue one leg (S clears)");
+            GUILayout.Label("Queue colors: green move - blue priority - red attack");
+            GUILayout.Label("Esc / right-click: cancel order mode");
+            GUILayout.Label("---");
+            GUILayout.Label("C: command cards - T: settings - F12: this panel");
+            GUILayout.Label("Drags never issue orders.");
+            if (GUILayout.Button("Close"))
+                visible = false;
+            GUILayout.EndScrollView();
+            GUI.DragWindow();
+        }
+    }
+}

@@ -1,0 +1,463 @@
+// Battlefield data: full-resolution height + terrain grids. Pure C#.
+// Full map is 5000x5000 1m cells (25M): short heights (50MB) + byte
+// terrain (25MB). Row-major, x runs fastest. Y-up; cell (x,z) spans
+// [x,x+1) x [z,z+1) with height in whole meters. No smoothing by design:
+// cliffs render as stepped skirts. Out-of-bounds reads as Impassable so
+// units stay in.
+//
+// Terrain byte is a bitmask: bits 0-1 exclusive base (open/road/
+// impassable), bit 2 rough, bits 3-4 vegetation (none/light/thick),
+// bit 5 tracks. Rough and vegetation freely combine; road and open
+// never overlap anything else. Wrecks are NOT tracked: a hull is just
+// raised elevation until something digs through it.
+using System;
+
+namespace OCP
+{
+    public enum TerrainType : byte { Open, Road, Impassable }
+
+    public enum VegLevel : byte { None, Light, Thick }
+
+    public sealed class MapData
+    {
+        public const byte BaseMask = 0x03;
+        public const byte RoughFlag = 0x04;
+        public const byte VegLightFlag = 0x08;
+        public const byte VegThickFlag = 0x10;
+        public const byte VegMask = 0x18;
+        public const byte TracksFlag = 0x20;
+
+        public readonly int width;
+        public readonly int height;
+        public readonly short[] elevation; // meters above datum
+        public readonly byte[] terrain; // bitmask, see above
+        int maxElevation; // high-water mark, never decreases (safe: stale-high only prunes less)
+
+        // Highest terrain ever written. Monotonic by design: lowering ops
+        // (craters, trenches) can't lower it, so the sky ceiling stays valid.
+        public int MaxElevation
+        {
+            get { return maxElevation; }
+        }
+
+        public MapData(int width, int height)
+        {
+            this.width = width;
+            this.height = height;
+            elevation = new short[width * height];
+            terrain = new byte[width * height];
+        }
+
+        public int Index(int x, int z)
+        {
+            return z * width + x;
+        }
+
+        public bool InBounds(int x, int z)
+        {
+            return x >= 0 && z >= 0 && x < width && z < height;
+        }
+
+        public short HeightAt(int x, int z)
+        {
+            if (x < 0)
+                x = 0;
+            else if (x >= width)
+                x = width - 1;
+            if (z < 0)
+                z = 0;
+            else if (z >= height)
+                z = height - 1;
+            return elevation[z * width + x];
+        }
+
+        public TerrainType TerrainAt(int x, int z)
+        {
+            if (!InBounds(x, z))
+                return TerrainType.Impassable;
+            return (TerrainType)(terrain[z * width + x] & BaseMask);
+        }
+
+        public bool IsRough(int x, int z)
+        {
+            if (!InBounds(x, z))
+                return false;
+            return (terrain[z * width + x] & RoughFlag) != 0;
+        }
+
+        public VegLevel VegAt(int x, int z)
+        {
+            if (!InBounds(x, z))
+                return VegLevel.None;
+            var v = terrain[z * width + x] & VegMask;
+            if (v == VegThickFlag)
+                return VegLevel.Thick;
+            if (v == VegLightFlag)
+                return VegLevel.Light;
+            return VegLevel.None;
+        }
+
+        public bool HasTracks(int x, int z)
+        {
+            if (!InBounds(x, z))
+                return false;
+            return (terrain[z * width + x] & TracksFlag) != 0;
+        }
+
+        // Sets base + height and clears overlays (repaint semantics).
+        public void SetCell(int x, int z, TerrainType terrain, short height)
+        {
+            if (!InBounds(x, z))
+                return;
+            var i = z * width + x;
+            this.terrain[i] = (byte)terrain;
+            elevation[i] = height;
+            if (height > maxElevation)
+                maxElevation = height;
+        }
+
+        public void SetOverlays(int x, int z, bool rough, VegLevel veg, bool tracks)
+        {
+            if (!InBounds(x, z))
+                return;
+            var i = z * width + x;
+            var b = (byte)(terrain[i] & BaseMask);
+            if (rough)
+                b |= RoughFlag;
+            if (veg == VegLevel.Light)
+                b |= VegLightFlag;
+            else if (veg == VegLevel.Thick)
+                b |= VegThickFlag;
+            if (tracks)
+                b |= TracksFlag;
+            terrain[i] = b;
+        }
+
+        public void FillRect(int x0, int z0, int x1, int z1, TerrainType terrain, short height)
+        {
+            for (var z = z0; z <= z1; z++)
+            {
+                for (var x = x0; x <= x1; x++)
+                    SetCell(x, z, terrain, height);
+            }
+        }
+
+        public void FillCircle(int cx, int cz, int radius, TerrainType terrain, short height)
+        {
+            for (var z = cz - radius; z <= cz + radius; z++)
+            {
+                for (var x = cx - radius; x <= cx + radius; x++)
+                {
+                    var dx = x - cx;
+                    var dz = z - cz;
+                    if (dx * dx + dz * dz <= radius * radius)
+                        SetCell(x, z, terrain, height);
+                }
+            }
+        }
+
+        // Paints overlays without touching base or height.
+        public void OverlayCircle(int cx, int cz, int radius, bool rough, VegLevel veg)
+        {
+            for (var z = cz - radius; z <= cz + radius; z++)
+            {
+                for (var x = cx - radius; x <= cx + radius; x++)
+                {
+                    var dx = x - cx;
+                    var dz = z - cz;
+                    if (dx * dx + dz * dz > radius * radius)
+                        continue;
+                    if (!InBounds(x, z))
+                        continue;
+                    var tracks = HasTracks(x, z);
+                    SetOverlays(x, z, rough, veg, tracks);
+                }
+            }
+        }
+
+        // Movement cost multiplier; +inf when impassable. Road matches
+        // open for now. Rough x4 and veg x2 combine multiplicatively;
+        // tracks never change cost.
+        public static float MoveCost(TerrainType terrain)
+        {
+            switch (terrain)
+            {
+                case TerrainType.Open:
+                case TerrainType.Road:
+                    return 1f;
+                default:
+                    return float.PositiveInfinity;
+            }
+        }
+
+        public float MoveCostAt(int x, int z)
+        {
+            var cost = MoveCost(TerrainAt(x, z));
+            if (float.IsPositiveInfinity(cost))
+                return cost;
+            if (IsRough(x, z))
+                cost *= 4f;
+            if (VegAt(x, z) != VegLevel.None)
+                cost *= 2f;
+            return cost;
+        }
+
+        // Heightfield march for shot blocking. Steps 0.5m; reports the
+        // first step at or under the surface. Leaving the map ends the
+        // march with no hit (sky past the edge, not clamped ground).
+        public bool RayTerrain(float ox, float oy, float oz,
+            float dx, float dy, float dz, float maxDist, out float hitDist)
+        {
+            hitDist = maxDist;
+            for (var t = 0.5f; t <= maxDist; t += 0.5f)
+            {
+                var x = (int)(ox + dx * t);
+                var z = (int)(oz + dz * t);
+                if (!InBounds(x, z))
+                    return false;
+                if (oy + dy * t <= elevation[z * width + x])
+                {
+                    hitDist = t;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Walk only the cells crossed by the burst-to-target segment. Inside
+        // a cell the ground is flat, so the lower end of the segment gives
+        // the greatest obstruction. Exact corner touches have no thickness.
+        public float TerrainObstruction(float x0, float y0, float z0,
+            float x1, float y1, float z1, float limit)
+        {
+            if (Math.Min(y0, y1) >= MaxElevation)
+                return 0f;
+
+            var x = (int)Math.Floor(x0);
+            var z = (int)Math.Floor(z0);
+            var dx = x1 - x0;
+            var dz = z1 - z0;
+            var stepX = Math.Sign(dx);
+            var stepZ = Math.Sign(dz);
+            var strideX = stepX == 0 ? float.PositiveInfinity : 1f / Math.Abs(dx);
+            var strideZ = stepZ == 0 ? float.PositiveInfinity : 1f / Math.Abs(dz);
+            var nextX = stepX == 0 ? strideX : Math.Abs(x + (stepX > 0 ? 1 : 0) - x0) * strideX;
+            var nextZ = stepZ == 0 ? strideZ : Math.Abs(z + (stepZ > 0 ? 1 : 0) - z0) * strideZ;
+            var enter = 0f;
+            var obstruction = 0f;
+            while (InBounds(x, z))
+            {
+                var exit = Math.Min(1f, Math.Min(nextX, nextZ));
+                if (exit > enter)
+                {
+                    var low = y0 + (y1 - y0) * (y1 < y0 ? exit : enter);
+                    obstruction = Math.Max(obstruction, elevation[z * width + x] - low);
+                    if (obstruction >= limit)
+                        return limit;
+                }
+                if (exit >= 1f)
+                    break;
+                if (nextX <= exit)
+                {
+                    x += stepX;
+                    nextX += strideX;
+                }
+                if (nextZ <= exit)
+                {
+                    z += stepZ;
+                    nextZ += strideZ;
+                }
+                enter = exit;
+            }
+            return obstruction;
+        }
+
+        // Crater: parabolic bowl parallel to the local surface (depth is
+        // subtracted from each cell's own height, so slopes keep their
+        // tilt and hulls make the dig shallower in absolute terms).
+        // Touched cells become rough, losing veg and tracks.
+        public void CraterAt(float cx, float cz, float depth, float radius)
+        {
+            if (radius <= 0f || depth <= 0f)
+                return;
+            var r = (int)Math.Ceiling(radius);
+            var x0 = (int)Math.Floor(cx - radius);
+            var z0 = (int)Math.Floor(cz - radius);
+            for (var z = z0; z <= z0 + r * 2 + 1; z++)
+            {
+                for (var x = x0; x <= x0 + r * 2 + 1; x++)
+                {
+                    if (!InBounds(x, z))
+                        continue;
+                    var ddx = (x + 0.5f) - cx;
+                    var ddz = (z + 0.5f) - cz;
+                    var d = (float)Math.Sqrt(ddx * ddx + ddz * ddz);
+                    if (d > radius)
+                        continue;
+                    var t = 1f - (d / radius) * (d / radius);
+                    var i = z * width + x;
+                    elevation[i] = (short)Math.Round(elevation[i] - depth * t);
+                    terrain[i] = (byte)((terrain[i] & BaseMask) | RoughFlag);
+                }
+            }
+        }
+
+        // Trench: 1m wide, 3m deep along the segment, zig-zagging ~10m
+        // legs with alternating 2m offsets where terrain allows (offset
+        // skipped when out of bounds or into impassable). Floor depth is
+        // measured from the lower side wall, so hulls sitting on the line
+        // are excavated rather than raising the floor. Bottom is always
+        // basic open ground. openSouth carves a -1m step on the -z side
+        // of every cut cell so the trench reads open from the south.
+        public void TrenchLine(float x0, float z0, float x1, float z1, bool openSouth = false)
+        {
+            var dx = x1 - x0;
+            var dz = z1 - z0;
+            var len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1f)
+                return;
+            var legs = Math.Max(1, (int)Math.Round(len / 10f));
+            var px = -dz / len;
+            var pz = dx / len;
+            var cut = new System.Collections.Generic.HashSet<int>();
+            var wx = x0;
+            var wz = z0;
+            for (var i = 1; i <= legs; i++)
+            {
+                var t = (float)i / legs;
+                var bx = x0 + dx * t;
+                var bz = z0 + dz * t;
+                var off = 0f;
+                if (i < legs)
+                    off = (i % 2 == 1) ? 2f : -2f;
+                var nx = bx + px * off;
+                var nz = bz + pz * off;
+                if (off != 0f && (!InBounds((int)nx, (int)nz)
+                    || TerrainAt((int)nx, (int)nz) == TerrainType.Impassable))
+                {
+                    nx = bx;
+                    nz = bz;
+                }
+                CutTrenchLeg(wx, wz, nx, nz, cut, openSouth);
+                wx = nx;
+                wz = nz;
+            }
+        }
+
+        void CutTrenchLeg(float x0, float z0, float x1, float z1,
+            System.Collections.Generic.HashSet<int> cut, bool openSouth)
+        {
+            var dx = x1 - x0;
+            var dz = z1 - z0;
+            var len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 0.01f)
+                return;
+            var px = -dz / len;
+            var pz = dx / len;
+            var steps = (int)Math.Ceiling(len / 0.5f);
+            for (var s = 0; s <= steps; s++)
+            {
+                var x = (int)(x0 + dx * s / steps);
+                var z = (int)(z0 + dz * s / steps);
+                if (!InBounds(x, z))
+                    continue;
+                if (!cut.Add(z * width + x))
+                    continue;
+                var ax = (int)(x + 0.5f + px);
+                var az = (int)(z + 0.5f + pz);
+                var bxx = (int)(x + 0.5f - px);
+                var bzz = (int)(z + 0.5f - pz);
+                var floor = (float)HeightAt(x, z) - 3f;
+                var refs = 0;
+                var lowest = float.MaxValue;
+                if (InBounds(ax, az) && !cut.Contains(az * width + ax))
+                {
+                    lowest = HeightAt(ax, az);
+                    refs++;
+                }
+                if (InBounds(bxx, bzz) && !cut.Contains(bzz * width + bxx))
+                {
+                    var h = HeightAt(bxx, bzz);
+                    if (refs == 0 || h < lowest)
+                        lowest = h;
+                    refs++;
+                }
+                if (refs > 0)
+                    floor = lowest - 3f;
+                SetCell(x, z, TerrainType.Open, (short)floor);
+                if (openSouth)
+                    OpenSouthStep(x, z);
+            }
+        }
+
+        // Single -1m step on the -z side of a cut cell: the trench's
+        // south edge reads as an open ramp while the north lip stays a
+        // full wall. Skips trench cells, low ground, and impassable.
+        void OpenSouthStep(int x, int z)
+        {
+            var nz = z - 1;
+            if (!InBounds(x, nz))
+                return;
+            if (HeightAt(x, nz) <= -1)
+                return;
+            var t = TerrainAt(x, nz);
+            if (t == TerrainType.Impassable)
+                return;
+            SetCell(x, nz, t, -1);
+        }
+
+        // Wreck: raises a disc to 1m over the local surface. No flag is
+        // kept; the hull is ordinary raised ground from here on.
+        public void AddHull(float cx, float cz, float radius)
+        {
+            var top = HeightAt((int)cx, (int)cz) + 1;
+            var r = (int)Math.Ceiling(radius);
+            for (var z = (int)cz - r; z <= (int)cz + r; z++)
+            {
+                for (var x = (int)cx - r; x <= (int)cx + r; x++)
+                {
+                    if (!InBounds(x, z))
+                        continue;
+                    var ddx = (x + 0.5f) - cx;
+                    var ddz = (z + 0.5f) - cz;
+                    if (ddx * ddx + ddz * ddz > radius * radius)
+                        continue;
+                    var i = z * width + x;
+                    if (elevation[i] < top)
+                    {
+                        elevation[i] = (short)top;
+                        if (top > maxElevation)
+                            maxElevation = top;
+                    }
+                }
+            }
+        }
+
+        // Tracks stamp on open ground, rough, and light veg (combining
+        // with those overlays); never on road, thick veg, or impassable.
+        // Restamping overwrites, so crossing tracks just persist.
+        public void StampTracks(float cx, float cz, float halfWidth)
+        {
+            if (halfWidth <= 0f)
+                return;
+            var r = (int)Math.Ceiling(halfWidth);
+            for (var z = (int)cz - r; z <= (int)cz + r; z++)
+            {
+                for (var x = (int)cx - r; x <= (int)cx + r; x++)
+                {
+                    if (!InBounds(x, z))
+                        continue;
+                    var ddx = (x + 0.5f) - cx;
+                    var ddz = (z + 0.5f) - cz;
+                    if (ddx * ddx + ddz * ddz > halfWidth * halfWidth)
+                        continue;
+                    if (TerrainAt(x, z) != TerrainType.Open)
+                        continue;
+                    if (VegAt(x, z) == VegLevel.Thick)
+                        continue;
+                    terrain[z * width + x] |= TracksFlag;
+                }
+            }
+        }
+    }
+}

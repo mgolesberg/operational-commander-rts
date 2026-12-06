@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2a32a687a6dc8d245ace7f91201deeda, type: 3}
+  m_Name: InfantryGrenadeLauncher
+  m_EditorClassIdentifier: OCP.Runtime::OCP.PropelledWeaponDef
+  weaponName: 40 mm Infantry Grenade Launcher
+  flavorText: Squad close support upgrade.
+  maximumRangeM: 350
+  damagePerHit: 40
+  secondsPerShot: 20
+  avoidInfantry: 0
+  effectiveRangeM: 150
+  mountSpot: 
+  mountDirectionDeg: 0
+  tntEquivalentKg: 0.07
+  lethalRadiusM: 5
+  casualtyRadiusM: 15
+  casualtyDamage: 0.25
+  maxDamage: 40
+  groundBurstProfile: 1
+  burstHeightM: 0
+  purePressure: 0
+  craterRadiusM: 0
+  craterDepthM: 0
+  minimumCepM: 1
+  maximumCepM: 12
+  dispersionExponent: 1.5
+  alongToCrossRatio: 2
+  highArc: 0
+  sustainedSecondsPerShot: 20
+  reloadPerTubeS: 0
+  flight: 0
+  launchSpeedMS: 0
+  ballisticDrag: 0

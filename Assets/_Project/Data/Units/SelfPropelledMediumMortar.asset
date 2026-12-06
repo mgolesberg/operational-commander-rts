@@ -1,0 +1,78 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
+  m_Name: SelfPropelledMediumMortar
+  m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
+  designerNotes: 
+  flavorText: 
+  air: 0
+  naval: 0
+  unitClass: vehicle
+  specializedClass: artillery
+  health: 82
+  directArmor: 7
+  blastArmor: 10
+  lengthM: 5
+  widthM: 3
+  heightM: 2
+  sizeClass: small
+  movementClass: track
+  topSpeedForwardMS: 21
+  cruiseSpeedMS: 16
+  accelerationForwardMS2: 2.25
+  topSpeedReverseMS: 2.5
+  accelerationReverseMS2: 1.5
+  turnRadiusM: 0
+  rotationDegS: 48
+  reverseMoveDistanceM: 15
+  visionDegRight: 0
+  visionDegLeft: 360
+  standardDetection: 1
+  standardSignature: 1
+  emDetection: 1
+  emSignature: 1
+  commsRangeM: 1
+  commsDirectional: 0
+  wings: 
+  internalSpots: 
+  externalSpots: 8
+  carryValue: 
+  weapons:
+  - {fileID: 11400000, guid: 49d78075203b419890406d40383303b3, type: 2}
+  - {fileID: 11400000, guid: 2970538ef0f83c5439b5bafcbbc14b5a, type: 2}
+  projectileAmmoCapacity: 30000000i
+  directMounts:
+  - mountSpot:
+    mountDirectionDeg: 0
+    freeTraverseDeg: 0
+    freeTraverseDegS: 0
+    minElevationDeg: 0
+    maxElevationDeg: 180
+    verticalDegS: 180
+    topSpeedReductionWhenFiringMS: 0
+    movingAccuracyReduction: 0
+  - mountSpot: front_center
+    mountDirectionDeg: 0
+    freeTraverseDeg: 30
+    freeTraverseDegS: 90
+    minElevationDeg: -10
+    maxElevationDeg: 45
+    verticalDegS: 90
+    topSpeedReductionWhenFiringMS: 0
+    movingAccuracyReduction: 0.05
+  abilities: []
+  vision: []
+  billboard: {fileID: 2800000, guid: 3c7cd1a71de5245418f1598a364b9913, type: 3}
+  billboardRear: {fileID: 0}
+  billboardKneelFront: {fileID: 0}
+  billboardKneelRear: {fileID: 0}
+  turretBillboard: {fileID: 0}

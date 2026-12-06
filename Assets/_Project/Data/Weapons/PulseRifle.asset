@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0eb907c24be989749bd923b3b0f5198b, type: 3}
+  m_Name: PulseRifle
+  m_EditorClassIdentifier: OCP.Runtime::OCP.DirectWeaponDef
+  weaponName: Pulse Rifle
+  flavorText: Centuries ago, the grunt had to lug guns and rocket launchers if he wanted to engaged a variety of threats. The pulse rifle carries enough punch to threaten anything at close range. Don't worry, the generals found other weight for his robot back to hump.
+  maximumRangeM: 500
+  damagePerHit: 19
+  secondsPerShot: 2
+  avoidInfantry: 0
+  accuracy1m2At500M: 0.34
+  mountSpot: top_right
+  mountDirectionDeg: 0
+  freeTraverseDeg: 45
+  freeTraverseDegS: 120
+  minElevationDeg: 0
+  maxElevationDeg: 180
+  verticalDegS: 180
+  topSpeedReductionWhenFiringMS: 0
+  movingAccuracyReduction: 0

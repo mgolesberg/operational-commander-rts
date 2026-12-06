@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2a32a687a6dc8d245ace7f91201deeda, type: 3}
+  m_Name: Grenade
+  m_EditorClassIdentifier: OCP.Runtime::OCP.PropelledWeaponDef
+  weaponName: Frag Grenade
+  flavorText: M67 numbers; the belt-fed 40mm shares the stat line.
+  maximumRangeM: 35
+  effectiveRangeM: 35
+  damagePerHit: 1
+  secondsPerShot: 3
+  avoidInfantry: 0
+  mountSpot: 
+  mountDirectionDeg: 0
+  tntEquivalentKg: 0.25
+  lethalRadiusM: 4
+  casualtyRadiusM: 12
+  casualtyDamage: 0.25
+  maxDamage: 1
+  groundBurstProfile: 1
+  burstHeightM: 0
+  purePressure: 0
+  craterRadiusM: 0
+  craterDepthM: 0
+  flight: 1
+  launchSpeedMS: 15
+  ballisticDrag: 1e-4
