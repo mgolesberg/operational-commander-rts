@@ -5,96 +5,74 @@ namespace OCP
 {
     internal sealed class SelectedUnitPanel
     {
-        const float Height = 100f;
-        const float Gap = 6f;
-        const float CardMinWidth = 112f;
-        const float CardMaxWidth = 196f;
+        const float Gap = 4f;
         readonly List<Unit> units = new List<Unit>();
-        int page;
-
-        Rect Bounds
-        {
-            get
-            {
-                var desiredWidth = Mathf.Max(224f, Mathf.Min(720f, 16f + units.Count * (CardMinWidth + Gap)));
-                var width = Mathf.Min(desiredWidth, Mathf.Max(1f, Screen.width - 24f));
-                return new Rect((Screen.width - width) * 0.5f, Screen.height - 218f, width, Height);
-            }
-        }
-
-        public bool Contains(Vector2 point)
-        {
-            return units.Count > 0 && Bounds.Contains(point);
-        }
+        Vector2 scroll;
+        GUIStyle nameStyle;
 
         public void Refresh()
         {
             UnitSelection.CopySelected(units);
             units.RemoveAll(unit => unit == null || !unit.isActiveAndEnabled || unit.health <= 0f);
-        }
-
-        public void Draw()
-        {
             if (units.Count == 0)
-            {
-                page = 0;
-                return;
-            }
-
-            var bounds = Bounds;
-            var columns = Mathf.Max(1, Mathf.FloorToInt((bounds.width - 16f + Gap) / (CardMinWidth + Gap)));
-            var pages = (units.Count + columns - 1) / columns;
-            page = Mathf.Clamp(page, 0, pages - 1);
-            var cardWidth = Mathf.Min(CardMaxWidth, (bounds.width - 16f - (columns - 1) * Gap) / columns);
-            var previousColor = GUI.color;
-            var previousEnabled = GUI.enabled;
-            Fill(bounds, new Color(0.055f, 0.095f, 0.13f, 0.97f));
-            GUI.color = Color.white;
-            GUI.BeginGroup(bounds);
-            GUI.Label(new Rect(8f, 2f, bounds.width - 16f, 22f), units.Count + " selected");
-            if (pages > 1)
-            {
-                var right = bounds.width - 8f;
-                GUI.enabled = previousEnabled && page > 0;
-                if (GUI.Button(new Rect(right - 108f, 3f, 25f, 20f), "<"))
-                    page--;
-                GUI.enabled = previousEnabled && page < pages - 1;
-                if (GUI.Button(new Rect(right - 25f, 3f, 25f, 20f), ">"))
-                    page++;
-                GUI.enabled = previousEnabled;
-                GUI.Label(new Rect(right - 75f, 2f, 47f, 22f), (page + 1) + "/" + pages);
-            }
-            var first = page * columns;
-            var shown = Mathf.Min(columns, units.Count - first);
-            var left = (bounds.width - (shown * cardWidth + (shown - 1) * Gap)) * 0.5f;
-            for (var i = 0; i < shown; i++)
-                DrawUnit(new Rect(left + i * (cardWidth + Gap), 26f, cardWidth, 66f), units[first + i]);
-            GUI.EndGroup();
-            GUI.color = previousColor;
+                scroll = Vector2.zero;
         }
 
-        static void DrawUnit(Rect rect, Unit unit)
+        public void Draw(Rect bounds)
         {
-            if (unit == null)
+            if (bounds.width <= 4f || bounds.height <= 20f)
                 return;
+            nameStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11, clipping = TextClipping.Clip };
+            Fill(bounds, new Color(0.075f, 0.13f, 0.17f));
+            var title = units.Count == 0 ? "No units selected" : units.Count + " selected";
+            GUI.Label(new Rect(bounds.x + 6f, bounds.y, bounds.width - 12f, 21f), title);
+            if (units.Count == 0)
+                return;
+
+            var view = new Rect(bounds.x + 4f, bounds.y + 22f, bounds.width - 8f, bounds.height - 26f);
+            if (view.width < 26f || view.height < 18f)
+                return;
+            var tileHeight = Mathf.Min(67f, view.height - Gap);
+            var columns = Mathf.Max(1, Mathf.FloorToInt((view.width + Gap) / 86f));
+            var rows = (units.Count + columns - 1) / columns;
+            if (rows * (tileHeight + Gap) > view.height)
+                columns = Mathf.Max(1, Mathf.FloorToInt((view.width - 16f + Gap) / 86f));
+            rows = (units.Count + columns - 1) / columns;
+            var contentHeight = rows * (tileHeight + Gap);
+            var contentWidth = view.width - (contentHeight > view.height ? 16f : 0f);
+            var tileWidth = Mathf.Min(108f, (contentWidth - (columns - 1) * Gap) / columns);
+            scroll.y = Mathf.Clamp(scroll.y, 0f, Mathf.Max(0f, contentHeight - view.height));
+            scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, contentWidth, contentHeight));
+            for (var i = 0; i < units.Count; i++)
+            {
+                var row = i / columns;
+                var y = row * (tileHeight + Gap);
+                if (y + tileHeight < scroll.y || y > scroll.y + view.height)
+                    continue;
+                DrawUnit(new Rect(i % columns * (tileWidth + Gap), y, tileWidth, tileHeight), units[i]);
+            }
+            GUI.EndScrollView();
+        }
+
+        void DrawUnit(Rect rect, Unit unit)
+        {
             Fill(rect, new Color(0.12f, 0.20f, 0.26f));
             var name = unit.def != null ? unit.def.name : unit.gameObject.name;
-            GUI.Label(new Rect(rect.x + 5f, rect.y + 1f, rect.width - 10f, 19f), name);
+            GUI.Label(new Rect(rect.x + 2f, rect.y, rect.width - 4f, 16f), name, nameStyle);
             var portrait = unit.def != null ? unit.def.billboard : null;
-            if (portrait != null)
-                GUI.DrawTexture(new Rect(rect.x + 5f, rect.y + 21f, 33f, 29f), portrait, ScaleMode.ScaleToFit);
+            if (portrait != null && rect.height > 40f)
+                GUI.DrawTexture(new Rect(rect.x + 4f, rect.y + 16f, rect.width - 8f, rect.height - 38f), portrait, ScaleMode.ScaleToFit);
             var health = unit.health.ToString("0.#") + " / " + unit.maxHealth.ToString("0.#");
-            var textLeft = portrait != null ? 39f : 5f;
-            GUI.Label(new Rect(rect.x + textLeft, rect.y + 23f, rect.width - textLeft - 5f, 22f), health);
-
-            var track = new Rect(rect.x + 5f, rect.y + 53f, rect.width - 10f, 7f);
+            if (rect.height >= 35f)
+                GUI.Label(new Rect(rect.x, rect.yMax - 22f, rect.width, 15f), health, nameStyle);
+            var track = new Rect(rect.x + 4f, rect.yMax - 6f, rect.width - 8f, 4f);
             Fill(track, new Color(0.025f, 0.04f, 0.05f));
             var fraction = unit.HealthFraction;
             track.width *= fraction;
             Fill(track, Unit.HealthColor(fraction));
         }
 
-        static void Fill(Rect rect, Color color)
+        internal static void Fill(Rect rect, Color color)
         {
             var previous = GUI.color;
             GUI.color = color;

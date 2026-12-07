@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: Asteroid Belt
   flavorText: Twenty-five millimeters of sustained disagreement.
   maximumRangeM: 2500
-  damagePerHit: 19
+  damagePerHit: 24
   secondsPerShot: 1
   avoidInfantry: 0
   accuracy1m2At500M: 0.3

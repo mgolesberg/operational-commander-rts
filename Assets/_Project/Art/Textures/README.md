@@ -97,3 +97,8 @@ The source archives and imported albedos use [CC0 1.0 Universal](https://creativ
 | [Ground037](https://ambientcg.com/view?id=Ground037) | ambientCG | Thick vegetation |
 | [Ground027](https://ambientcg.com/view?id=Ground027) | ambientCG | Unassigned |
 | [sandy_gravel_02](https://polyhaven.com/a/sandy_gravel_02) | Poly Haven | Unassigned |
+
+## Metal texture credits
+
+- **Dark gray stainless** (`Dark_grey_stainless_steel_heavily_scratched_worn_indented_top_edge_metal_surface_texture.jpg`) by Sisters.seamless, own work. Used on prototype vehicle hulls and weapon mounts. [Wikimedia Commons](https://commons.wikimedia.org/wiki/Special:Redirect/page/122348498) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- **Brushed metal** (`Brushedmetal.jpg`) by Aidan.Sullivan at English Wikibooks. [Wikimedia Commons](https://commons.wikimedia.org/wiki/Special:Redirect/page/8728185) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).

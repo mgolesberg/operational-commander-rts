@@ -6,6 +6,10 @@ modify units. Entry point is a load dashboard with Campaign and Skirmish.
 
 ## Folder logic (why this shape)
 
+From the Unity repository root, the sibling Obsidian vault is at `../ocp-rts-notes/`.
+Its `Agent/` folder contains the active project plans and decision records. See
+`../AGENTS.md` for the reading order and update workflow.
+
 - `Data/` holds the DESIGN as Unity ScriptableObjects (stats, costs, techs).
   Code in `Scripts/Runtime/` only OPERATES on that data. Balance tweaks never
   touch code — same split BAR uses with `gamedata/` + `units/` + `weapons/`.

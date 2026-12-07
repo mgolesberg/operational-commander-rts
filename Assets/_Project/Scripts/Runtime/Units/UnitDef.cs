@@ -30,6 +30,8 @@ namespace OCP
         [Tooltip("Meters")] public float lengthM = 1f;
         [Tooltip("Meters")] public float widthM = 1f;
         [Tooltip("Meters")] public float heightM = 1f;
+        [Tooltip("Meters the primary gun extends past the hull when pointing forward")]
+        [Min(0f)] public float gunOverhangM;
         [Tooltip("Note key: size_class (e.g. micro)")]
         public string sizeClass;
 
@@ -116,6 +118,7 @@ namespace OCP
         [Header("Art (billboard plates)")]
         [Tooltip("Optional prototype shape for 3D test views.")]
         public PrototypeVehicleShape prototypeVehicleShape;
+        public Texture2D prototypeVehicleTexture;
         [Tooltip("Front view; sized from length/height")]
         public Texture2D billboard;
         [Tooltip("Rear view when facing away from the camera; null reuses front")]

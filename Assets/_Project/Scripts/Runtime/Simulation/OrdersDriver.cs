@@ -6,7 +6,7 @@ namespace OCP
     // Demo driver for unit orders: builds the sim (tracker + order book)
     // on a repainted orders map, spawns two scripted forces, syncs views,
     // draws tracers, and shows a readout. Click units to select;
-    // right-click / A/M/S/H/G issue orders through OrderInput.
+    // right-click / A/S/D/F/G issue orders through OrderInput.
     public sealed class OrdersDriver : MonoBehaviour
     {
         public UnitDef infantryDef;
@@ -82,6 +82,9 @@ namespace OCP
 
         string[] log = new string[LogSize];
         int logCount;
+
+        internal MapData HudMap => map;
+        internal Unit[] HudUnits => units;
 
         public OrderBook Sim
         {
@@ -719,7 +722,7 @@ namespace OCP
             else if (scenario == DemoScenario.TrenchRat)
                 title = "Trench rat";
             GUI.Label(new Rect(10f, y, 800f, 20f),
-                title + " -- t=" + clock.ToString("F1") + "s (A/M/G + click, S stop, H hide, RMB smart)");
+                title + " -- t=" + clock.ToString("F1") + "s (A/D/G + click, S stop, F hold fire, RMB smart)");
             y += 22f;
             var pending = OrderInput.PendingLabel();
             if (pending.Length > 0)

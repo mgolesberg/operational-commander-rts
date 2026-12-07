@@ -70,12 +70,12 @@ namespace OCP
             GUILayout.Label("Right-click enemy: chase it");
             GUILayout.Label("Right-click ground / ally: move + fire");
             GUILayout.Label("Infantry + right-click friendly transport: board");
-            GUILayout.Label("U: unload selected transports");
             GUILayout.Label("A, click: attack-move (enemy = chase)");
-            GUILayout.Label("M / D, click: quiet move (no firing)");
-            GUILayout.Label("G, click: attack ground point");
-            GUILayout.Label("S: stop - H: hide in trench (no fire)");
-            GUILayout.Label("F: hold fire (stay, no fire)");
+            GUILayout.Label("S: stop and fire at will");
+            GUILayout.Label("D, click: priority move (move and fire)");
+            GUILayout.Label("F: hold fire. Double-tap F, then click: quiet move.");
+            GUILayout.Label("G, click: fire at point");
+            GUILayout.Label("U: unload selected transports");
             GUILayout.Label("Shift + order: queue one leg (S clears)");
             GUILayout.Label("Queue colors: green move - blue priority - red attack");
             GUILayout.Label("Esc / right-click: cancel order mode");

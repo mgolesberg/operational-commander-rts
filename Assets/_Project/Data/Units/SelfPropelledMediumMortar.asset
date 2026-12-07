@@ -19,6 +19,7 @@ MonoBehaviour:
   unitClass: vehicle
   specializedClass: artillery
   prototypeVehicleShape: 3
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
   health: 82
   directArmor: 7
   blastArmor: 10

@@ -18,10 +18,10 @@ namespace OCP
         const float PulsarDamage = 13.333333f;
         const float PulsarPeriod = 0.75f;
         const float PulsarAcc = 0.24f;
-        const float ACDamage = 19f;
+        const float ACDamage = 24f;
         const float ACPeriod = 1f;
         const float ACAcc = 0.30f;
-        const float MidDamage = 44f;
+        const float MidDamage = 56f;
         const float MidPeriod = 3f;
         const float MidAcc = 0.40f;
         const float CannonDamage = 132f;
@@ -34,6 +34,12 @@ namespace OCP
         const int TankExteriorSpots = 12;
         const float BuggyHP = 48f;
         const float TankHP = 180f;
+        const float BuggyLengthM = 6f;
+        const float BuggyWidthM = 3f;
+        const float BuggyHeightM = 2f;
+        const float TankLengthM = 7f;
+        const float TankWidthM = 3f;
+        const float TankHeightM = 2f;
         const int BuggyDirectArmor = 4;
         const int TankDirectArmor = 14;
         const float ArmorMin = 0.5f;
@@ -201,9 +207,11 @@ namespace OCP
             var sigCannon = DirectAim.SigmaFromAccuracy(CannonAcc);
 
             CombatBody buggy;
-            buggy.x = 0f; buggy.z = 0f; buggy.radius = 3f; buggy.topY = 3f;
+            buggy.x = 0f; buggy.z = 0f;
+            buggy.radius = System.Math.Max(BuggyLengthM, BuggyWidthM) * 0.5f; buggy.topY = BuggyHeightM;
             CombatBody tank;
-            tank.x = 0f; tank.z = 0f; tank.radius = 5f; tank.topY = 3f;
+            tank.x = 0f; tank.z = 0f;
+            tank.radius = System.Math.Max(TankLengthM, TankWidthM) * 0.5f; tank.topY = TankHeightM;
             var buggyArmor = new BodyArmor[1];
             buggyArmor[0].directArmor = BuggyDirectArmor;
             var tankArmor = new BodyArmor[1];

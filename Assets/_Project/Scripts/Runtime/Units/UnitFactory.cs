@@ -70,7 +70,7 @@ namespace OCP
             var geometry = PrototypeVehicleGeometry.For(def);
             var size = new Vector3(def.widthM, def.heightM, def.lengthM);
             var root = CreateRoot(def, position, name, size);
-            var texture = BlockMaterial(def.billboard);
+            var texture = BlockMaterial(def.prototypeVehicleTexture != null ? def.prototypeVehicleTexture : def.billboard);
             var panels = TeamPanelMaterial(friendly);
             var hull = new GameObject("Hull");
             hull.transform.SetParent(root.transform, false);

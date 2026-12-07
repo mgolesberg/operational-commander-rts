@@ -476,6 +476,11 @@ namespace OCP
             return IsRiding(id) && seat[id] < internalSpots[carrier[id] - 1];
         }
 
+        internal bool HasTransportSeats(int id)
+        {
+            return IsAlive(id) && passengers[id] != null;
+        }
+
         public bool CanBoard(int id, int vehicle)
         {
             return IsAlive(id) && IsAlive(vehicle) && !IsRiding(id)

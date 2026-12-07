@@ -24,8 +24,10 @@ MonoBehaviour:
   lengthM: 1
   widthM: 1
   heightM: 2
+  gunOverhangM: 0
   sizeClass: micro
   locomotionClass: 1
+  movementClass: 
   topSpeedForwardMS: 1.67
   cruiseSpeedMS: 1.67
   accelerationForwardMS2: 1
@@ -34,6 +36,7 @@ MonoBehaviour:
   brakingMS2: 8
   turnRadiusM: 0
   rotationDegS: 120
+  reverseMoveDistanceM: 0
   visionDegRight: 1
   visionDegLeft: 2
   standardDetection: 1
@@ -85,6 +88,8 @@ MonoBehaviour:
     widthDeg: 360
     traverseWithWeapon: 0
     weaponSlot: 0
+  prototypeVehicleShape: 0
+  prototypeVehicleTexture: {fileID: 0}
   billboard: {fileID: 2800000, guid: fa83f362171729d469bd6b3c36a2b2dc, type: 3}
   billboardRear: {fileID: 2800000, guid: c87f5c9f94fcd594e8660f9759d45d8b, type: 3}
   billboardKneelFront: {fileID: 2800000, guid: d7188b6715394e44eaaa27860f1adc21, type: 3}

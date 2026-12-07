@@ -5,9 +5,9 @@ namespace OCP
 {
     // Mouse + hotkey order issuance. Right-click smart-orders the selection
     // (enemy unit -> chase it, anything else -> priority move there).
-    // A/M/D/G arm click-targeted attack-move/quiet-move/attack-ground,
-    // S stops, H hides, F holds fire, Escape cancels. Holding Shift with
-    // any of A/M/D/G/right-click
+    // A/D/G arm click-targeted attack-move/priority-move/attack-ground,
+    // S stops, F holds fire, double F arms quiet move, Escape cancels. Holding Shift with
+    // any targeted order or right-click
     // queues that one order behind the current one (from Idle it issues
     // at once). Every order click exits targeting mode, so the next click
     // selects again; S or a fresh unshifted order clears the queue. Sits on the
@@ -18,16 +18,16 @@ namespace OCP
     {
         public OrdersDriver driver;
         public KeyCode attackMoveKey = KeyCode.A;
-        public KeyCode moveKey = KeyCode.M;
-        public KeyCode quietMoveKey = KeyCode.D;
+        [UnityEngine.Serialization.FormerlySerializedAs("quietMoveKey")]
+        public KeyCode moveOrderKey = KeyCode.D;
         public KeyCode stopKey = KeyCode.S;
-        public KeyCode hideKey = KeyCode.H;
         public KeyCode holdFireKey = KeyCode.F;
         public KeyCode attackGroundKey = KeyCode.G;
+        public KeyCode unloadKey = KeyCode.U;
         public float clickThresholdPx = 5f;
 
-        public enum PendingOrder { None, AttackMove, Move, AttackGround }
-        public enum Command { Move, AttackMove, AttackGround, Stop, Hide, HoldFire }
+        public enum PendingOrder { None, AttackMove, PriorityMove, QuietMove, AttackGround }
+        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload }
 
         public bool Ready => driver != null && driver.Sim != null;
 
@@ -43,16 +43,21 @@ namespace OCP
             switch (pending)
             {
                 case PendingOrder.AttackMove:
-                    return "A: attack-move, click point (enemy = chase)";
-                case PendingOrder.Move:
-                    return "M: move, click point";
+                    return "Click a point to attack-move or an enemy to chase.";
+                case PendingOrder.PriorityMove:
+                    return "Click a point for Priority Move.";
+                case PendingOrder.QuietMove:
+                    return "Click a point to move without firing.";
                 case PendingOrder.AttackGround:
-                    return "G: attack-ground, click point";
+                    return "Click a point to attack ground.";
                 default:
                     return "";
             }
         }
 
+        const float HoldFireDoubleTapSeconds = 0.30f;
+        float holdFireTapAt = float.NegativeInfinity;
+        readonly List<Unit> holdFireSelection = new List<Unit>();
         Camera cam;
         readonly List<LineRenderer> indirectPreviews = new();
         Material previewMaterial;
@@ -76,22 +81,24 @@ namespace OCP
                 return;
             if (Input.GetKeyDown(attackMoveKey))
                 Activate(Command.AttackMove);
-            else if (Input.GetKeyDown(moveKey) || Input.GetKeyDown(quietMoveKey))
-                Activate(Command.Move);
+            else if (Input.GetKeyDown(moveOrderKey))
+                Activate(Command.PriorityMove);
             else if (Input.GetKeyDown(attackGroundKey))
                 Activate(Command.AttackGround);
             else if (Input.GetKeyDown(KeyCode.Escape))
+            {
                 pending = PendingOrder.None;
+                holdFireTapAt = float.NegativeInfinity;
+            }
             if (Input.GetKeyDown(KeyCode.Quote))
                 JumpToSelection();
-            if (Input.GetKeyDown(KeyCode.U))
-                IssueUnload();
+            if (Input.GetKeyDown(unloadKey))
+                Activate(Command.Unload);
             if (Input.GetKeyDown(stopKey))
                 Activate(Command.Stop);
-            if (Input.GetKeyDown(hideKey))
-                Activate(Command.Hide);
             if (Input.GetKeyDown(holdFireKey))
                 Activate(Command.HoldFire);
+            CompleteHoldFireTap(Time.unscaledTime);
             if (Input.GetMouseButtonDown(0))
             {
                 leftArmed = !CommandHud.PointerOver;
@@ -148,29 +155,60 @@ namespace OCP
         {
             switch (command)
             {
-                case Command.Move: return moveKey;
+                case Command.PriorityMove: return moveOrderKey;
                 case Command.AttackMove: return attackMoveKey;
                 case Command.AttackGround: return attackGroundKey;
                 case Command.Stop: return stopKey;
-                case Command.Hide: return hideKey;
-                case Command.HoldFire: return holdFireKey;
+                case Command.HoldFire:
+                case Command.QuietMove: return holdFireKey;
+                case Command.Unload: return unloadKey;
                 default: return KeyCode.None;
             }
         }
 
         public void Activate(Command command)
         {
-            if (!Ready)
+            if (!Ready || GetCommandSelectionCount() == 0)
                 return;
+            if (command == Command.HoldFire)
+            {
+                TapHoldFire(Time.unscaledTime);
+                return;
+            }
+            holdFireTapAt = float.NegativeInfinity;
             switch (command)
             {
-                case Command.Move: pending = PendingOrder.Move; break;
+                case Command.PriorityMove: pending = PendingOrder.PriorityMove; break;
+                case Command.QuietMove: pending = PendingOrder.QuietMove; break;
                 case Command.AttackMove: pending = PendingOrder.AttackMove; break;
                 case Command.AttackGround: pending = PendingOrder.AttackGround; break;
                 case Command.Stop: pending = PendingOrder.None; IssueStop(); break;
                 case Command.Hide: pending = PendingOrder.None; IssueHide(); break;
-                case Command.HoldFire: pending = PendingOrder.None; IssueHoldFire(); break;
+                case Command.Unload: if (HasSelectedTransport()) IssueUnload(); break;
             }
+        }
+
+        // Defer the single tap so double F leaves the existing order intact until a target is chosen.
+        void TapHoldFire(float now)
+        {
+            if (now - holdFireTapAt <= HoldFireDoubleTapSeconds)
+            {
+                Activate(Command.QuietMove);
+                return;
+            }
+
+            CompleteHoldFireTap(now);
+            pending = PendingOrder.None;
+            holdFireTapAt = now;
+            UnitSelection.CopySelected(holdFireSelection);
+        }
+
+        void CompleteHoldFireTap(float now)
+        {
+            if (float.IsNegativeInfinity(holdFireTapAt) || now - holdFireTapAt <= HoldFireDoubleTapSeconds)
+                return;
+            holdFireTapAt = float.NegativeInfinity;
+            IssueHoldFire();
         }
 
         public int GetCommandSelectionCount()
@@ -185,6 +223,18 @@ namespace OCP
             return count;
         }
 
+        public bool HasSelectedTransport()
+        {
+            var count = SelectedUnits();
+            for (var i = 0; i < count; i++)
+            {
+                var unit = selection[i];
+                if (Controllable(unit) && driver.Sim.HasTransportSeats(unit.unitId))
+                    return true;
+            }
+            return false;
+        }
+
         readonly List<LineRenderer> rangePreviews = new();
         string indirectRangeLabel;
 
@@ -194,7 +244,8 @@ namespace OCP
             var impactsShown = 0;
             indirectRangeLabel = null;
             var battery = driver.Battery;
-            if (battery != null && (pending == PendingOrder.AttackGround || pending == PendingOrder.AttackMove))
+            if (battery != null && !CommandHud.PointerOver
+                && (pending == PendingOrder.AttackGround || pending == PendingOrder.AttackMove))
             {
                 var enemy = pending == PendingOrder.AttackMove ? PickUnit() : null;
                 var target = Usable(enemy) && enemy.side != driver.playerSide ? enemy.unitId : -1;
@@ -450,19 +501,9 @@ namespace OCP
                 }
                 pending = PendingOrder.None;
             }
-            else if (mode == PendingOrder.Move)
+            else if (mode == PendingOrder.PriorityMove || mode == PendingOrder.QuietMove)
             {
-                var n = SelectedUnits();
-                for (var i = 0; i < n; i++)
-                {
-                    if (Controllable(selection[i]))
-                    {
-                        if (queue)
-                            driver.Sim.QueuePointOrder(selection[i].unitId, UnitOrder.Move, point.x, point.z);
-                        else
-                            driver.Sim.SetMove(selection[i].unitId, point.x, point.z);
-                    }
-                }
+                IssueMove(point, queue, priority: mode == PendingOrder.PriorityMove);
                 pending = PendingOrder.None;
             }
             else
@@ -473,6 +514,7 @@ namespace OCP
 
         void ResolveSmartClick()
         {
+            holdFireTapAt = float.NegativeInfinity;
             var queue = Queueing();
             var picked = PickUnit();
             if (picked != null && picked.side != driver.playerSide && Usable(picked)
@@ -508,16 +550,23 @@ namespace OCP
                 point = picked.transform.position;
             else if (!PickGround(out point))
                 return;
+            IssueMove(point, queue, priority: true);
+        }
+
+        void IssueMove(Vector3 point, bool queue, bool priority)
+        {
             var count = SelectedUnits();
             for (var i = 0; i < count; i++)
             {
-                if (Controllable(selection[i]))
-                {
-                    if (queue)
-                        driver.Sim.QueuePointOrder(selection[i].unitId, UnitOrder.PriorityMove, point.x, point.z);
-                    else
-                        driver.Sim.SetPriorityMove(selection[i].unitId, point.x, point.z);
-                }
+                var unit = selection[i];
+                if (!Controllable(unit))
+                    continue;
+                if (queue)
+                    driver.Sim.QueuePointOrder(unit.unitId, priority ? UnitOrder.PriorityMove : UnitOrder.Move, point.x, point.z);
+                else if (priority)
+                    driver.Sim.SetPriorityMove(unit.unitId, point.x, point.z);
+                else
+                    driver.Sim.SetMove(unit.unitId, point.x, point.z);
             }
         }
 
@@ -582,22 +631,23 @@ namespace OCP
 
         void IssueHide()
         {
-            var n = SelectedUnits();
-            for (var i = 0; i < n; i++)
+            var count = SelectedUnits();
+            for (var i = 0; i < count; i++)
             {
-                if (Controllable(selection[i]))
-                    driver.Sim.SetHide(selection[i].unitId);
+                var unit = selection[i];
+                if (Controllable(unit))
+                    driver.Sim.SetHide(unit.unitId);
             }
         }
 
         void IssueHoldFire()
         {
-            var n = SelectedUnits();
-            for (var i = 0; i < n; i++)
+            foreach (var unit in holdFireSelection)
             {
-                if (Controllable(selection[i]))
-                    driver.Sim.SetHoldFire(selection[i].unitId);
+                if (Controllable(unit))
+                    driver.Sim.SetHoldFire(unit.unitId);
             }
+            holdFireSelection.Clear();
         }
     }
 }

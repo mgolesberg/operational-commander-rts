@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: Medium Cannon
   flavorText: Big enough to matter, small enough to bring along.
   maximumRangeM: 3500
-  damagePerHit: 44
+  damagePerHit: 56
   secondsPerShot: 3
   avoidInfantry: 1
   accuracy1m2At500M: 0.4

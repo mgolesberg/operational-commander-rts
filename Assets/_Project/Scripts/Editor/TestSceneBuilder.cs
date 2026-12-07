@@ -11,6 +11,8 @@ namespace OCP.Editor
     // Works in Built-in and URP projects (transparent shader auto-detected).
     public static class TestSceneBuilder
     {
+        const string VehicleTexturePath = "Assets/_Project/Art/Textures/Dark_grey_stainless_steel_heavily_scratched_worn_indented_top_edge_metal_surface_texture.jpg";
+
         const string ScenePath = "Assets/_Project/Scenes/Test_MarineLines.unity";
         const string InfantryAssetName = "Futuristic_Grayscale_Mech_Infantry_Transparent";
         const string BuggyPortraitName = "300px-Halo_Reach_Warthog";
@@ -240,6 +242,78 @@ namespace OCP.Editor
             EditorSceneManager.SaveScene(scene, scenePath);
             Debug.Log("OCP: saved " + scenePath);
         }
+
+        [MenuItem("OCP/Build Terrain Speed Test Scene")]
+        public static void BuildTerrainSpeedTestScene()
+        {
+            const string scenePath = "Assets/_Project/Scenes/Test_TerrainSpeed.unity";
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var map = TerrainSpeedTestDriver.CreateMap();
+            var materials = MakeTerrainMaterials();
+            const int chunkCells = 100;
+            for (var z = 0; z < map.height / chunkCells; z++)
+            {
+                for (var x = 0; x < map.width / chunkCells; x++)
+                {
+                    var chunk = new GameObject($"Terrain_{x}_{z}");
+                    chunk.AddComponent<MeshFilter>().sharedMesh = MapView.BuildChunk(map, x, z, chunkCells);
+                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                }
+            }
+
+            var stripeMaterial = MakeOpaque(new Color(0.92f, 0.92f, 0.86f));
+            AddLine("Start line", TerrainSpeedTestDriver.StartX);
+            AddLine("Finish line", TerrainSpeedTestDriver.FinishX);
+
+            var cameraObject = new GameObject("Main Camera");
+            cameraObject.tag = "MainCamera";
+            cameraObject.AddComponent<Camera>();
+            var camera = cameraObject.AddComponent<RtsCamera>();
+            camera.focus = new Vector3((TerrainSpeedTestDriver.StartX + TerrainSpeedTestDriver.FinishX) * 0.5f, 0f, map.height * 0.5f);
+            camera.pitch = 57f;
+            camera.distance = 900f;
+            camera.maxDistance = 1600f;
+            camera.minX = 0f;
+            camera.maxX = map.width;
+            camera.minZ = 0f;
+            camera.maxZ = map.height;
+
+            var lightObject = new GameObject("Key Light");
+            lightObject.AddComponent<Light>().type = LightType.Directional;
+            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+
+            var driver = new GameObject("Terrain speed test").AddComponent<TerrainSpeedTestDriver>();
+            driver.units = new[]
+            {
+                LoadUnit("Infantry"),
+                LoadUnit("PulsarBuggy"),
+                LoadUnit("IronCurtainTank"),
+                LoadUnit("SelfPropelledMediumMortar")
+            };
+            driver.courseCamera = camera;
+            EditorSceneManager.SaveScene(scene, scenePath);
+            Debug.Log("OCP: saved " + scenePath);
+
+            static UnitDef LoadUnit(string name)
+            {
+                var path = $"Assets/_Project/Data/Units/{name}.asset";
+                var def = AssetDatabase.LoadAssetAtPath<UnitDef>(path);
+                if (def == null)
+                    throw new FileNotFoundException("Missing terrain speed test unit definition", path);
+                return def;
+            }
+
+            void AddLine(string name, float x)
+            {
+                var line = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                line.name = name;
+                Object.DestroyImmediate(line.GetComponent<Collider>());
+                line.transform.position = new Vector3(x, 0.025f, map.height * 0.5f);
+                line.transform.localScale = new Vector3(0.55f, 0.05f, map.height - 16f);
+                line.GetComponent<MeshRenderer>().sharedMaterial = stripeMaterial;
+            }
+        }
+
 
         const string DirtAlbedo = "dirt_diff_1k.jpg";
         const float TerrainTileMeters = 4f;
@@ -1307,7 +1381,7 @@ namespace OCP.Editor
             def.flavorText = "Twenty-five millimeters of sustained disagreement.";
             def.maximumRangeM = 2500f;
             def.accuracy1m2At500M = 0.30f;
-            def.damagePerHit = 19f;
+            def.damagePerHit = 24f;
             def.secondsPerShot = 1f;
             EditorUtility.SetDirty(def);
             return def;
@@ -1321,7 +1395,7 @@ namespace OCP.Editor
             def.flavorText = "Big enough to matter, small enough to bring along.";
             def.maximumRangeM = 3500f;
             def.accuracy1m2At500M = 0.40f;
-            def.damagePerHit = 44f;
+            def.damagePerHit = 56f;
             def.secondsPerShot = 3f;
             def.avoidInfantry = true;
             def.mountSpot = "top_center";
@@ -1411,12 +1485,13 @@ namespace OCP.Editor
             def.unitClass = "motorized";
             def.specializedClass = "light";
             def.prototypeVehicleShape = PrototypeVehicleShape.Buggy;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.health = 48f;
             def.directArmor = 4;
             def.blastArmor = 4;
             def.lengthM = 6f;
             def.widthM = 3f;
-            def.heightM = 3f;
+            def.heightM = 2f;
             def.sizeClass = "small";
             def.locomotionClass = LocomotionClass.Wheeled;
             def.topSpeedForwardMS = 28f;
@@ -1459,6 +1534,7 @@ namespace OCP.Editor
             def.unitClass = "vehicle";
             def.specializedClass = "artillery";
             def.prototypeVehicleShape = PrototypeVehicleShape.MortarCarrier;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.locomotionClass = LocomotionClass.Track;
             def.sizeClass = "small";
             def.health = 82f;
@@ -1500,12 +1576,14 @@ namespace OCP.Editor
             def.unitClass = "vehicle";
             def.specializedClass = "armor";
             def.prototypeVehicleShape = PrototypeVehicleShape.Tank;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.health = 180f;
             def.directArmor = 14;
             def.blastArmor = 40;
-            def.lengthM = 10f;
-            def.widthM = 7f;
-            def.heightM = 3f;
+            def.lengthM = 7f;
+            def.widthM = 3f;
+            def.heightM = 2f;
+            def.gunOverhangM = 3f;
             def.sizeClass = "medium";
             def.locomotionClass = LocomotionClass.Track;
             def.topSpeedForwardMS = 16.67f;

@@ -29,6 +29,10 @@ I reserve the right to change these as I get a play-testable product.
 Unity project layout lives under `Assets/_Project/`. Start with
 [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) for the folder logic and structure map.
 
+In the local workspace, agent instructions are in `../AGENTS.md`. The sibling
+Obsidian vault holds active planning notes in `../ocp-rts-notes/Agent/`, including
+the vision, current state, decisions, release roadmap, feature ledger, and backlogs.
+
 
 # AI statement
 Like almost all modern software, this code base is heavily developed by generative AI. Humans remain in charge of project design, prompting, validation, and verification.
