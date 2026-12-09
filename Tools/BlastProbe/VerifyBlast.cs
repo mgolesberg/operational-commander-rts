@@ -105,7 +105,9 @@ namespace OCP
                 r, cover, skyline, armor, ref rng);
         }
 
-        public static int Run()
+        // Pass a mirror to resolve exposures against authoritative Sim terrain;
+        // null samples the spare store directly for the standalone baseline.
+        public static int Run(Func<CompositeTerrain, IExplosionTerrain> mirror = null)
         {
             failures = 0;
             var log = new StringBuilder();
@@ -133,7 +135,7 @@ namespace OCP
             ScenarioTrench(log, table);
             ScenarioVehicles(log, table);
             ScenarioAirburst(log, table);
-            Checks(table);
+            Checks(table, mirror);
             log.AppendLine(failures == 0 ? "BLAST OK" : "BLAST FAILURES: " + failures);
             Console.Write(log.ToString());
             return failures;
@@ -197,12 +199,19 @@ namespace OCP
             }
         }
 
-        static void Checks(BlastWeapon[] table)
+        static IExplosionTerrain ResolveTerrain(Func<CompositeTerrain, IExplosionTerrain> mirror, CompositeTerrain map)
+        {
+            if (mirror == null)
+                return map;
+            return mirror(map);
+        }
+
+        static void Checks(BlastWeapon[] table, Func<CompositeTerrain, IExplosionTerrain> mirror)
         {
             Console.WriteLine("Checks:");
-            CheckTerrainShadows();
-            CheckBodyExposure();
-            CheckCoverScene();
+            CheckTerrainShadows(mirror);
+            CheckBodyExposure(mirror);
+            CheckCoverScene(mirror);
             CheckGroundBurstProfiles();
             CheckDemoAim("155mm ground lane", 200.5f, 0f, 44.5f, 650f);
             CheckDemoAim("155mm trench lane", 200.5f, 0f, 124.5f, 650f);
@@ -305,22 +314,26 @@ namespace OCP
             Check("solver hits grenade target", miss < 2f, "miss=" + miss.ToString("F1") + "m");
         }
 
-        static void CheckTerrainShadows()
+        static void CheckTerrainShadows(Func<CompositeTerrain, IExplosionTerrain> mirror)
         {
-            var map = new MapData(64, 64);
+            var map = new CompositeTerrain(64, 64);
             map.FillRect(10, 10, 30, 10, TerrainType.Open, -3);
+            // The bulk ray benchmark stays on the legacy tracer as a diagnostic;
+            // every gate assertion below resolves against the passed terrain.
+            var terrain = ResolveTerrain(mirror, map);
             const float limit = ExplosiveDamage.FullShadowDepthM;
-            var exposed = map.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, 0.5f, 11.5f, limit);
-            var shallow = map.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, -0.5f, 10.5f, limit);
-            var deep = map.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, -2.5f, 10.5f, limit);
+            var exposed = terrain.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, 0.5f, 11.5f, limit);
+            var shallow = terrain.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, -0.5f, 10.5f, limit);
+            var deep = terrain.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, -2.5f, 10.5f, limit);
             Check("trench depth increases obstruction", exposed == 0f && shallow > 0f && deep == limit,
                 exposed.ToString("F2") + " / " + shallow.ToString("F2") + " / " + deep.ToString("F2"));
-            var overhead = map.TerrainObstruction(20.5f, 5f, 10.5f, 20.5f, -2.5f, 10.5f, limit);
-            var alongTrench = map.TerrainObstruction(12.5f, -3f, 10.5f, 20.5f, -2.5f, 10.5f, limit);
+            var overhead = terrain.TerrainObstruction(20.5f, 5f, 10.5f, 20.5f, -2.5f, 10.5f, limit);
+            var alongTrench = terrain.TerrainObstruction(12.5f, -3f, 10.5f, 20.5f, -2.5f, 10.5f, limit);
             Check("clear overhead and along-trench paths", overhead == 0f && alongTrench == 0f,
-                "both clear");
+                "overhead=" + overhead.ToString("F2") + " along=" + alongTrench.ToString("F2"));
             map.AddHull(20.5f, 25.5f, 1f);
-            var behindHull = map.TerrainObstruction(20.5f, 0f, 30.5f, 20.5f, 0.5f, 20.5f, limit);
+            terrain = ResolveTerrain(mirror, map);
+            var behindHull = terrain.TerrainObstruction(20.5f, 0f, 30.5f, 20.5f, 0.5f, 20.5f, limit);
             Check("raised wreck casts a shadow", behindHull > 0f, behindHull.ToString("F2"));
 
             var openDamage = ShadowDamage(0f, 0f, false);
@@ -333,7 +346,7 @@ namespace OCP
             Check("crater bypasses terrain shadow", ShadowDamage(deep, 10f, true)
                 == ShadowDamage(0f, 10f, true), "same seeded burst");
 
-            var wideMap = new MapData(512, 512);
+            var wideMap = new CompositeTerrain(512, 512);
             wideMap.SetCell(0, 0, TerrainType.Open, 10); // Disable the flat-map shortcut.
             const int rays = 100000;
             var checksum = 0f;
@@ -355,13 +368,14 @@ namespace OCP
                 0f, !fragments, craterR, 10f, obstruction, 0, ref rng);
         }
 
-        static void CheckBodyExposure()
+        static void CheckBodyExposure(Func<CompositeTerrain, IExplosionTerrain> mirror)
         {
-            var map = new MapData(40, 40);
+            var map = new CompositeTerrain(40, 40);
             map.SetCell(20, 20, TerrainType.Open, -1);
-            var standing = ExplosionExposure.Sample(map, 10.5f, 0f, 20.5f,
+            var openGround = ResolveTerrain(mirror, map);
+            var standing = ExplosionExposure.Sample(openGround, 10.5f, 0f, 20.5f,
                 20.5f, -1f, 20.5f, 2f, 1f, 1f, -1f, 0f, true, false);
-            var crouched = ExplosionExposure.Sample(map, 10.5f, 0f, 20.5f,
+            var crouched = ExplosionExposure.Sample(openGround, 10.5f, 0f, 20.5f,
                 20.5f, -1f, 20.5f, 1f, 1f, 1f, -1f, 0f, true, false);
             Check("above-lip infantry gets full exposure", standing.blast == 1f
                 && standing.fragments == 1f && crouched.blast < 1f && crouched.fragments == 0f,
@@ -369,7 +383,8 @@ namespace OCP
 
             map.SetCell(20, 20, TerrainType.Open, 0);
             map.FillRect(15, 16, 15, 24, TerrainType.Open, 1);
-            var partial = SampleVehicle(map, -1f, true);
+            var lowWall = ResolveTerrain(mirror, map);
+            var partial = SampleVehicle(lowWall, -1f, true);
             Check("low wall gives partial vehicle exposure", partial.blast > 0.25f
                 && partial.blast < 1f && partial.fragments > 0f && partial.fragments < 1f
                 && !partial.frontArmor, "blast=" + partial.blast.ToString("F2")
@@ -377,12 +392,18 @@ namespace OCP
 
             map.FillRect(15, 16, 15, 24, TerrainType.Open, 0);
             map.FillRect(18, 16, 18, 24, TerrainType.Open, 3);
-            var front = SampleVehicle(map, -1f, true);
-            var ordinaryVehicle = SampleVehicle(map, -1f, false);
-            var rear = SampleVehicle(map, 1f, true);
+            var tallWall = ResolveTerrain(mirror, map);
+            var front = SampleVehicle(tallWall, -1f, true);
+            var ordinaryVehicle = SampleVehicle(tallWall, -1f, false);
+            var rear = SampleVehicle(tallWall, 1f, true);
             Check("only exposed frontal armor qualifies", front.frontArmor && front.fragments == 0.25f
                 && !ordinaryVehicle.frontArmor && !rear.frontArmor
-                && front.blast == rear.blast && front.blast == ordinaryVehicle.blast, "same wall and body");
+                && Math.Abs(front.blast - rear.blast) < 0.001f
+                && Math.Abs(front.blast - ordinaryVehicle.blast) < 0.001f,
+                "front fa=" + front.frontArmor + " frag=" + front.fragments.ToString("F2")
+                + " blast=" + front.blast.ToString("F2") + " ord fa=" + ordinaryVehicle.frontArmor
+                + " ord blast=" + ordinaryVehicle.blast.ToString("F2")
+                + " rear fa=" + rear.frontArmor + " rear blast=" + rear.blast.ToString("F2"));
             var normalDamage = ExposureDamage(ordinaryVehicle, 0f);
             var armoredDamage = ExposureDamage(front, 0f);
             Check("front plate further reduces the combined hit", armoredDamage < normalDamage
@@ -393,15 +414,16 @@ namespace OCP
                 "same seeded burst");
         }
 
-        static ExplosionExposure SampleVehicle(MapData map, float facingX, bool frontalArmor)
+        static ExplosionExposure SampleVehicle(IExplosionTerrain terrain, float facingX, bool frontalArmor)
         {
-            return ExplosionExposure.Sample(map, 10.5f, 0f, 20.5f, 20.5f, 0f, 20.5f,
+            return ExplosionExposure.Sample(terrain, 10.5f, 0f, 20.5f, 20.5f, 0f, 20.5f,
                 3f, 3f, 8f, facingX, 0f, false, frontalArmor);
         }
 
-        static void CheckCoverScene()
+        static void CheckCoverScene(Func<CompositeTerrain, IExplosionTerrain> mirror)
         {
             var map = MapPresets.CreateExplosiveCoverDemo();
+            var terrain = ResolveTerrain(mirror, map);
             var damage = new float[6];
             var feet = new float[] { -3f, 0f, -2.05f, 0f, 0f, 0f };
             for (var lane = 0; lane < damage.Length; lane++)
@@ -410,7 +432,7 @@ namespace OCP
                 var z = MapPresets.ExplosiveCoverLaneZ(lane);
                 var offsetX = MapPresets.ExplosiveCoverLaneOffsetX(lane);
                 var burstX = MapPresets.ExplosiveCoverBurstXForLane(lane);
-                var exposure = ExplosionExposure.Sample(map, burstX, 0f, z,
+                var exposure = ExplosionExposure.Sample(terrain, burstX, 0f, z,
                     MapPresets.ExplosiveCoverTargetX + offsetX, feet[lane], z, infantry ? 2f : 3f,
                     infantry ? 1f : 7f, infantry ? 1f : 10f, 0f, 1f, infantry, !infantry);
                 var rng = new XorShift(1234u);

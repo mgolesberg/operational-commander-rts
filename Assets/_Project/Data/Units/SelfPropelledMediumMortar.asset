@@ -18,18 +18,18 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: artillery
-  prototypeVehicleShape: 3
-  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
   health: 82
   directArmor: 7
   blastArmor: 10
-  lengthM: 5
-  widthM: 3
-  heightM: 2
+  lengthM: 4.9
+  widthM: 2.7
+  heightM: 2.2
+  gunOverhangM: 0
   sizeClass: small
   locomotionClass: 2
-  topSpeedForwardMS: 21
-  cruiseSpeedMS: 16
+  movementClass: 
+  topSpeedForwardMS: 17.78
+  cruiseSpeedMS: 17.78
   accelerationForwardMS2: 2.25
   topSpeedReverseMS: 2.5
   accelerationReverseMS2: 1.5
@@ -52,9 +52,9 @@ MonoBehaviour:
   weapons:
   - {fileID: 11400000, guid: 49d78075203b419890406d40383303b3, type: 2}
   - {fileID: 11400000, guid: 2970538ef0f83c5439b5bafcbbc14b5a, type: 2}
-  projectileAmmoCapacity: 30000000i
+  projectileAmmoCapacity: 72000000i
   directMounts:
-  - mountSpot:
+  - mountSpot: 
     mountDirectionDeg: 0
     freeTraverseDeg: 0
     freeTraverseDegS: 0
@@ -74,7 +74,9 @@ MonoBehaviour:
     movingAccuracyReduction: 0.05
   abilities: []
   vision: []
-  billboard: {fileID: 2800000, guid: 3c7cd1a71de5245418f1598a364b9913, type: 3}
+  prototypeVehicleShape: 3
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
+  billboard: {fileID: 0}
   billboardRear: {fileID: 0}
   billboardKneelFront: {fileID: 0}
   billboardKneelRear: {fileID: 0}

@@ -28,7 +28,8 @@ namespace OCP
             public GameObject marker;
         }
 
-        readonly MapData map;
+        readonly ITerrainQueries map;
+        readonly IExplosionTerrain coverTerrain;
         readonly UnitTracker tracker;
         readonly OrderBook orders;
         readonly Unit[] units;
@@ -46,9 +47,10 @@ namespace OCP
         public int LaunchCount { get; private set; }
         public int ImpactCount { get; private set; }
 
-        public IndirectBattery(MapData map, UnitTracker tracker, OrderBook orders, Unit[] units, uint seed)
+        public IndirectBattery(ITerrainQueries map, UnitTracker tracker, OrderBook orders, Unit[] units, uint seed, IExplosionTerrain coverTerrain = null)
         {
             this.map = map;
+            this.coverTerrain = coverTerrain ?? (IExplosionTerrain)map;
             this.tracker = tracker;
             this.orders = orders;
             this.units = units;
@@ -197,7 +199,7 @@ namespace OCP
                 var distance = IndirectTrajectory.PlanarRange(burst, point);
                 var exposure = orders.IsExteriorRider(id) || distance <= weapon.craterRadiusM
                     ? new ExplosionExposure { blast = 1f, fragments = 1f }
-                    : ExplosionExposure.Sample(map, burst.x, burst.y, burst.z, point.x, point.y, point.z,
+                    : ExplosionExposure.Sample(coverTerrain, burst.x, burst.y, burst.z, point.x, point.y, point.z,
                         def.heightM, def.widthM, def.lengthM, Mathf.Sin(target.yaw), Mathf.Cos(target.yaw),
                         def.unitClass == "infantry", def.HasAbility("frontal_armor"));
                 var damage = weapon.groundBurstProfile == GroundBurstProfile.Legacy

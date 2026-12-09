@@ -1,0 +1,10 @@
+{
+  "name": "Sim.Tests.Editor",
+  "references": [
+    "Sim.Tests"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "autoReferenced": false
+}

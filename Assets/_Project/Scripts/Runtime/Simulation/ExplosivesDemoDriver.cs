@@ -54,7 +54,7 @@ namespace OCP
         XorShift dispersionRng;
         Material trajectoryMaterial;
 
-        MapData map;
+        CompositeTerrain map;
         XorShift rng;
         float clock;
         bool[] launched;
@@ -158,8 +158,8 @@ namespace OCP
                 if (target?.unit == null || target.dead || target.groundVelocity == Vector2.zero)
                     continue;
                 var position = target.unit.transform.position;
-                position.x = Mathf.Clamp(position.x + target.groundVelocity.x * dt, 0f, map.width - 0.01f);
-                position.z = Mathf.Clamp(position.z + target.groundVelocity.y * dt, 0f, map.height - 0.01f);
+                position.x = Mathf.Clamp(position.x + target.groundVelocity.x * dt, 0f, map.Width - 0.01f);
+                position.z = Mathf.Clamp(position.z + target.groundVelocity.y * dt, 0f, map.Height - 0.01f);
                 position.y = map.HeightAt((int)position.x, (int)position.z);
                 target.unit.transform.position = position;
             }

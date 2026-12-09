@@ -74,6 +74,8 @@ namespace OCP
         public DirectFireDomain domain;
         public float hp;
         public float radius;
+        public float hitboxWidth;
+        public float hitboxLength;
         public float topY;
         public float topSpeed;
         public float reverseSpeed;
@@ -106,6 +108,7 @@ namespace OCP
         public float dist;
         public float damage;
         public DirectFireDomain domain;
+        public int weaponId;
     }
 
     // (observerId, targetId) visibility hook. Null = everything observed
@@ -137,7 +140,11 @@ namespace OCP
         public const float OnFireKillS = 180f; // On fire: kills in ~3min
 
         readonly int maxUnits;
-        readonly MapData map;
+        readonly ITerrainQueries terrain;
+        readonly IDirectRayResolver directRays;
+        readonly int[] flowWanted;
+        readonly int[] flowBuiltWanted;
+        int flowBuiltCount;
         readonly UnitTracker tracker;
         readonly FlowField flow;
         readonly ObservedFn observed;
@@ -153,6 +160,8 @@ namespace OCP
         readonly float[] hp;
         readonly float[] maxHp;
         readonly float[] radius;
+        readonly float[] hitboxHalfWidth;
+        readonly float[] hitboxHalfLength;
         readonly float[] topY;
         readonly float[] indirectRange;
         readonly float[] topSpeed;
@@ -222,11 +231,21 @@ namespace OCP
         readonly bool[] lucky;
         readonly bool[] critRolled;
 
-        public OrderBook(int maxUnits, MapData map, UnitTracker tracker,
-            FlowField flow, uint seed, ObservedFn observed, TerrainSpeedTable terrainSpeeds = null)
+        public OrderBook(int maxUnits, ITerrainQueries map, UnitTracker tracker,
+            FlowField flow, uint seed, ObservedFn observed, TerrainSpeedTable terrainSpeeds = null,
+            IDirectRayResolver directRays = null, ITerrainQueries terrain = null)
         {
             this.maxUnits = maxUnits;
-            this.map = map;
+            this.terrain = terrain ?? map;
+            if (directRays != null)
+                this.directRays = directRays;
+            else if (map is IShotOcclusion)
+                this.directRays = new OccludedDirectRayResolver((IShotOcclusion)map);
+            else
+                this.directRays = LegacyDirectRayResolver.Instance;
+            this.flowWanted = new int[maxUnits];
+            this.flowBuiltWanted = new int[maxUnits];
+            this.flowBuiltCount = 0;
             this.tracker = tracker;
             this.flow = flow;
             this.observed = observed;
@@ -244,6 +263,8 @@ namespace OCP
             hp = new float[maxUnits];
             maxHp = new float[maxUnits];
             radius = new float[maxUnits];
+            hitboxHalfWidth = new float[maxUnits];
+            hitboxHalfLength = new float[maxUnits];
             topY = new float[maxUnits];
             indirectRange = new float[maxUnits];
             topSpeed = new float[maxUnits];
@@ -293,8 +314,8 @@ namespace OCP
             shots = new DirectShot[maxUnits * MaxSlots];
             hits = new DirectHit[maxUnits * MaxSlots];
             fired = new List<FiredShot>(maxUnits * MaxSlots);
-            var nx = (map.width + 11) / 12;
-            var nz = (map.height + 11) / 12;
+            var nx = (this.terrain.Width + 11) / 12;
+            var nz = (this.terrain.Height + 11) / 12;
             grid.minX = 0f;
             grid.minZ = 0f;
             grid.cellSize = 12f;
@@ -308,7 +329,7 @@ namespace OCP
             grid.overflowCount = 0;
             rng = new XorShift(seed);
             transportRng = new XorShift(seed ^ 0x8BE3F21Du);
-            flow.BuildCoarse(map);
+            flow.BuildCoarse(this.terrain);
             flowValid = false;
             shotCount = 0;
             kneeling = new bool[maxUnits];
@@ -346,6 +367,8 @@ namespace OCP
             hp[id] = a.hp;
             maxHp[id] = a.hp;
             radius[id] = a.radius;
+            hitboxHalfWidth[id] = a.hitboxWidth > 0f ? a.hitboxWidth * 0.5f : radius[id];
+            hitboxHalfLength[id] = a.hitboxLength > 0f ? a.hitboxLength * 0.5f : radius[id];
             topY[id] = a.topY;
             topSpeed[id] = a.topSpeed;
             rotRad[id] = a.rotRadS;
@@ -356,7 +379,7 @@ namespace OCP
             reverseAcceleration[id] = a.reverseAcceleration;
             braking[id] = a.braking;
             reverseMoveDistance[id] = a.reverseMoveDistance;
-            groundY[id] = map.HeightAt((int)a.x, (int)a.z);
+            groundY[id] = terrain.HeightAt((int)a.x, (int)a.z);
             side[id] = a.side;
             domain[id] = a.domain;
             locomotion[id] = a.locomotion;
@@ -570,15 +593,15 @@ namespace OCP
                 var angle = hull.yaw + (index / (float)capacity + attempt / 8f) * 2f * (float)Math.PI;
                 var x = hull.x + MathF.Sin(angle) * distance;
                 var z = hull.z + MathF.Cos(angle) * distance;
-                if (x < 0f || x >= map.width || z < 0f || z >= map.height
-                    || !map.IsPassable((int)x, (int)z))
+                if (x < 0f || x >= terrain.Width || z < 0f || z >= terrain.Height
+                    || !terrain.IsPassable((int)x, (int)z))
                     continue;
-                PlaceRider(id, x, z, hull.yaw, map.HeightAt((int)x, (int)z));
+                PlaceRider(id, x, z, hull.yaw, terrain.HeightAt((int)x, (int)z));
                 return true;
             }
             if (!destroyed)
                 return false;
-            PlaceRider(id, hull.x, hull.z, hull.yaw, map.HeightAt((int)hull.x, (int)hull.z));
+            PlaceRider(id, hull.x, hull.z, hull.yaw, terrain.HeightAt((int)hull.x, (int)hull.z));
             return true;
         }
 
@@ -822,8 +845,8 @@ namespace OCP
         {
             if (x < 0f)
                 return 0f;
-            if (x > map.width)
-                return map.width;
+            if (x > terrain.Width)
+                return terrain.Width;
             return x;
         }
 
@@ -831,8 +854,8 @@ namespace OCP
         {
             if (z < 0f)
                 return 0f;
-            if (z > map.height)
-                return map.height;
+            if (z > terrain.Height)
+                return terrain.Height;
             return z;
         }
 
@@ -873,7 +896,9 @@ namespace OCP
                 CombatBody b;
                 b.x = u.x;
                 b.z = u.z;
-                b.radius = IsExteriorRider(id) ? RiderSizeM * 0.5f : radius[id];
+                var exterior = IsExteriorRider(id);
+                b.halfWidth = exterior ? RiderSizeM * 0.5f : hitboxHalfWidth[id];
+                b.halfLength = exterior ? RiderSizeM * 0.5f : hitboxHalfLength[id];
                 b.topY = EffTop(id);
                 bodies[s] = b;
                 heights[s] = groundY[id];
@@ -890,14 +915,14 @@ namespace OCP
             {
                 // Sky ceiling 500m above the highest terrain: climbing rays
                 // terminate there instead of flying to max range.
-                var skyY = map.MaxElevation + DirectFire.SkyMarginM;
+                var skyY = terrain.MaxElevation + DirectFire.SkyMarginM;
                 for (var i = 0; i < shotCount; i++)
                 {
                     var exclude = shots[i].excludeIndex;
                     if (exclude >= 0)
                         shots[i].excludeIndex = bodyByTrackerSlot[exclude];
                 }
-                DirectFire.Resolve(shots, shotCount, bodies, count, armor, memUsed, now,
+                directRays.Resolve(shots, shotCount, bodies, count, armor, memUsed, now,
                     heights, crestFlags, ref grid, ref rng, hits, skyY);
                 for (var i = 0; i < shotCount; i++)
                 {
@@ -925,7 +950,7 @@ namespace OCP
                             }
                         }
                     }
-                    LogShot(i, h.distance);
+                    LogShot(i, h.distance, shotWeaponIds[i]);
                 }
             }
             for (var id = 0; id < maxUnits; id++)
@@ -1031,7 +1056,7 @@ namespace OCP
             if (!tracker.TryGet(id, out u))
                 return;
             if (rng.NextUnit() < sizeBase * (1f - over))
-                map.AddHull(u.x, u.z, radius[id]);
+                terrain.AddHull(u.x, u.z, radius[id]);
         }
 
         // Critical roll on dropping below 25%: on fire / smoking (empty:
@@ -1048,7 +1073,7 @@ namespace OCP
                 lucky[id] = true;
         }
 
-        void LogShot(int i, float dist)
+        void LogShot(int i, float dist, int weaponId)
         {
             FiredShot f;
             var s = shots[i];
@@ -1061,13 +1086,14 @@ namespace OCP
             f.dist = dist;
             f.damage = s.baseDamage;
             f.domain = s.domain;
+            f.weaponId = weaponId;
             fired.Add(f);
         }
 
         void Act(int id, ref TrackedUnit u, float dt, float now)
         {
             movementFraction[id] = 0f;
-            var g = map.HeightAt((int)u.x, (int)u.z);
+            var g = terrain.HeightAt((int)u.x, (int)u.z);
             if (locomotion[id] == LocomotionClass.Leg)
             {
                 // Trench Rat: infantry climb at most 1 m/s vertically.
@@ -1240,16 +1266,63 @@ namespace OCP
                 FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
         }
 
+        // Coarse cells of every steered unit, deduplicated: the goal flood
+        // stops once all of these are settled. Blocked cells stay in the set
+        // for membership (a unit standing on one brakes, exactly like a full
+        // flood) but never count toward termination (they never pop).
+        int CollectFlowWanted()
+        {
+            var count = 0;
+            for (var id = 0; id < maxUnits; id++)
+            {
+                if (!IsAlive(id) || IsRiding(id))
+                    continue;
+                TrackedUnit u;
+                if (!tracker.TryGet(id, out u))
+                    continue;
+                var cell = flow.CellIndex(u.x, u.z);
+                var dup = false;
+                for (var i = 0; i < count; i++)
+                {
+                    if (flowWanted[i] == cell)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup)
+                    flowWanted[count++] = cell;
+            }
+            return count;
+        }
+
+        void RecomputeFlow(float goalX, float goalZ)
+        {
+            var count = CollectFlowWanted();
+            flow.ComputeGoal(goalX, goalZ, flowWanted, count);
+            flowGoalX = goalX;
+            flowGoalZ = goalZ;
+            flowValid = true;
+            for (var i = 0; i < count; i++)
+                flowBuiltWanted[i] = flowWanted[i];
+            flowBuiltCount = count;
+        }
+
+        bool FlowBuiltContains(int cell)
+        {
+            for (var i = 0; i < flowBuiltCount; i++)
+            {
+                if (flowBuiltWanted[i] == cell)
+                    return true;
+            }
+            return false;
+        }
+
         void FlowStep(int id, ref TrackedUnit u, float goalX, float goalZ, float dt, float now,
             bool allowReverse = false, float stoppingRadius = ArrivalM)
         {
             if (!flowValid || goalX != flowGoalX || goalZ != flowGoalZ)
-            {
-                flow.ComputeGoal(goalX, goalZ);
-                flowGoalX = goalX;
-                flowGoalZ = goalZ;
-                flowValid = true;
-            }
+                RecomputeFlow(goalX, goalZ);
             float fx, fz;
             flow.SampleDir(u.x, u.z, out fx, out fz);
             if (fx == 0f && fz == 0f)
@@ -1260,14 +1333,34 @@ namespace OCP
                 var gz = goalZ - u.z;
                 var d2 = gx * gx + gz * gz;
                 var near = flow.CellSize * 1.5f;
-                if (d2 >= near * near || d2 < 1e-6f)
+                if (d2 >= near * near)
+                {
+                    // Far with no gradient: either truly unreachable or a
+                    // cell the last build never settled (late joiner).
+                    // Rebuild once in the latter case; otherwise brake,
+                    // exactly like a full flood.
+                    if (!FlowBuiltContains(flow.CellIndex(u.x, u.z)))
+                    {
+                        RecomputeFlow(goalX, goalZ);
+                        flow.SampleDir(u.x, u.z, out fx, out fz);
+                    }
+                    if (fx == 0f && fz == 0f)
+                    {
+                        BrakeToStop(id, ref u, dt);
+                        return;
+                    }
+                }
+                else if (d2 < 1e-6f)
                 {
                     BrakeToStop(id, ref u, dt);
                     return;
                 }
-                var d = MathF.Sqrt(d2);
-                fx = gx / d;
-                fz = gz / d;
+                else
+                {
+                    var d = MathF.Sqrt(d2);
+                    fx = gx / d;
+                    fz = gz / d;
+                }
             }
             var desired = MathF.Atan2(fx, fz);
             var goalDx = goalX - u.x;
@@ -1299,10 +1392,6 @@ namespace OCP
             if (reversing)
                 speed = -Math.Min(speed, reverseSpeed[id] * terrainFactor);
             Drive(id, ref u, speed * factor, terrainFactor, dt);
-            // Tracks disabled 2026-12-04 (D-016): per-tick stamping per
-            // vehicle costs too much for now. Re-enable by restoring:
-            // if (domain[id] != DirectFireDomain.Infantry)
-            //     map.StampTracks(u.x, u.z, radius[id]);
         }
 
         // Take Cover: infantry kneel after 2s stationary, except against a
@@ -1364,7 +1453,7 @@ namespace OCP
         {
             var ix = (int)x;
             var iz = (int)z;
-            var startH = map.HeightAt(ix, iz);
+            var startH = terrain.HeightAt(ix, iz);
             var r = (int)HideSeekM;
             var found = false;
             var bestD2 = float.PositiveInfinity;
@@ -1376,9 +1465,9 @@ namespace OCP
                 {
                     var cx = ix + dx;
                     var cz = iz + dz;
-                    if (!map.InBounds(cx, cz))
+                    if (!terrain.InBounds(cx, cz))
                         continue;
-                    if (map.HeightAt(cx, cz) > startH - 2)
+                    if (terrain.HeightAt(cx, cz) > startH - 2)
                         continue;
                     var d2 = (float)(dx * dx + dz * dz);
                     if (d2 < bestD2)
@@ -1398,12 +1487,12 @@ namespace OCP
         {
             var ix = (int)x;
             var iz = (int)z;
-            var rim = map.HeightAt(ix, iz);
+            var rim = terrain.HeightAt(ix, iz);
             for (var dz = -2; dz <= 2; dz++)
             {
                 for (var dx = -2; dx <= 2; dx++)
                 {
-                    var h = map.HeightAt(ix + dx, iz + dz);
+                    var h = terrain.HeightAt(ix + dx, iz + dz);
                     if (h > rim)
                         rim = h;
                 }
@@ -1425,7 +1514,7 @@ namespace OCP
             // Deep enough anywhere counts: a 1m stop radius strands units
             // on the ramp next to a 1m-wide floor, so depth rules and
             // only exact arrival backs it up.
-            if (map.HeightAt((int)u.x, (int)u.z) <= map.HeightAt((int)st.destX, (int)st.destZ))
+            if (terrain.HeightAt((int)u.x, (int)u.z) <= terrain.HeightAt((int)st.destX, (int)st.destZ))
             {
                 BrakeToStop(id, ref u, dt);
                 return;
@@ -1485,7 +1574,7 @@ namespace OCP
 
         float TerrainSpeedFactor(int id, float x, float z)
         {
-            var profile = map.SpeedProfileAt((int)x, (int)z);
+            var profile = terrain.SpeedProfileAt((int)x, (int)z);
             if (profile == MapData.ImpassableProfile || profile == MapData.DeepWaterProfile)
                 return 0f;
             return terrainSpeeds != null ? terrainSpeeds.Multiplier(profile, locomotion[id]) : 1f;
@@ -1581,9 +1670,9 @@ namespace OCP
 
         void SurveyDir(int ix, int iz, int dx, int dz, ref float lip, ref float rise)
         {
-            var h = map.HeightAt(ix, iz);
-            var dh = map.HeightAt(ix + dx, iz + dz) - h;
-            var g = (h - map.HeightAt(ix - 2 * dx, iz - 2 * dz)) * 0.5f;
+            var h = terrain.HeightAt(ix, iz);
+            var dh = terrain.HeightAt(ix + dx, iz + dz) - h;
+            var g = (h - terrain.HeightAt(ix - 2 * dx, iz - 2 * dz)) * 0.5f;
             var s = (dh - g) / MathF.Sqrt(g * g + 1f);
             var a = s < 0f ? -s : s;
             if (a > lip)
@@ -1708,7 +1797,7 @@ namespace OCP
 
         bool TryMoveTo(ref TrackedUnit unit, float x, float z)
         {
-            if (!map.CanTraverse(unit.x, unit.z, x, z))
+            if (!terrain.CanTraverse(unit.x, unit.z, x, z))
                 return false;
             unit.x = x;
             unit.z = z;
@@ -1964,7 +2053,7 @@ namespace OCP
             if (Sprinting(id, now))
                 return;
             var exclude = tracker.SlotOf(id);
-            var gy = map.HeightAt((int)px, (int)pz);
+            var gy = terrain.HeightAt((int)px, (int)pz);
             for (var s = 0; s < MaxSlots; s++)
             {
                 if (!SlotLive(id, s))
@@ -1981,6 +2070,17 @@ namespace OCP
                 nextFire[i] = now + period[i];
                 AppendShot(id, i, exclude, ref u, px, gy + 0.5f, pz);
             }
+        }
+
+        // Slewed elevation for the barrel model, mirroring AimTurret's clamp.
+        public float VisualMountPitch(int id, int slot)
+        {
+            var i = id * MaxSlots + slot;
+            var pitch = turretPitch[i];
+            var mount = slotMounts[i];
+            if (!mount.limitElevation)
+                return pitch;
+            return Math.Min(mount.maxElevationRad, Math.Max(mount.minElevationRad, pitch));
         }
 
         // Slews the mount toward the target bearing, clamped to its arc.
@@ -2067,7 +2167,7 @@ namespace OCP
             if (maxRange > DirectFire.MaxRayDistanceM)
                 maxRange = DirectFire.MaxRayDistanceM;
             float dirt;
-            if (map.RayTerrain(muzzleX, muzzleY, muzzleZ, dx, dy, dz, maxRange, out dirt))
+            if (terrain.RayTerrain(muzzleX, muzzleY, muzzleZ, dx, dy, dz, maxRange, out dirt))
                 maxRange = dirt; // terrain stops lasers cold; dirt is invincible
             DirectShot s;
             s.ox = muzzleX;

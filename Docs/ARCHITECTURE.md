@@ -4,9 +4,32 @@ Unity RTS: mil-sim meets SupCom/Total Annihilation. Units on a 3D map damage
 each other, buildings extract resources and build units, techs/doctrines
 modify units. Entry point is a load dashboard with Campaign and Skirmish.
 
+## Deterministic simulation foundation
+
+The v0.2.0 simulation code lives in `Assets/_Project/Scripts/Sim/`. The
+pure C# core advances in 100 ms steps. Unit positions use integer centimeters,
+heightfield imports use signed decimeters, and Unity maps simulation X/Y/Z to
+Unity x/z/y. The Unity presenter reads snapshots and interpolates between steps.
+The prototype battle scenes still drive their orders and combat through
+`OCP.Runtime`. The [feature ledger](../../docs-rts/Agent/FEATURES.md)
+tracks their migration.
+
+Run the shared fixtures and reference workload from this repository root.
+
+```powershell
+dotnet run --project Tools/Sim/Sim.csproj -c Release
+dotnet run --project Tools/Sim/Sim.csproj -c Release -- benchmark 80 100000
+```
+
+With Unity 6000.6.11f1, run `Sim.Tests.DeterminismChecks.Verify` through
+`-executeMethod` in batch mode. To exercise the Windows Mono player, run
+`Sim.Tests.VerificationBuild.BuildWindows` through the same option, then
+launch `Build/SimVerification/SimVerification.exe -batchmode -nographics`.
+The Unity editor generates the temporary verification scene.
+
 ## Folder logic (why this shape)
 
-From the Unity repository root, the sibling Obsidian vault is at `../ocp-rts-notes/`.
+From the Unity repository root, the sibling Obsidian vault is at `../docs-rts/`.
 Its `Agent/` folder contains the active project plans and decision records. See
 `../AGENTS.md` for the reading order and update workflow.
 

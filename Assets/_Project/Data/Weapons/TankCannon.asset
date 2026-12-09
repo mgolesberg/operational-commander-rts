@@ -19,6 +19,7 @@ MonoBehaviour:
   secondsPerShot: 8
   avoidInfantry: 1
   accuracy1m2At500M: 0.5
+  tracerTint: {r: 0, g: 0, b: 0, a: 0}
   mountSpot: top_center
   mountDirectionDeg: 0
   freeTraverseDeg: 360

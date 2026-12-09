@@ -13,7 +13,9 @@ $files = @(
     "$root/Assets/_Project/Scripts/Runtime/Combat/ExplosiveDamage.cs",
     "$root/Assets/_Project/Scripts/Runtime/Combat/Ballistics.cs",
     "$root/Assets/_Project/Scripts/Runtime/Map/MapData.cs",
+    "$root/Assets/_Project/Scripts/Runtime/Map/ITerrainQueries.cs",
     "$root/Assets/_Project/Scripts/Runtime/Map/MapPresets.cs",
+    "$root/Assets/_Project/Scripts/Runtime/Map/TiledTerrain.cs",
     "$root/Assets/_Project/Scripts/Runtime/Simulation/ExplosionExposure.cs",
     "$here/VerifyBlast.cs"
 )

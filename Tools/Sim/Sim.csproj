@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net7.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Assets/_Project/Scripts/Sim/Core/*.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Sim/Content/*.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Sim/Protocol/*.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Sim/Runner/*.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Sim/Tests/*.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/MapData.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/ITerrainQueries.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/TiledTerrain.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/MapPresets.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/TerrainSpeedTable.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/UnitTracker.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Map/FlowField.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Units/Vision.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/DirectFire.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/DirectAim.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/Flanking.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/CrestMemory.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/SimTerrainShotOcclusion.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/ExplosiveDamage.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/Ballistics.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/UnitOrders.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/ExplosionExposure.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/UI/HealthBars.cs" />
+    <Compile Include="../UnitCommands/VerifyUnitCommands.cs" />
+    <Compile Include="../TrenchRat/VerifyTrenchRat.cs" />
+    <Compile Include="../Armor/VerifyArmor.cs" />
+    <Compile Include="../BlastProbe/VerifyBlast.cs" />
+    <Compile Include="../BalanceMatrix/ProbeMatrix.cs" />
+    <None Include="../../Assets/_Project/Data/Balance/Resources/TerrainSpeed.csv"
+          Link="TerrainSpeed.csv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

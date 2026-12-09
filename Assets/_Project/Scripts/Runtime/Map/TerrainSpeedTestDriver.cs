@@ -1,3 +1,5 @@
+using Sim.Content;
+using Sim.Runner;
 using UnityEngine;
 
 namespace OCP
@@ -9,7 +11,6 @@ namespace OCP
         public const float StartX = 45.5f;
         public const float FinishX = 1045.5f;
         const int LaneWidth = 48;
-        const float StepSeconds = 1f / 30f;
 
         static readonly (string label, TerrainType ground, VegLevel vegetation, bool soft, bool wet)[] lanes =
         {
@@ -26,20 +27,20 @@ namespace OCP
         public UnitDef[] units;
         public RtsCamera courseCamera;
 
-        OrderBook[] orders;
-        UnitTracker[] trackers;
+        SpeedLanePresentation course;
         Transform[] views;
-        float[] distance;
-        float[] arrival;
-        int remaining;
-        int ticks;
         int rate = 1;
         bool paused;
-        float accumulatedTime;
 
-        public static MapData CreateMap()
+        public bool SpeedCourseReady => course != null;
+        public int LaneUnitCount => views?.Length ?? 0;
+        public float LaneArrivalSeconds(int index) => course?.Arrival(index) ?? 0f;
+        public void CompleteSpeedValidation() => course.CompleteForVerification();
+        public void RestartSpeedValidation() => Restart();
+
+        public static CompositeTerrain CreateMap()
         {
-            var map = new MapData(MapWidth, MapDepth);
+            var map = new CompositeTerrain(MapWidth, MapDepth);
             for (var lane = 0; lane < lanes.Length; lane++)
             {
                 var profile = lanes[lane];
@@ -62,16 +63,12 @@ namespace OCP
         {
             var count = lanes.Length * units.Length;
             views = new Transform[count];
-            distance = new float[count];
-            arrival = new float[count];
             for (var lane = 0; lane < lanes.Length; lane++)
             {
                 for (var unit = 0; unit < units.Length; unit++)
                 {
                     var def = units[unit];
-                    var view = def.prototypeVehicleShape == PrototypeVehicleShape.None
-                        ? UnitFactory.SpawnTexturedBlock(def, Vector3.zero, def.name, true)
-                        : UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, def.name, true, out _);
+                    var view = UnitFactory.Spawn(def, Vector3.zero, def.name);
                     view.transform.SetParent(transform, false);
                     views[lane * units.Length + unit] = view.transform;
                 }
@@ -81,81 +78,37 @@ namespace OCP
 
         void Restart()
         {
-            var map = CreateMap();
-            remaining = views.Length;
-            ticks = 0;
-            accumulatedTime = 0f;
-            trackers = new UnitTracker[views.Length];
-            orders = new OrderBook[views.Length];
+            var costs = SpeedLanePresentation.LoadCosts();
+            var specs = new SpeedLane[views.Length];
             for (var i = 0; i < views.Length; i++)
             {
                 var def = units[i % units.Length];
+                var lane = lanes[i / units.Length];
                 var z = 8f + (i / units.Length) * LaneWidth + (i % units.Length + 0.5f) * LaneWidth / units.Length;
-                var radius = Mathf.Max(def.widthM, def.lengthM) * 0.5f;
-                var yaw = Mathf.PI * 0.5f;
-                var tracker = new UnitTracker(1, 0f, z - 5f, 10f, MapWidth / 10, 1);
-                var flow = new FlowField(0f, z - 5f, 10f, MapWidth / 10, 1);
-                var book = new OrderBook(1, map, tracker, flow, 1234u, null, TerrainSpeedData.Load());
-                trackers[i] = tracker;
-                orders[i] = book;
-                var id = tracker.Add(StartX, z, yaw, radius);
-                distance[i] = 0f;
-                arrival[i] = 0f;
-                book.Spawn(id, new SpawnArgs
+                var ground = lane.ground switch
                 {
-                    x = StartX, z = z, yaw = yaw, radius = radius, hp = def.health, topY = def.heightM,
-                    domain = def.prototypeVehicleShape == PrototypeVehicleShape.None
-                        ? DirectFireDomain.Infantry : DirectFireDomain.Vehicle,
-                    locomotion = def.Locomotion, topSpeed = def.topSpeedForwardMS,
-                    forwardAcceleration = def.accelerationForwardMS2, braking = def.brakingMS2,
-                    turnRadius = def.turnRadiusM, rotRadS = def.rotationDegS * Mathf.Deg2Rad
-                });
-                book.SetMove(id, FinishX, z);
-                views[i].SetPositionAndRotation(new Vector3(StartX, 0f, z), Quaternion.Euler(0f, 90f, 0f));
+                    TerrainType.Road => GroundKind.Road,
+                    TerrainType.Rough => GroundKind.Rough,
+                    TerrainType.Water1m => GroundKind.Water1m,
+                    _ => GroundKind.Even
+                };
+                specs[i] = SpeedLanePresentation.Lane(def, new Vector3(StartX, 0f, z), FinishX, costs,
+                    new TerrainProfile(ground, (Vegetation)lane.vegetation, lane.soft, lane.wet));
             }
+            course = new SpeedLanePresentation(specs, MapWidth * 100, MapDepth * 100, views);
         }
 
         void FixedUpdate()
         {
-            if (paused || remaining == 0)
-                return;
-            accumulatedTime += Time.fixedDeltaTime * rate;
-            while (accumulatedTime >= StepSeconds && remaining > 0)
-            {
-                accumulatedTime -= StepSeconds;
-                Step();
-            }
-        }
-
-        void Step()
-        {
-            var time = ++ticks * StepSeconds;
-            for (var i = 0; i < views.Length; i++)
-            {
-                if (arrival[i] > 0f)
-                    continue;
-                var book = orders[i];
-                book.Tick(StepSeconds, time);
-                const int id = 0;
-                if (!trackers[i].TryGet(id, out var pose))
-                    continue;
-                distance[i] = pose.x - StartX;
-                views[i].SetPositionAndRotation(new Vector3(pose.x, book.BaseY(id), pose.z),
-                    Quaternion.Euler(0f, pose.yaw * Mathf.Rad2Deg, 0f));
-                if (book.GetOrder(id) == UnitOrder.Idle)
-                {
-                    arrival[i] = time;
-                    remaining--;
-                }
-            }
+            if (!paused) course?.Advance(Time.fixedDeltaTime * rate);
         }
 
         void OnGUI()
         {
-            if (orders == null)
+            if (course == null)
                 return;
             GUILayout.BeginArea(new Rect(12f, 12f, 675f, 320f), GUI.skin.box);
-            GUILayout.Label($"1 km terrain speed test   |   {ticks * StepSeconds:F1} s simulated   |   {views.Length - remaining}/{views.Length} finished");
+            GUILayout.Label($"1 km terrain speed test   |   {course.Elapsed:F1} s simulated   |   {views.Length - course.Remaining}/{views.Length} finished");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(paused ? "Resume" : "Pause")) paused = !paused;
             if (GUILayout.Button("Restart")) Restart();
@@ -181,9 +134,11 @@ namespace OCP
                 for (var unit = 0; unit < units.Length; unit++)
                 {
                     var i = lane * units.Length + unit;
-                    var result = arrival[i] > 0f
-                        ? $"{arrival[i]:F1} s / {distance[i] / arrival[i]:F2} m/s"
-                        : $"{distance[i]:F0} m";
+                    float arrival = course.Arrival(i);
+                    float distance = course.X(i) - StartX;
+                    var result = arrival > 0f
+                        ? $"{arrival:F1} s / {distance / arrival:F2} m/s"
+                        : $"{distance:F0} m";
                     GUILayout.Label(result, GUILayout.Width(120f));
                 }
                 GUILayout.EndHorizontal();

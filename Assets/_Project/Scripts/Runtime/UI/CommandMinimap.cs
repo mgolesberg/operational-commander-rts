@@ -10,7 +10,7 @@ namespace OCP
         List<Vector3> polygon = new List<Vector3>(12);
         List<Vector3> clipped = new List<Vector3>(12);
         Texture2D terrain;
-        MapData source;
+        ITerrainQueries source;
 
         public void Draw(Rect bounds, OrdersDriver driver, Camera camera, RtsCamera rtsCamera)
         {
@@ -19,8 +19,8 @@ namespace OCP
                 return;
             if (source != map)
                 BuildTexture(map);
-            var scale = Mathf.Min(bounds.width / map.width, bounds.height / map.height);
-            var size = new Vector2(map.width * scale, map.height * scale);
+            var scale = Mathf.Min(bounds.width / map.Width, bounds.height / map.Height);
+            var size = new Vector2(map.Width * scale, map.Height * scale);
             var rect = new Rect(bounds.center - size * 0.5f, size);
             GUI.DrawTexture(rect, terrain);
             if (rtsCamera != null && GUI.Button(rect, GUIContent.none, GUIStyle.none))
@@ -54,7 +54,7 @@ namespace OCP
             return new Vector2(rect.xMin + point.x * scale, rect.yMax - point.z * scale);
         }
 
-        void BuildTexture(MapData map)
+        void BuildTexture(ITerrainQueries map)
         {
             Release();
             source = map;
@@ -64,8 +64,8 @@ namespace OCP
             {
                 for (var x = 0; x < Resolution; x++)
                 {
-                    var cellX = x * map.width / Resolution;
-                    var cellZ = y * map.height / Resolution;
+                    var cellX = x * map.Width / Resolution;
+                    var cellZ = y * map.Height / Resolution;
                     var ground = map.TerrainAt(cellX, cellZ);
                     var color = ground == TerrainType.Water1m || ground == TerrainType.WaterDeep
                         ? new Color(0.20f, 0.42f, 0.55f)
@@ -78,7 +78,7 @@ namespace OCP
             terrain.Apply(false, true);
         }
 
-        void DrawCameraFootprint(Rect rect, float scale, MapData map, Camera camera, float ground)
+        void DrawCameraFootprint(Rect rect, float scale, ITerrainQueries map, Camera camera, float ground)
         {
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             // Clip the ground projection to the map and to the visible viewport above the HUD.
@@ -95,9 +95,9 @@ namespace OCP
 
             polygon.Clear();
             polygon.Add(new Vector3(0f, ground, 0f));
-            polygon.Add(new Vector3(map.width, ground, 0f));
-            polygon.Add(new Vector3(map.width, ground, map.height));
-            polygon.Add(new Vector3(0f, ground, map.height));
+            polygon.Add(new Vector3(map.Width, ground, 0f));
+            polygon.Add(new Vector3(map.Width, ground, map.Height));
+            polygon.Add(new Vector3(0f, ground, map.Height));
             foreach (var plane in planes)
                 Clip(plane);
             Clip(bottom);

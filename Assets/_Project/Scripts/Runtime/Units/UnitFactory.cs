@@ -3,14 +3,7 @@ using UnityEngine;
 
 namespace OCP
 {
-    // Builds a unit's battlefield model from its UnitDef: root at ground
-    // level, billboard plates sized from the def, one YawBillboard on the
-    // root, Unit, and a root box collider for hover/click. Units with
-    // turretBillboard (tanks) stack a second plate above the hull. The
-    // hull plate carries front + rear views (rear null reuses front)
-    // plus optional kneel views; the driver locks the view to sim yaw
-    // and reports kneeling, so the fixed plates show the side facing
-    // the camera. Replaces hand-made prefabs: defs + art are truth.
+    // Battlefield views use the authored 3D geometry. The comparison scene also has a billboard reference.
     public static class UnitFactory
     {
         static readonly Dictionary<Texture2D, Material> materials =
@@ -18,10 +11,32 @@ namespace OCP
         static readonly Dictionary<Texture2D, Material> blockMaterials =
             new Dictionary<Texture2D, Material>();
         static Mesh blockMesh;
+        static Mesh infantryBody;
+        static Mesh infantryLeg;
+        static Mesh infantryKneelingBody;
+        static Mesh infantryKneelingLower;
+        static Material rubber;
+        static Material untextured;
+        static Material hubs;
+        static Material glass;
+        static readonly Dictionary<UnitDef, Mesh> runningGear = new();
         static Material playerPanel;
         static Material opponentPanel;
 
-        public static GameObject Spawn(UnitDef def, Vector3 position, string name)
+        public static GameObject Spawn(UnitDef def, Vector3 position, string name, bool friendly = true) =>
+            Spawn(def, position, name, friendly, out _);
+
+        public static GameObject Spawn(UnitDef def, Vector3 position, string name, bool friendly, out Transform mount)
+        {
+            if (def.prototypeVehicleShape != PrototypeVehicleShape.None)
+                return SpawnPrototypeVehicle(def, position, name, friendly, out mount);
+            mount = null;
+            return def.Locomotion == LocomotionClass.Leg
+                ? SpawnInfantry(def, position, name, friendly)
+                : SpawnTexturedBlock(def, position, name, friendly);
+        }
+
+        public static GameObject SpawnBillboard(UnitDef def, Vector3 position, string name)
         {
             var width = Mathf.Max(0.5f, Mathf.Max(def.lengthM, def.widthM));
             var height = Mathf.Max(0.5f, def.heightM);
@@ -52,15 +67,45 @@ namespace OCP
             var size = new Vector3(Mathf.Max(0.5f, def.widthM), Mathf.Max(0.5f, def.heightM),
                 Mathf.Max(0.5f, def.lengthM));
             var root = CreateRoot(def, position, name, size);
-            if (blockMesh == null)
-                blockMesh = PrototypeVehicleGeometry.BuildInfantryBox();
-            var body = new GameObject("Textured hull");
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = new Vector3(0f, size.y * 0.5f, 0f);
-            body.transform.localScale = size;
-            body.AddComponent<MeshFilter>().sharedMesh = blockMesh;
-            var front = BlockMaterial(def.billboard);
-            body.AddComponent<MeshRenderer>().sharedMaterials = new[] { front, TeamPanelMaterial(friendly) };
+            if (blockMesh == null) blockMesh = PrototypeVehicleGeometry.BuildInfantryBox();
+            var body = AddMesh(root.transform, "Textured hull", blockMesh,
+                new[] { BlockMaterial(def.billboard), TeamPanelMaterial(friendly) });
+            body.localPosition = new Vector3(0f, size.y * 0.5f, 0f);
+            body.localScale = size;
+            return root;
+        }
+
+        public static GameObject SpawnInfantry(UnitDef def, Vector3 position, string name, bool friendly)
+        {
+            var size = new Vector3(Mathf.Max(0.5f, def.widthM), Mathf.Max(0.5f, def.heightM),
+                Mathf.Max(0.5f, def.lengthM));
+            var root = CreateRoot(def, position, name, size);
+            if (infantryBody == null) infantryBody = PrototypeVehicleGeometry.BuildInfantryBody();
+            if (infantryLeg == null) infantryLeg = PrototypeVehicleGeometry.BuildInfantryLeg();
+            if (infantryKneelingBody == null) infantryKneelingBody = PrototypeVehicleGeometry.BuildInfantryKneelingBody();
+            if (infantryKneelingLower == null) infantryKneelingLower = PrototypeVehicleGeometry.BuildInfantryKneelingLower();
+            var body = new GameObject("Infantry model").transform;
+            body.SetParent(root.transform, false);
+            body.localScale = size;
+            var uniform = BlockMaterial(def.prototypeVehicleTexture != null ? def.prototypeVehicleTexture : def.billboard);
+            var panels = TeamPanelMaterial(friendly);
+            var standing = new GameObject("Standing pose").transform;
+            standing.SetParent(body, false);
+            AddMesh(standing, "Helmet and uniform", infantryBody, new[] { uniform, panels });
+            var legs = new Transform[2];
+            for (int i = 0; i < legs.Length; i++)
+            {
+                legs[i] = AddMesh(standing, i == 0 ? "Left leg" : "Right leg", infantryLeg, new[] { uniform });
+                legs[i].localPosition = new Vector3(i == 0 ? -0.17f : 0.17f, 0.46f, 0f);
+            }
+            var kneeling = new GameObject("Kneeling pose").transform;
+            kneeling.SetParent(body, false);
+            AddMesh(kneeling, "Kneeling helmet and uniform", infantryKneelingBody, new[] { uniform, panels });
+            AddMesh(kneeling, "Kneeling legs", infantryKneelingLower, new[] { uniform });
+            kneeling.gameObject.SetActive(false);
+            var locomotion = body.gameObject.AddComponent<UnitLocomotionView>();
+            locomotion.SetLegs(legs, size.y);
+            locomotion.SetPoses(standing.gameObject, kneeling.gameObject);
             return root;
         }
 
@@ -81,7 +126,74 @@ namespace OCP
             mount.localPosition = geometry.mountOffset;
             mount.gameObject.AddComponent<MeshFilter>().sharedMesh = geometry.mount;
             mount.gameObject.AddComponent<MeshRenderer>().sharedMaterial = texture;
+            if (geometry.barrel != null)
+            {
+                var barrel = new GameObject("Barrel");
+                barrel.transform.SetParent(mount, false);
+                barrel.transform.localPosition = geometry.barrelOffset;
+                barrel.AddComponent<MeshFilter>().sharedMesh = geometry.barrel;
+                barrel.AddComponent<MeshRenderer>().sharedMaterial = texture;
+            }
+            AddRunningGear(root.transform, def, size);
+            if (geometry.windscreen != null)
+                AddMesh(root.transform, "Windscreen", geometry.windscreen, new[] { glass });
             return root;
+        }
+
+        static void AddRunningGear(Transform root, UnitDef def, Vector3 size)
+        {
+            bool wheeled = def.prototypeVehicleShape == PrototypeVehicleShape.Buggy;
+            float radius = Mathf.Min(size.y * (wheeled ? 0.25f : 0.20f), size.z * 0.20f);
+            float halfStraight = wheeled ? 0f : size.z * 0.46f - radius;
+            float width = size.x * (wheeled ? 0.20f : 0.23f);
+            if (!runningGear.TryGetValue(def, out var mesh) || mesh == null)
+            {
+                mesh = PrototypeVehicleGeometry.BuildRunningGear(wheeled ? "Tire and hub" : "Track and road wheels",
+                    radius, halfStraight, width, wheeled ? 1 : 5);
+                runningGear[def] = mesh;
+            }
+            if (rubber == null)
+            {
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                rubber = new Material(shader) { color = new Color(0.085f, 0.088f, 0.083f) };
+                hubs = new Material(shader) { color = new Color(0.36f, 0.38f, 0.35f) };
+                glass = new Material(shader) { color = new Color(0.11f, 0.20f, 0.23f) };
+            }
+            var materials = new[] { rubber, hubs };
+            var steering = wheeled ? new Transform[4] : null;
+            var wheels = wheeled ? new Transform[4] : null;
+            for (int side = 0; side < 2; side++)
+            {
+                float x = (size.x - width * 1.14f) * (side == 0 ? -0.5f : 0.5f);
+                string sideName = side == 0 ? "Left" : "Right";
+                if (!wheeled)
+                {
+                    var track = AddMesh(root, sideName + " track", mesh, materials);
+                    track.localPosition = new Vector3(x, radius, 0f);
+                    continue;
+                }
+                for (int axle = 0; axle < 2; axle++)
+                {
+                    int index = side * 2 + axle;
+                    string name = sideName + (axle == 0 ? " front" : " rear");
+                    var pivot = new GameObject(name + " steering pivot").transform;
+                    pivot.SetParent(root, false);
+                    pivot.localPosition = new Vector3(x, radius, size.z * (axle == 0 ? 0.32f : -0.34f));
+                    steering[index] = pivot;
+                    wheels[index] = AddMesh(pivot, name + " wheel", mesh, materials);
+                }
+            }
+            if (wheeled)
+                root.gameObject.AddComponent<UnitLocomotionView>().SetWheels(steering, wheels, radius);
+        }
+
+        static Transform AddMesh(Transform parent, string name, Mesh mesh, Material[] materials)
+        {
+            var part = new GameObject(name);
+            part.transform.SetParent(parent, false);
+            part.AddComponent<MeshFilter>().sharedMesh = mesh;
+            part.AddComponent<MeshRenderer>().sharedMaterials = materials;
+            return part.transform;
         }
 
         static Material TeamPanelMaterial(bool friendly)
@@ -111,11 +223,17 @@ namespace OCP
 
         static Material BlockMaterial(Texture2D texture)
         {
-            if (blockMaterials.TryGetValue(texture, out var material))
+            if (texture == null)
+            {
+                if (untextured == null)
+                    untextured = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+                return untextured;
+            }
+            if (blockMaterials.TryGetValue(texture, out var material) && material != null)
                 return material;
             var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             material = new Material(shader) { mainTexture = texture };
-            blockMaterials.Add(texture, material);
+            blockMaterials[texture] = material;
             return material;
         }
 

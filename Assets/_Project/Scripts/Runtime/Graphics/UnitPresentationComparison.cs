@@ -34,7 +34,7 @@ namespace OCP
 
         GameObject BuildGroup(bool texturedBlocks)
         {
-            var group = new GameObject(texturedBlocks ? "Textured blocks" : "Billboards");
+            var group = new GameObject(texturedBlocks ? "3D models" : "Billboards");
             group.transform.SetParent(transform, false);
             for (var i = 0; i < UnitsPerMode; i++)
             {
@@ -46,7 +46,7 @@ namespace OCP
                 var friendly = row < 2;
                 GameObject unit;
                 if (!texturedBlocks)
-                    unit = UnitFactory.Spawn(def, position, def.name);
+                    unit = UnitFactory.SpawnBillboard(def, position, def.name);
                 else if (def.prototypeVehicleShape != PrototypeVehicleShape.None)
                 {
                     unit = UnitFactory.SpawnPrototypeVehicle(def, position, def.name, friendly, out mounts[i]);
@@ -55,7 +55,7 @@ namespace OCP
                         tankSweepRates[i] = def.DirectMountAt(0, cannon).freeTraverseDegS;
                 }
                 else
-                    unit = UnitFactory.SpawnTexturedBlock(def, position, def.name, friendly);
+                    unit = UnitFactory.SpawnInfantry(def, position, def.name, friendly);
                 unit.transform.SetParent(group.transform, false);
                 var yaw = row % 2 == 0 ? 0f : Mathf.PI;
                 unit.transform.localRotation = Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f);
@@ -135,7 +135,7 @@ namespace OCP
                 + " frames each, " + Screen.width + " x " + Screen.height
                 + ", vSync " + QualitySettings.vSyncCount + ", camera distance " + rtsCamera.distance
                 + " m. Billboards: "
-                + billboardTiming + "; textured blocks: " + blockTiming);
+                + billboardTiming + "; 3D models: " + blockTiming);
             phase = 0;
             rtsCamera.enabled = restoreCamera;
             ShowComparison();
@@ -173,7 +173,7 @@ namespace OCP
             }
             GUI.enabled = enabledBefore;
             GUI.Label(new Rect(20f, 67f, 455f, 20f), "Billboards (left): " + (billboardTiming ?? "pending"));
-            GUI.Label(new Rect(20f, 88f, 455f, 20f), "Textured blocks (right): " + (blockTiming ?? "pending"));
+            GUI.Label(new Rect(20f, 88f, 455f, 20f), "3D models (right): " + (blockTiming ?? "pending"));
         }
 
         void SetCamera(float distance)

@@ -23,13 +23,13 @@ MonoBehaviour:
   blastArmor: 4
   lengthM: 6
   widthM: 3
-  heightM: 2
+  heightM: 2.5
   gunOverhangM: 0
   sizeClass: small
   locomotionClass: 3
   movementClass: 
-  topSpeedForwardMS: 28
-  cruiseSpeedMS: 28
+  topSpeedForwardMS: 34.7
+  cruiseSpeedMS: 34.7
   accelerationForwardMS2: 10
   topSpeedReverseMS: 20
   accelerationReverseMS2: 8

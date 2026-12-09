@@ -13,12 +13,13 @@ namespace OCP
 {
     public enum DirectFireDomain : byte { Infantry, Vehicle, Shrapnel, Aircraft }
 
-    // Cheapest useful unit shape: vertical cylinder on the XZ plane.
+    // Axis-aligned hitbox centered on XZ and standing on the unit base height.
     public struct CombatBody
     {
         public float x;
         public float z;
-        public float radius; // max(width, length) / 2
+        public float halfWidth; // world X
+        public float halfLength; // world Z
         public float topY; // height
     }
 
@@ -110,6 +111,55 @@ namespace OCP
         }
     }
 
+    public interface IDirectRayResolver
+    {
+        void Resolve(DirectShot[] shots, int shotCount, CombatBody[] bodies, int bodyCount,
+            BodyArmor[] armor, FlankMemory[] flanking, float now, float[] baseHeights, bool[] crested,
+            ref DirectFire.DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY);
+    }
+
+    public sealed class LegacyDirectRayResolver : IDirectRayResolver
+    {
+        public static readonly LegacyDirectRayResolver Instance = new LegacyDirectRayResolver();
+
+        private LegacyDirectRayResolver() { }
+
+        public void Resolve(DirectShot[] shots, int shotCount, CombatBody[] bodies, int bodyCount,
+            BodyArmor[] armor, FlankMemory[] flanking, float now, float[] baseHeights, bool[] crested,
+            ref DirectFire.DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY)
+        {
+            DirectFire.Resolve(shots, shotCount, bodies, bodyCount, armor, flanking, now,
+                baseHeights, crested, ref grid, ref rng, hits, skyY);
+        }
+    }
+
+    public interface IShotOcclusion
+    {
+        float MaximumElevationM { get; }
+
+        // Return the first terrain contact within the supplied interval, or +infinity.
+        float FirstBlocker(DirectShot shot, float limit);
+    }
+
+    public sealed class OccludedDirectRayResolver : IDirectRayResolver
+    {
+        private readonly IShotOcclusion occlusion;
+
+        public OccludedDirectRayResolver(IShotOcclusion occlusion)
+        {
+            if (occlusion == null) throw new ArgumentNullException("occlusion");
+            this.occlusion = occlusion;
+        }
+
+        public void Resolve(DirectShot[] shots, int shotCount, CombatBody[] bodies, int bodyCount,
+            BodyArmor[] armor, FlankMemory[] flanking, float now, float[] baseHeights, bool[] crested,
+            ref DirectFire.DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY)
+        {
+            DirectFire.Resolve(shots, shotCount, bodies, bodyCount, armor, flanking, now,
+                baseHeights, crested, ref grid, ref rng, hits, Math.Max(skyY, occlusion.MaximumElevationM + DirectFire.SkyMarginM), occlusion);
+        }
+    }
+
     public static class DirectFire
     {
         // shots * bodies at or below this resolves brute force; above it the
@@ -193,78 +243,36 @@ namespace OCP
             dz = z / len;
         }
 
-        // Nearest t >= 0 where the ray meets the cylinder (wall or top cap),
-        // or +infinity on a miss. ~25 flops. The column stands on baseY
-        // (unit ground height), so hillside bodies resolve at true height.
-        static float RayBodyT(
-            float ox, float oy, float oz, float dx, float dy, float dz,
-            float cx, float cz, float radius, float topY, float baseY)
+        static float RayBodyT(DirectShot shot, CombatBody body, float baseY)
         {
-            var best = float.PositiveInfinity;
-            var fx = ox - cx;
-            var fz = oz - cz;
-            var a = dx * dx + dz * dz;
-            if (a > 1e-12f)
-            {
-                var b = 2f * (fx * dx + fz * dz);
-                var c = fx * fx + fz * fz - radius * radius;
-                var disc = b * b - 4f * a * c;
-                if (disc >= 0f)
-                {
-                    var root = MathF.Sqrt(disc);
-                    var t = (-b - root) / (2f * a);
-                    if (t < 0f)
-                        t = (-b + root) / (2f * a); // origin inside the wall
-                    if (t >= 0f)
-                    {
-                        var y = oy + t * dy;
-                        if (y >= baseY && y <= baseY + topY)
-                            best = t;
-                    }
-                }
-            }
-            else if (oy >= baseY && oy <= baseY + topY && fx * fx + fz * fz <= radius * radius)
-            {
-                best = 0f; // vertical ray starting inside the column
-            }
-            if (dy < -1e-12f || dy > 1e-12f)
-            {
-                var tCap = (baseY + topY - oy) / dy;
-                if (tCap >= 0f && tCap < best)
-                {
-                    var px = ox + tCap * dx - cx;
-                    var pz = oz + tCap * dz - cz;
-                    if (px * px + pz * pz <= radius * radius)
-                        best = tCap;
-                }
-            }
-            return best;
+            var entry = 0f;
+            var exit = float.PositiveInfinity;
+            if (Slab(shot.ox - body.x, shot.dx, -body.halfWidth, body.halfWidth, ref entry, ref exit)
+                && Slab(shot.oz - body.z, shot.dz, -body.halfLength, body.halfLength, ref entry, ref exit)
+                && Slab(shot.oy, shot.dy, baseY, baseY + body.topY, ref entry, ref exit))
+                return entry;
+            return float.PositiveInfinity;
         }
 
-        // Ground-plane + max-range limit for one shot. The plane is the
-        // flat y=0 datum: exact on flat maps, approximate on raised terrain
-        // (misses fly to y=0; plateau walls don't block rays yet -- the
-        // future shape is Vision's terrain walk). Firing downward always
-        // terminates at worst; firing upward can miss everything.
-        // No laser ray travels farther than this, whatever the weapon.
+        // Maps supply actual terrain. Flat range fixtures use the datum plane.
         public const float MaxRayDistanceM = 10000f;
 
         // Sky ceiling rides this far above the highest terrain. Rays
         // climbing past it terminate: nothing flies up there.
         public const float SkyMarginM = 500f;
 
-        static float ShotLimit(DirectShot shot, float skyY)
+        static float ShotLimit(DirectShot shot, float skyY, bool useDatum)
         {
             var limit = shot.maxDistance;
             if (limit > MaxRayDistanceM)
                 limit = MaxRayDistanceM;
-            if (shot.dy < 0f && shot.oy > 0f)
+            if (useDatum && shot.dy < 0f && shot.oy > 0f)
             {
                 var tGround = -shot.oy / shot.dy;
                 if (tGround < limit)
                     limit = tGround;
             }
-            else if (shot.dy < 0f)
+            else if (useDatum && shot.dy < 0f)
             {
                 limit = 0f; // buried muzzle: immediate terrain miss
             }
@@ -278,6 +286,18 @@ namespace OCP
             if (limit < 0f)
                 limit = 0f;
             return limit;
+        }
+
+        private static void ClipTerrain(DirectShot shot, IShotOcclusion occlusion,
+            float bodyDistance, ref int bestBody, ref float limit)
+        {
+            if (occlusion == null) return;
+            float distance = occlusion.FirstBlocker(shot, Math.Min(bodyDistance, limit));
+            if (distance <= bodyDistance && distance < limit)
+            {
+                bestBody = -1;
+                limit = distance;
+            }
         }
 
         internal static DirectHit FinishShot(DirectShot shot, float roll,
@@ -364,13 +384,14 @@ namespace OCP
             CombatBody[] bodies, int bodyCount, BodyArmor[] armor,
             FlankMemory[] flanking, float now,
             float[] baseHeights, bool[] crested,
-            ref XorShift rng, DirectHit[] hits, float skyY = float.PositiveInfinity)
+            ref XorShift rng, DirectHit[] hits, float skyY = float.PositiveInfinity,
+            IShotOcclusion occlusion = null)
         {
             for (var s = 0; s < shotCount; s++)
             {
                 var shot = shots[s];
                 var roll = rng.NextUnit();
-                var limit = ShotLimit(shot, skyY);
+                var limit = ShotLimit(shot, skyY, occlusion == null);
                 var bestT = float.PositiveInfinity;
                 var bestBody = -1;
                 for (var b = 0; b < bodyCount; b++)
@@ -379,14 +400,14 @@ namespace OCP
                         continue;
                     var body = bodies[b];
                     var groundY = baseHeights != null ? baseHeights[b] : 0f;
-                    var t = RayBodyT(shot.ox, shot.oy, shot.oz, shot.dx, shot.dy, shot.dz,
-                        body.x, body.z, body.radius, body.topY, groundY);
-                    if (t < bestT && t < limit)
+                    var t = RayBodyT(shot, body, groundY);
+                    if (t < limit && (t < bestT || (t == bestT && b < bestBody)))
                     {
                         bestT = t;
                         bestBody = b;
                     }
                 }
+                ClipTerrain(shot, occlusion, bestT, ref bestBody, ref limit);
                 hits[s] = FinishShot(shot, roll, bodies, armor, flanking, now,
                     baseHeights, crested,
                     bestBody, bestT, limit, ref rng);
@@ -426,15 +447,12 @@ namespace OCP
             for (var b = 0; b < bodyCount; b++)
             {
                 var body = bodies[b];
-                if (body.radius * 2f > grid.cellSize
-                    || body.x < grid.minX || body.x > maxX
-                    || body.z < grid.minZ || body.z > maxZ)
+                if (UsesOverflow(body, ref grid, maxX, maxZ))
                 {
                     grid.overflow[grid.overflowCount++] = b;
                     continue;
                 }
-                if (body.radius > grid.maxSmallRadius)
-                    grid.maxSmallRadius = body.radius;
+                grid.maxSmallRadius = Math.Max(grid.maxSmallRadius, Math.Max(body.halfWidth, body.halfLength));
                 int ix0, ix1, iz0, iz1;
                 BodyCells(body, ref grid, out ix0, out ix1, out iz0, out iz1);
                 for (var iz = iz0; iz <= iz1; iz++)
@@ -449,9 +467,7 @@ namespace OCP
             for (var b = 0; b < bodyCount; b++)
             {
                 var body = bodies[b];
-                if (body.radius * 2f > grid.cellSize
-                    || body.x < grid.minX || body.x > maxX
-                    || body.z < grid.minZ || body.z > maxZ)
+                if (UsesOverflow(body, ref grid, maxX, maxZ))
                     continue;
                 int ix0, ix1, iz0, iz1;
                 BodyCells(body, ref grid, out ix0, out ix1, out iz0, out iz1);
@@ -463,15 +479,22 @@ namespace OCP
             }
         }
 
-        // Clamped XZ cell range overlapped by the body's bounding square.
+        static bool UsesOverflow(CombatBody body, ref DirectGrid grid, float maxX, float maxZ)
+        {
+            return body.halfWidth * 2f > grid.cellSize || body.halfLength * 2f > grid.cellSize
+                || body.x - body.halfWidth < grid.minX || body.x + body.halfWidth > maxX
+                || body.z - body.halfLength < grid.minZ || body.z + body.halfLength > maxZ;
+        }
+
+        // Clamped XZ cell range overlapped by the box.
         static void BodyCells(
             CombatBody body, ref DirectGrid grid,
             out int ix0, out int ix1, out int iz0, out int iz1)
         {
-            ix0 = (int)((body.x - body.radius - grid.minX) / grid.cellSize);
-            ix1 = (int)((body.x + body.radius - grid.minX) / grid.cellSize);
-            iz0 = (int)((body.z - body.radius - grid.minZ) / grid.cellSize);
-            iz1 = (int)((body.z + body.radius - grid.minZ) / grid.cellSize);
+            ix0 = (int)((body.x - body.halfWidth - grid.minX) / grid.cellSize);
+            ix1 = (int)((body.x + body.halfWidth - grid.minX) / grid.cellSize);
+            iz0 = (int)((body.z - body.halfLength - grid.minZ) / grid.cellSize);
+            iz1 = (int)((body.z + body.halfLength - grid.minZ) / grid.cellSize);
             if (ix0 < 0)
                 ix0 = 0;
             if (iz0 < 0)
@@ -490,13 +513,14 @@ namespace OCP
             CombatBody[] bodies, int bodyCount, BodyArmor[] armor,
             FlankMemory[] flanking, float now,
             float[] baseHeights, bool[] crested,
-            ref DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY = float.PositiveInfinity)
+            ref DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY = float.PositiveInfinity,
+            IShotOcclusion occlusion = null)
         {
             for (var s = 0; s < shotCount; s++)
             {
                 var shot = shots[s];
                 var roll = rng.NextUnit();
-                var limit = ShotLimit(shot, skyY);
+                var limit = ShotLimit(shot, skyY, occlusion == null);
                 var bestT = float.PositiveInfinity;
                 var bestBody = -1;
                 for (var o = 0; o < grid.overflowCount; o++)
@@ -506,9 +530,8 @@ namespace OCP
                         continue;
                     var body = bodies[b];
                     var groundY = baseHeights != null ? baseHeights[b] : 0f;
-                    var t = RayBodyT(shot.ox, shot.oy, shot.oz, shot.dx, shot.dy, shot.dz,
-                        body.x, body.z, body.radius, body.topY, groundY);
-                    if (t < bestT && t < limit)
+                    var t = RayBodyT(shot, body, groundY);
+                    if (t < limit && (t < bestT || (t == bestT && b < bestBody)))
                     {
                         bestT = t;
                         bestBody = b;
@@ -524,9 +547,8 @@ namespace OCP
                             continue;
                         var body = bodies[b];
                         var groundY = baseHeights != null ? baseHeights[b] : 0f;
-                        var t = RayBodyT(shot.ox, shot.oy, shot.oz, shot.dx, shot.dy, shot.dz,
-                            body.x, body.z, body.radius, body.topY, groundY);
-                        if (t < bestT && t < limit)
+                        var t = RayBodyT(shot, body, groundY);
+                        if (t < limit && (t < bestT || (t == bestT && b < bestBody)))
                         {
                             bestT = t;
                             bestBody = b;
@@ -537,6 +559,7 @@ namespace OCP
                 {
                     GridShot(shot, bodies, ref grid, baseHeights, limit, ref bestT, ref bestBody, skyY);
                 }
+                ClipTerrain(shot, occlusion, bestT, ref bestBody, ref limit);
                 hits[s] = FinishShot(shot, roll, bodies, armor, flanking, now,
                     baseHeights, crested,
                     bestBody, bestT, limit, ref rng);
@@ -599,15 +622,14 @@ namespace OCP
                         continue;
                     var body = bodies[b];
                     var groundY = baseHeights != null ? baseHeights[b] : 0f;
-                    var t = RayBodyT(shot.ox, shot.oy, shot.oz, shot.dx, shot.dy, shot.dz,
-                        body.x, body.z, body.radius, body.topY, groundY);
-                    if (t < bestT && t < limit)
+                    var t = RayBodyT(shot, body, groundY);
+                    if (t < limit && (t < bestT || (t == bestT && b < bestBody)))
                     {
                         bestT = t;
                         bestBody = b;
                     }
                 }
-                // A small body in a later cell can still win if its circle
+                // A small body in a later cell can still win if its box
                 // reaches back across the boundary, hence the margin.
                 var nearestExit = tMaxX < tMaxZ ? tMaxX : tMaxZ;
                 if (nearestExit > bestT + margin || nearestExit > tCeil)
@@ -659,18 +681,19 @@ namespace OCP
             CombatBody[] bodies, int bodyCount, BodyArmor[] armor,
             FlankMemory[] flanking, float now,
             float[] baseHeights, bool[] crested,
-            ref DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY = float.PositiveInfinity)
+            ref DirectGrid grid, ref XorShift rng, DirectHit[] hits, float skyY = float.PositiveInfinity,
+            IShotOcclusion occlusion = null)
         {
             if ((long)shotCount * bodyCount <= BruteThreshold)
             {
                 ResolveBrute(shots, shotCount, bodies, bodyCount, armor, flanking, now,
-                    baseHeights, crested, ref rng, hits, skyY);
+                    baseHeights, crested, ref rng, hits, skyY, occlusion);
             }
             else
             {
                 BuildGrid(bodies, bodyCount, ref grid);
                 ResolveGrid(shots, shotCount, bodies, bodyCount, armor, flanking, now,
-                    baseHeights, crested, ref grid, ref rng, hits, skyY);
+                    baseHeights, crested, ref grid, ref rng, hits, skyY, occlusion);
             }
         }
     }

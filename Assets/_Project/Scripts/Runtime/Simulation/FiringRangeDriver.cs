@@ -126,7 +126,8 @@ namespace OCP
             CombatBody body;
             body.x = pos.x;
             body.z = pos.z;
-            body.radius = 0.5f; // 1m-wide infantry
+            body.halfWidth = 0.5f;
+            body.halfLength = 0.5f;
             body.topY = 2f;
             bodies[index] = body;
         }
@@ -219,7 +220,8 @@ namespace OCP
             tracerNext = (tracerNext + 1) % tracerPoolSize;
             // Re-tint per shot so a mid-run settings change applies at once.
             if (tracerMaterials[i] != null)
-                tracerMaterials[i].color = DirectFireTracer.CurrentTracerColor(domain);
+                tracerMaterials[i].color = DirectFireTracer.CurrentTracerColor(
+                    domain, weapon != null ? weapon.tracerTint : default);
             var rod = tracerObjects[i];
             rod.transform.position = from + dir * (distance / 2f);
             rod.transform.LookAt(from + dir * distance);

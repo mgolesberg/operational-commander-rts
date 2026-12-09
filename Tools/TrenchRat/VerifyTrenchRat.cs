@@ -20,16 +20,27 @@ namespace OCP
         public int firedTotal;
         public float maxShotDist;
 
-        public TrenchSim()
+        public static MapData CreateDefaultMap()
         {
-            map = new MapData(700, 700);
+            var map = new MapData(700, 700);
             map.FillRect(0, 0, 699, 699, TerrainType.Open, 0);
             map.TrenchLine(250f, 300f, 450f, 300f, true);
+            return map;
+        }
+
+        public TrenchSim(IDirectRayResolver directRays = null)
+            : this(CreateDefaultMap(), directRays)
+        {
+        }
+
+        public TrenchSim(MapData map, IDirectRayResolver directRays)
+        {
+            this.map = map;
             int cells = (700 + 7) / 8;
             tracker = new UnitTracker(64, 0f, 0f, 8f, cells, cells);
             int coarse = (700 + 9) / 10;
             flow = new FlowField(0f, 0f, 10f, coarse, coarse);
-            book = new OrderBook(64, map, tracker, flow, 1234u, null);
+            book = new OrderBook(64, map, tracker, flow, 1234u, null, directRays: directRays);
             clock = 0f;
             firedTotal = 0;
             maxShotDist = 0f;
@@ -60,7 +71,7 @@ namespace OCP
             a.hp = 10f;
             a.radius = 0.5f;
             a.topY = 2f;
-            a.topSpeed = 1.67f;
+            a.topSpeed = 2.5f;
             a.rotRadS = 2.0943951f;
             a.turnRadius = 0f;
             a.armorMin = 0f;
@@ -108,14 +119,17 @@ namespace OCP
     {
         const float Dt = 1f / 30f;
         static int failures;
+        static IDirectRayResolver simRays;
 
-        public static int Run()
+        public static int Run(IDirectRayResolver directRays = null)
         {
+            simRays = directRays;
             failures = 0;
             ScenarioHoldAndEngage();
             ScenarioSitAndFire();
             ScenarioHideSeeksBottom();
             ScenarioFireHoldsTrench();
+            simRays = null;
             Console.WriteLine(failures == 0 ? "TRENCHRAT OK" : "TRENCHRAT FAIL (" + failures + ")");
             return failures;
         }
@@ -202,7 +216,7 @@ namespace OCP
         static void ScenarioHoldAndEngage()
         {
             Console.WriteLine("A: 5s trench wait, rise to the sit, fire");
-            TrenchSim sim = new TrenchSim();
+            TrenchSim sim = new TrenchSim(simRays);
             int tank = sim.SpawnTank(350f, 600f, 1);
             sim.book.SetIdle(tank);
             List<int> ids = new List<int>();
@@ -299,7 +313,7 @@ namespace OCP
         static void ScenarioSitAndFire()
         {
             Console.WriteLine("B: Idle sits half-in and fires out");
-            TrenchSim sim = new TrenchSim();
+            TrenchSim sim = new TrenchSim(simRays);
             int floor = FindFloor(sim.map, 350);
             int id = sim.SpawnInf(350.5f, floor + 0.5f, 0);
             int tank = sim.SpawnTank(350f, 400f, 1);
@@ -324,7 +338,7 @@ namespace OCP
         static void ScenarioHideSeeksBottom()
         {
             Console.WriteLine("C: Hide walks to trench bottom and holds");
-            TrenchSim sim = new TrenchSim();
+            TrenchSim sim = new TrenchSim(simRays);
             int id = sim.SpawnInf(350.5f, 285.5f, 0);
             sim.book.SetHide(id);
             float t = 0f;
@@ -374,7 +388,7 @@ namespace OCP
         static void ScenarioFireHoldsTrench()
         {
             Console.WriteLine("D: AttackMove fires from the trench, feet stay in");
-            TrenchSim sim = new TrenchSim();
+            TrenchSim sim = new TrenchSim(simRays);
             int floor = FindFloor(sim.map, 350);
             int id = sim.SpawnInf(350.5f, floor + 0.5f, 0);
             int tank = sim.SpawnTank(350f, 400f, 1);

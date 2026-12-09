@@ -11,6 +11,9 @@ namespace OCP
         [FormerlySerializedAs("accuracy1m2AtEffective")]
         [Tooltip("Hit chance against a 1 × 1 m target at 500 m")]
         public float accuracy1m2At500M = 0.6f;
+        [Tooltip("Tracer tint in By Type mode. Zero alpha uses the firing unit type color.")]
+        public Color tracerTint;
+
         // Serialized for older weapon assets whose unit slots have no mount yet.
         [HideInInspector] public string mountSpot;
         [HideInInspector] public float mountDirectionDeg;

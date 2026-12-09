@@ -1,0 +1,9 @@
+{
+  "name": "Sim.Runner",
+  "references": [
+    "Sim.Core",
+    "Sim.Content",
+    "Sim.Protocol"
+  ],
+  "noEngineReferences": true
+}

@@ -27,11 +27,12 @@ namespace OCP
             TrenchRat,
             OrderQueue,
             MortarRange,
-            Transport
+            Transport,
+            Crucible,
+            Gettysburg
         }
 
         [Header("Presentation")]
-        public bool usePrototypeVehicleViews;
         public float tracerLife = 0.8f;
         public float tracerWidth = 0.15f;
         public int tracerPoolSize = 64;
@@ -43,19 +44,33 @@ namespace OCP
         const int MaxUnits = 64;
         const int LogSize = 8;
 
-        MapData map;
+        CompositeTerrain map;
+        SimTerrainShotOcclusion authoritativeRays;
+
+        public void BindAuthoritativeTerrain(global::Sim.Core.Simulation terrain)
+        {
+            if (book != null) throw new System.InvalidOperationException("Bind terrain before initializing orders.");
+            authoritativeRays = new SimTerrainShotOcclusion(terrain);
+        }
+
+        public bool HasTerrainLineOfSight(Vector3 from, Vector3 to)
+        {
+            if (authoritativeRays != null) return authoritativeRays.HasLineOfSight(from.x, from.y, from.z, to.x, to.y, to.z);
+            return Vision.HasLineOfSight(map, from.x, from.y, from.z, to.x, to.y, to.z);
+        }
         UnitTracker tracker;
         FlowField flow;
         OrderBook book;
         GameObject[] views;
-        YawBillboard[] billboards;
         GameObject[] cellMarkers;
         Unit[] units;
         int[] spawnSide;
         Transform[] prototypeMounts;
+        UnitLocomotionView[] locomotionViews;
         bool[] spawnInf;
         List<int> spawnedIds = new List<int>();
         readonly Dictionary<WeaponDef, int> weaponIds = new Dictionary<WeaponDef, int>();
+        readonly Dictionary<int, Color> tracerTints = new Dictionary<int, Color>();
 
         [HideInInspector]
         public int killedFriendInf;
@@ -83,7 +98,7 @@ namespace OCP
         string[] log = new string[LogSize];
         int logCount;
 
-        internal MapData HudMap => map;
+        internal ITerrainQueries HudMap => map;
         internal Unit[] HudUnits => units;
 
         public OrderBook Sim
@@ -93,8 +108,18 @@ namespace OCP
 
         void Start()
         {
-            map = new MapData(mapSize, mapSize);
-            if (scenario == DemoScenario.MortarRange)
+            // Large maps own their full-size grid; the builder paints the same
+            // preset for visuals, so no array is serialized in the scene.
+            if (scenario == DemoScenario.Crucible)
+                mapSize = LargeMapPresets.CrucibleSize;
+            else if (scenario == DemoScenario.Gettysburg)
+                mapSize = LargeMapPresets.GettysburgSize;
+            map = new CompositeTerrain(mapSize, mapSize);
+            if (scenario == DemoScenario.Crucible)
+                LargeMapPresets.PaintCrucible(map);
+            else if (scenario == DemoScenario.Gettysburg)
+                LargeMapPresets.PaintGettysburg(map);
+            else if (scenario == DemoScenario.MortarRange)
                 MapPresets.PaintMortarRange(map);
             else if (scenario == DemoScenario.OrdersDemo)
             {
@@ -106,19 +131,23 @@ namespace OCP
                 if (scenario == DemoScenario.TrenchRat)
                     map.TrenchLine(250f, 300f, 450f, 300f, true);
             }
-            var cells = (mapSize + 7) / 8;
-            tracker = new UnitTracker(MaxUnits, 0f, 0f, 8f, cells, cells);
+            // Large maps use coarser tracker cells: a 64-unit probe needs no
+            // 8m buckets at 10km+. Queries stay correct, just less selective.
+            var trackerCell = mapSize > 2000 ? 64f : 8f;
+            var cells = (int)((mapSize + trackerCell - 1f) / trackerCell);
+            tracker = new UnitTracker(MaxUnits, 0f, 0f, trackerCell, cells, cells);
             var coarse = (mapSize + 9) / 10;
             flow = new FlowField(0f, 0f, 10f, coarse, coarse);
-            book = new OrderBook(MaxUnits, map, tracker, flow, seed, null, TerrainSpeedData.Load());
+            book = new OrderBook(MaxUnits, map, tracker, flow, seed, null, TerrainSpeedData.Load(),
+                authoritativeRays == null ? null : new OccludedDirectRayResolver(authoritativeRays));
             views = new GameObject[MaxUnits];
-            billboards = new YawBillboard[MaxUnits];
             cellMarkers = new GameObject[MaxUnits];
             units = new Unit[MaxUnits];
             if (mortarDef != null)
-                Battery = new IndirectBattery(map, tracker, book, units, seed);
+                Battery = new IndirectBattery(map, tracker, book, units, seed, authoritativeRays);
             spawnSide = new int[MaxUnits];
             prototypeMounts = new Transform[MaxUnits];
+            locomotionViews = new UnitLocomotionView[MaxUnits];
             spawnInf = new bool[MaxUnits];
             BuildTracers();
             SpawnForces();
@@ -127,6 +156,13 @@ namespace OCP
 
         void SpawnForces()
         {
+            // Large-map probe scenes are friendly-only: a small combined-arms
+            // group the player can move around, no enemies, nothing scripted.
+            if (scenario == DemoScenario.Crucible || scenario == DemoScenario.Gettysburg)
+            {
+                SpawnFriendlyProbe();
+                return;
+            }
             if (scenario == DemoScenario.Transport)
             {
                 SpawnUnit(buggyDef, playerSide, 137f, 192f);
@@ -265,6 +301,35 @@ namespace OCP
         // walk the attack modes (attack-move, chase, attack-ground)
         // onto the Hide tank. Camera: F1-F4 recall views, Ctrl+F1-F4
         // stores, I/J/K/L rotates right-handed, ' jumps to selection.
+        // Friendly-only probe for the large maps: five infantry, a buggy, a
+        // tank, and the mortar carrier when the builder assigned its def.
+        // Everyone holds position on playerSide; the squad leader starts
+        // selected so right-click / A / D / G move the group immediately.
+        void SpawnFriendlyProbe()
+        {
+            var c = mapSize * 0.5f;
+            var leader = -1;
+            for (var i = 0; i < 5; i++)
+            {
+                var id = SpawnUnit(infantryDef, playerSide, c - 100f + (i - 2) * 3f, c - 100f);
+                book.SetIdle(id);
+                if (i == 0)
+                    leader = id;
+            }
+            var buggy = SpawnUnit(buggyDef, playerSide, c - 90f, c - 90f);
+            book.SetIdle(buggy);
+            var tank = SpawnUnit(tankDef, playerSide, c - 110f, c - 90f);
+            book.SetIdle(tank);
+            if (mortarDef != null)
+            {
+                var mortar = SpawnUnit(mortarDef, playerSide, c - 100f, c - 110f);
+                book.SetIdle(mortar);
+            }
+            if (leader >= 0 && leader < units.Length && units[leader] != null)
+                units[leader].selected = true;
+            PushLog("Friendly probe -- select units, right-click or A/S/D/F/G to move them");
+        }
+
         void SpawnOrderQueue()
         {
             var enemy = playerSide == 0 ? 1 : 0;
@@ -299,17 +364,13 @@ namespace OCP
             var ground = map.HeightAt((int)x, (int)z);
             var position = new Vector3(x, ground, z);
             var name = def.name + "_" + id;
-            var go = usePrototypeVehicleViews && def.prototypeVehicleShape != PrototypeVehicleShape.None
-                ? UnitFactory.SpawnPrototypeVehicle(def, position, name, side == playerSide, out prototypeMounts[id])
-                : UnitFactory.Spawn(def, position, name);
+            var go = UnitFactory.Spawn(def, position, name, side == playerSide, out prototypeMounts[id]);
             var unit = go.GetComponent<Unit>();
             unit.side = side;
             unit.unitId = id;
             TeamMarker.Attach(go.transform, def, side == playerSide);
             views[id] = go;
-            billboards[id] = go.GetComponent<YawBillboard>();
-            if (billboards[id] != null)
-                billboards[id].faceCamera = false;
+            locomotionViews[id] = go.GetComponentInChildren<UnitLocomotionView>();
             units[id] = unit;
             if (scenario == DemoScenario.TrenchRat)
                 cellMarkers[id] = BuildCellMarker(id);
@@ -325,6 +386,8 @@ namespace OCP
                 ? DirectFireDomain.Infantry : DirectFireDomain.Vehicle;
             a.hp = def.health;
             a.radius = Mathf.Max(def.lengthM, def.widthM) * 0.5f;
+            a.hitboxWidth = def.widthM;
+            a.hitboxLength = def.lengthM;
             a.topY = def.heightM;
             a.topSpeed = def.topSpeedForwardMS;
             a.locomotion = def.Locomotion;
@@ -371,7 +434,7 @@ namespace OCP
                 {
                     var capacity = s < def.projectileAmmoCapacity.Count ? def.projectileAmmoCapacity[s] : 0;
                     if (Battery == null)
-                        Battery = new IndirectBattery(map, tracker, book, units, seed);
+                        Battery = new IndirectBattery(map, tracker, book, units, seed, authoritativeRays);
                     Battery.Install(id, s, propelled, capacity);
                     if (Battery.At(id, s) != null)
                         a.indirectRange = Mathf.Max(a.indirectRange, propelled.maximumRangeM);
@@ -430,6 +493,8 @@ namespace OCP
                 return id;
             id = weaponIds.Count + 1;
             weaponIds.Add(weapon, id);
+            if (weapon is DirectWeaponDef direct && direct.tracerTint.a > 0f)
+                tracerTints.Add(id, direct.tracerTint);
             return id;
         }
 
@@ -506,8 +571,8 @@ namespace OCP
                         killedFoeVeh++;
                     Object.Destroy(view);
                     views[id] = null;
-                    billboards[id] = null;
                     prototypeMounts[id] = null;
+                    locomotionViews[id] = null;
                     units[id] = null;
                     if (cellMarkers[id] != null)
                     {
@@ -529,20 +594,12 @@ namespace OCP
                     cellMarkers[id].transform.position = new Vector3(
                         Mathf.Floor(u.x) + 0.5f, gy + 0.08f, Mathf.Floor(u.z) + 0.5f);
                 units[id].health = book.HP(id);
-                // The view yaws with the unit so the fixed front/back
-                // plates show the side facing the camera; kneeling swaps
-                // to the kneel plates instead of the old squash stand-in.
                 var kneeling = book.IsKneeling(id);
-                if (billboards[id] != null)
-                {
-                    billboards[id].subjectYaw = u.yaw;
-                    billboards[id].kneeling = kneeling;
-                }
+                view.transform.rotation = Quaternion.Euler(0f, u.yaw * Mathf.Rad2Deg, 0f);
                 if (prototypeMounts[id] != null)
-                    SyncPrototypeMount(id, view.transform, u.yaw);
-                // Kneeling infantry read 1x1m: full-height kneel plate at
-                // half height (width is already 1m).
-                view.transform.localScale = new Vector3(1f, kneeling ? 0.5f : 1f, 1f);
+                    SyncPrototypeMount(id, u.yaw);
+                if (locomotionViews[id] != null)
+                    locomotionViews[id].SetKneeling(kneeling);
             }
         }
 
@@ -560,8 +617,10 @@ namespace OCP
                 var slot = tracerNext;
                 tracerNext = (tracerNext + 1) % tracerPoolSize;
                 if (tracerMaterials[slot] != null)
-                    tracerMaterials[slot].color =
-                        DirectFireTracer.CurrentTracerColor(shot.domain);
+                {
+                    tracerTints.TryGetValue(shot.weaponId, out var tint);
+                    tracerMaterials[slot].color = DirectFireTracer.CurrentTracerColor(shot.domain, tint);
+                }
                 var rod = tracerObjects[slot];
                 var from = new Vector3(shot.ox, shot.oy, shot.oz);
                 var dir = new Vector3(shot.dx, shot.dy, shot.dz);
@@ -631,9 +690,8 @@ namespace OCP
 
         // Ray-march against the heightfield: exact clicks on hills with no
         // terrain colliders (an RTS staple). Returns false past the map.
-        void SyncPrototypeMount(int id, Transform hull, float hullYaw)
+        void SyncPrototypeMount(int id, float hullYaw)
         {
-            hull.rotation = Quaternion.Euler(0f, hullYaw * Mathf.Rad2Deg, 0f);
             var yaw = book.VisualMountYaw(id, 0, hullYaw);
             if (units[id].def.prototypeVehicleShape == PrototypeVehicleShape.MortarCarrier && Battery != null)
             {
@@ -651,7 +709,10 @@ namespace OCP
                     }
                 }
             }
-            prototypeMounts[id].rotation = Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f);
+            Transform mount = prototypeMounts[id];
+            mount.rotation = Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f);
+            if (units[id].def.prototypeVehicleShape == PrototypeVehicleShape.Tank && mount.childCount != 0)
+                mount.GetChild(0).localRotation = Quaternion.Euler(-book.VisualMountPitch(id, 0) * Mathf.Rad2Deg, 0f, 0f);
         }
 
         public bool GroundPoint(Camera cam, Vector3 screen, out Vector3 point)
@@ -663,15 +724,21 @@ namespace OCP
             if (ray.direction.y >= -1e-6f)
                 return false;
             var t0 = 0f;
-            for (var i = 0; i < 2000; i++)
+            // 2m steps must span the camera-to-ground distance: 2000 covers
+            // the 400m scenes, full-map diagonals cover the 10/20km maps.
+            // Samples outside the map rect are skipped, not fatal: zoomed-out
+            // cameras sit outside the rect, so their rays only enter the map
+            // after travelling. The loop still fails when the ray never
+            // touches terrain inside the rect.
+            var steps = System.Math.Max(2000, map.Width + map.Height);
+            for (var i = 0; i < steps; i++)
             {
                 var t1 = t0 + 2f;
                 var x1 = ray.origin.x + ray.direction.x * t1;
                 var y1 = ray.origin.y + ray.direction.y * t1;
                 var z1 = ray.origin.z + ray.direction.z * t1;
-                if (x1 < 0f || z1 < 0f || x1 > map.width || z1 > map.height)
-                    return false;
-                if (y1 <= map.HeightAt((int)x1, (int)z1))
+                if (x1 >= 0f && z1 >= 0f && x1 <= map.Width && z1 <= map.Height
+                    && y1 <= map.HeightAt((int)x1, (int)z1))
                 {
                     var lo = t0;
                     var hi = t1;
@@ -681,7 +748,11 @@ namespace OCP
                         var mx = ray.origin.x + ray.direction.x * mid;
                         var my = ray.origin.y + ray.direction.y * mid;
                         var mz = ray.origin.z + ray.direction.z * mid;
-                        if (my <= map.HeightAt((int)mx, (int)mz))
+                        // Outside the rect there is no terrain, so the ray is
+                        // still above ground: keep marching toward the hit.
+                        if (mx < 0f || mz < 0f || mx > map.Width || mz > map.Height)
+                            lo = mid;
+                        else if (my <= map.HeightAt((int)mx, (int)mz))
                             hi = mid;
                         else
                             lo = mid;
@@ -721,6 +792,10 @@ namespace OCP
                 title = "Buggy vs infantry";
             else if (scenario == DemoScenario.TrenchRat)
                 title = "Trench rat";
+            else if (scenario == DemoScenario.Crucible)
+                title = "The Crucible (10km bowl, friendlies only)";
+            else if (scenario == DemoScenario.Gettysburg)
+                title = "Gettysburg 1863 terrain (10km, friendlies only)";
             GUI.Label(new Rect(10f, y, 800f, 20f),
                 title + " -- t=" + clock.ToString("F1") + "s (A/D/G + click, S stop, F hold fire, RMB smart)");
             y += 22f;

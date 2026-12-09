@@ -56,8 +56,10 @@ namespace OCP
             return TracerColor(domain);
         }
 
-        public static Color CurrentTracerColor(DirectFireDomain domain)
+        public static Color CurrentTracerColor(DirectFireDomain domain, Color weaponTint = default)
         {
+            if (GameSettings.tracerColorMode == TracerColorMode.Type && weaponTint.a > 0f)
+                return weaponTint;
             return TracerColor(domain, GameSettings.tracerColorMode, GameSettings.playerColor);
         }
     }

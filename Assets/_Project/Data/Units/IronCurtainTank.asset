@@ -23,10 +23,10 @@ MonoBehaviour:
   health: 180
   directArmor: 14
   blastArmor: 40
-  lengthM: 7
-  widthM: 3
-  heightM: 2
-  gunOverhangM: 3
+  lengthM: 6.86
+  widthM: 3.6
+  heightM: 2.26
+  gunOverhangM: 2.67
   sizeClass: medium
   locomotionClass: 2
   movementClass: 
@@ -60,9 +60,9 @@ MonoBehaviour:
     mountDirectionDeg: 0
     freeTraverseDeg: 360
     freeTraverseDegS: 30
-    minElevationDeg: 0
-    maxElevationDeg: 180
-    verticalDegS: 180
+    minElevationDeg: -5
+    maxElevationDeg: 13
+    verticalDegS: 5
     topSpeedReductionWhenFiringMS: 0
     movingAccuracyReduction: 0.2
   - mountSpot: top_center
@@ -88,7 +88,7 @@ MonoBehaviour:
   prototypeVehicleShape: 1
   prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
   billboard: {fileID: 2800000, guid: fb2a0ffa46df2514f9c853e2b9d250d0, type: 3}
-  billboardRear: {fileID: 2800000, guid: 213d27574b308da4e967103c88f98a1e, type: 3}
+  billboardRear: {fileID: 0}
   billboardKneelFront: {fileID: 0}
   billboardKneelRear: {fileID: 0}
   turretBillboard: {fileID: 0}

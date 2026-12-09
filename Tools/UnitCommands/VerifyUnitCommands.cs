@@ -17,15 +17,26 @@ namespace OCP
         public float clock;
         public int firedTotal;
 
-        public CommandSim()
+        public static MapData CreateDefaultMap()
         {
-            map = new MapData(400, 400);
+            var map = new MapData(400, 400);
             map.FillRect(0, 0, 399, 399, TerrainType.Open, 0);
+            return map;
+        }
+
+        public CommandSim(IDirectRayResolver directRays = null)
+            : this(CreateDefaultMap(), directRays)
+        {
+        }
+
+        public CommandSim(MapData map, IDirectRayResolver directRays)
+        {
+            this.map = map;
             int cells = (400 + 7) / 8;
             tracker = new UnitTracker(64, 0f, 0f, 8f, cells, cells);
             int coarse = (400 + 9) / 10;
             flow = new FlowField(0f, 0f, 10f, coarse, coarse);
-            book = new OrderBook(64, map, tracker, flow, 1234u, null);
+            book = new OrderBook(64, map, tracker, flow, 1234u, null, directRays: directRays);
             clock = 0f;
             firedTotal = 0;
         }
@@ -50,7 +61,7 @@ namespace OCP
             a.hp = 10f;
             a.radius = 0.5f;
             a.topY = 2f;
-            a.topSpeed = 1.67f;
+            a.topSpeed = 2.5f;
             a.rotRadS = 2.0943951f;
             a.turnRadius = 0f;
             a.armorMin = 0f;
@@ -104,9 +115,11 @@ namespace OCP
     {
         const float Dt = 1f / 30f;
         static int failures;
+        static IDirectRayResolver simRays;
 
-        public static int Run(string terrainCsv)
+        public static int Run(string terrainCsv, IDirectRayResolver directRays = null)
         {
+            simRays = directRays;
             failures = 0;
             ScenarioQueuedLegsRunInOrder();
             ScenarioQueueFromIdleIssuesAtOnce();
@@ -131,13 +144,14 @@ namespace OCP
             ScenarioTransport();
             ScenarioTransportDirectFire();
             ScenarioTransportPenetration();
+            simRays = null;
             Console.WriteLine(failures == 0 ? "UNITCOMMANDS OK" : "UNITCOMMANDS FAIL (" + failures + ")");
             return failures;
         }
 
         static void ScenarioTransport()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var vehicle = sim.SpawnTank(100f, 100f, 0, inside: 1, outside: 1);
             var interior = sim.SpawnInf(87f, 100f, 0);
             var exterior = sim.SpawnInf(86f, 100f, 0);
@@ -200,7 +214,7 @@ namespace OCP
 
         static void ScenarioTransportDirectFire()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var vehicle = sim.SpawnTank(100f, 100f, 0, inside: 1, outside: 1);
             var interior = sim.SpawnInf(96f, 100f, 0);
             var exterior = sim.SpawnInf(104f, 100f, 0);
@@ -239,7 +253,7 @@ namespace OCP
             const int samples = 256;
             for (var lane = 0; lane < 2; lane++)
             {
-                var sim = new CommandSim();
+                var sim = new CommandSim(simRays);
                 var hull = sim.SpawnTank(100f, 100f, 0, inside: 2, directArmor: lane == 0 ? 0 : 50);
                 var first = sim.SpawnInf(96f, 100f, 0);
                 var second = sim.SpawnInf(104f, 100f, 0);
@@ -330,7 +344,7 @@ namespace OCP
             };
             for (var i = 0; i < classes.Length; i++)
             {
-                var sim = new CommandSim();
+                var sim = new CommandSim(simRays);
                 // Deliberately cross locomotion and combat domain to catch a domain-based branch.
                 var domain = i == 0 || i == 6 ? DirectFireDomain.Vehicle : DirectFireDomain.Infantry;
                 var id = sim.tracker.Add(50.5f, 50.5f, 0f, 0.5f);
@@ -404,7 +418,7 @@ namespace OCP
             Check("all 155 locomotion and terrain pairs match authored speed factors",
                 cells == 155 && maxError < 0.0001f, "max error " + maxError.ToString("G4"));
 
-            var demoMap = new MapData(200, 200);
+            var demoMap = new CompositeTerrain(200, 200);
             MapPresets.PaintDemo(demoMap);
             var demoTracker = new UnitTracker(2, 0f, 0f, 10f, 20, 20);
             var demo = new OrderBook(2, demoMap, demoTracker, new FlowField(0f, 0f, 10f, 20, 20),
@@ -420,7 +434,7 @@ namespace OCP
                 {
                     x = MapPresets.SpeedLaneStartX, z = z, yaw = yaw, hp = 48f, radius = 1f, topY = 2f,
                     domain = DirectFireDomain.Vehicle, locomotion = LocomotionClass.Wheeled,
-                    topSpeed = 28f, forwardAcceleration = 10f, braking = 70f,
+                    topSpeed = 34.7f, forwardAcceleration = 10f, braking = 70f,
                     turnRadius = 8f, rotRadS = MathF.PI / 3f
                 });
                 demo.SetMove(id, MapPresets.SpeedLaneEndX, z);
@@ -434,7 +448,7 @@ namespace OCP
             }
             for (var lane = 0; lane < 2; lane++)
             {
-                var cap = 28f * factors[lane];
+                var cap = 34.7f * factors[lane];
                 var distance = 60f - OrderBook.ArrivalM * 0.75f;
                 var expected = distance / cap + cap / (2f * 10f * factors[lane]) + cap / (2f * 70f);
                 Check(lane == 0 ? "road lane Move arrival" : "rough lane Move arrival",
@@ -477,17 +491,17 @@ namespace OCP
         {
             var names = new[] { "Infantry sprint", "Pulsar Buggy", "Iron Curtain Tank", "Mortar carrier" };
             // The infantry probe starts its stop at the worst-case sprint speed.
-            var caps = new[] { 3.34f, 28f, 16.67f, 21f };
+            var caps = new[] { 5f, 34.7f, 16.67f, 17.78f };
             var rates = new[] { 1f, 10f, 1.11f, 2.25f };
             var brakes = new[] { 8f, 70f, 35f, 48f };
-            var budgets = new[] { 1f, 6f, 4.25f, 5f };
+            var budgets = new[] { 1.58f, 8.62f, 4.25f, 5f };
             for (var i = 0; i < caps.Length; i++)
             {
-                var sim = new CommandSim();
+                var sim = new CommandSim(simRays);
                 var args = new SpawnArgs
                 {
                     x = 30.5f, z = 50.5f, yaw = MathF.PI / 2f, hp = 10f, radius = 0.5f,
-                    locomotion = i == 0 ? LocomotionClass.Leg : LocomotionClass.Track,
+                    locomotion = i == 0 ? LocomotionClass.Leg : i == 1 ? LocomotionClass.Wheeled : LocomotionClass.Track,
                     topSpeed = caps[i], forwardAcceleration = rates[i], braking = brakes[i], rotRadS = 10f
                 };
                 var id = sim.tracker.Add(args.x, args.z, args.yaw, args.radius);
@@ -570,7 +584,7 @@ namespace OCP
 
         static void ScenarioMoveArrival()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.SpawnTank(55f, 55f, 0);
             sim.book.SetMove(id, 55f + OrderBook.ArrivalM - 0.25f, 55f);
             sim.Tick(Dt);
@@ -586,7 +600,7 @@ namespace OCP
 
         static void ScenarioPriorityMove()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.SpawnTank(55f, 55f, 0, OrderTestWeapon());
             sim.tracker.Move(id, 55f, 55f, MathF.PI * 0.5f);
             var enemy = sim.SpawnTank(85f, 55f, 1);
@@ -600,7 +614,7 @@ namespace OCP
 
         static void ScenarioAttackMoveResume()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.SpawnTank(55f, 55f, 0, OrderTestWeapon());
             sim.tracker.Move(id, 55f, 55f, MathF.PI * 0.5f);
             var enemy = sim.SpawnTank(95f, 55f, 1);
@@ -627,7 +641,7 @@ namespace OCP
 
         static void ScenarioChaseTargetDeath()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.SpawnTank(55f, 55f, 0, OrderTestWeapon());
             sim.tracker.Move(id, 55f, 55f, MathF.PI * 0.5f);
             var enemy = sim.SpawnTank(125f, 55f, 1);
@@ -653,7 +667,7 @@ namespace OCP
 
         static void ScenarioAttackGroundOverride()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.SpawnTank(55f, 55f, 0, OrderTestWeapon());
             sim.tracker.Move(id, 55f, 55f, MathF.PI * 0.5f);
             var enemy = sim.SpawnTank(55f, 75f, 1);
@@ -678,7 +692,7 @@ namespace OCP
 
         static void ScenarioIdleAndHide()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.SpawnTank(55f, 55f, 0, OrderTestWeapon());
             sim.tracker.Move(id, 55f, 55f, MathF.PI * 0.5f);
             var enemy = sim.SpawnTank(85f, 55f, 1);
@@ -700,12 +714,12 @@ namespace OCP
 
         static void ScenarioMortarMobility()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var id = sim.tracker.Add(55f, 55f, 0f, 2.5f);
             var spawn = new SpawnArgs
             {
                 x = 55f, z = 55f, hp = 82f, radius = 2.5f, topY = 2f,
-                topSpeed = 21f, reverseSpeed = 2.5f, reverseMoveDistance = 15f,
+                topSpeed = 17.78f, reverseSpeed = 2.5f, reverseMoveDistance = 15f,
                 rotRadS = 48f * MathF.PI / 180f, turnRadius = 0f,
                 domain = DirectFireDomain.Vehicle, slots = new SlotArgs[0]
             };
@@ -731,7 +745,7 @@ namespace OCP
         {
             foreach (var front in new[] { true, false })
             {
-                var sim = new CommandSim();
+                var sim = new CommandSim(simRays);
                 var id = sim.tracker.Add(55f, 55f, 0f, 2.5f);
                 sim.book.Spawn(id, new SpawnArgs
                 {
@@ -765,7 +779,7 @@ namespace OCP
         {
             foreach (var bearing in new[] { -1f, 1f })
             {
-                var sim = new CommandSim();
+                var sim = new CommandSim(simRays);
                 const float x = 150.5f;
                 const float z = 150.5f;
                 var id = sim.tracker.Add(x, z, 0f, 3f);
@@ -799,7 +813,7 @@ namespace OCP
 
         static void ScenarioIndependentMounts()
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var fixedGun = new SlotArgs { damage = 150f, period = 8f, maxRange = 500f };
             var browning = new SlotArgs
             {
@@ -835,7 +849,7 @@ namespace OCP
                 sawIndependentVisualAim,
                 "fixed mount follows hull turns while a full-traverse mount retains world bearing");
 
-            sim = new CommandSim();
+            sim = new CommandSim(simRays);
             fixedGun.limitElevation = true;
             fixedGun.minElevationRad = 0f;
             fixedGun.maxElevationRad = 0.5f;
@@ -859,7 +873,7 @@ namespace OCP
 
         static float DamageFromWeapon(int weaponId)
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var shooter = sim.SpawnInf(50.5f, 50.5f, 0, weaponId, damage: 6f);
             var target = sim.SpawnInf(55.5f, 50.5f, 1, 0, 17);
             sim.book.SetHoldFire(target);
@@ -872,7 +886,7 @@ namespace OCP
         static FiredShot FireFromMount(float movingSigma, float speedReduction, bool moving,
             out float continuedTravel)
         {
-            var sim = new CommandSim();
+            var sim = new CommandSim(simRays);
             var mount = new SlotArgs
             {
                 damage = 1f, period = 2f, maxRange = 200f,
@@ -953,7 +967,7 @@ namespace OCP
         static void ScenarioQueuedLegsRunInOrder()
         {
             Console.WriteLine("A: three queued legs run in order");
-            CommandSim sim = new CommandSim();
+            CommandSim sim = new CommandSim(simRays);
             int id = sim.SpawnInf(50.5f, 50.5f, 0);
             sim.book.SetMove(id, 150.5f, 50.5f);
             sim.book.QueuePointOrder(id, UnitOrder.Move, 150.5f, 150.5f);
@@ -983,7 +997,7 @@ namespace OCP
         static void ScenarioQueueFromIdleIssuesAtOnce()
         {
             Console.WriteLine("B: queue from Idle issues immediately");
-            CommandSim sim = new CommandSim();
+            CommandSim sim = new CommandSim(simRays);
             int id = sim.SpawnInf(50.5f, 50.5f, 0);
             sim.book.QueuePointOrder(id, UnitOrder.Move, 150.5f, 50.5f);
             Check("order is Move at once", sim.book.GetOrder(id) == UnitOrder.Move, sim.book.GetOrder(id).ToString());
@@ -993,7 +1007,7 @@ namespace OCP
         static void ScenarioStopClearsQueue()
         {
             Console.WriteLine("C: Stop clears the queue and holds");
-            CommandSim sim = new CommandSim();
+            CommandSim sim = new CommandSim(simRays);
             int id = sim.SpawnInf(50.5f, 50.5f, 0);
             sim.book.SetMove(id, 150.5f, 50.5f);
             sim.book.QueuePointOrder(id, UnitOrder.Move, 150.5f, 150.5f);
@@ -1019,7 +1033,7 @@ namespace OCP
         static void ScenarioHoldFire()
         {
             Console.WriteLine("D: hold fire faces the enemy, never shoots");
-            CommandSim sim = new CommandSim();
+            CommandSim sim = new CommandSim(simRays);
             int id = sim.SpawnInf(100.5f, 100.5f, 0);
             int tank = sim.SpawnTank(150f, 100f, 1);
             sim.book.SetIdle(tank);

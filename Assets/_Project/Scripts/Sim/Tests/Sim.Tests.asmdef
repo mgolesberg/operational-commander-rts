@@ -1,0 +1,12 @@
+{
+  "name": "Sim.Tests",
+  "references": [
+    "Sim.Runner",
+    "Sim.Core",
+    "Sim.Content",
+    "Sim.Protocol",
+    "Sim.Unity",
+    "OCP.Runtime"
+  ],
+  "autoReferenced": false
+}

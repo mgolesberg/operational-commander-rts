@@ -6,7 +6,7 @@ namespace OCP
         public float fragments;
         public bool frontArmor;
 
-        public static ExplosionExposure Sample(MapData map, float bx, float by, float bz,
+        public static ExplosionExposure Sample(IExplosionTerrain map, float bx, float by, float bz,
             float x, float y, float z, float height, float width, float length,
             float fx, float fz, bool infantry, bool frontalArmor)
         {
@@ -22,7 +22,7 @@ namespace OCP
             }
 
             var lowY = y + height * 0.25f;
-            if (by >= map.MaxElevation && lowY >= map.MaxElevation)
+            if (by >= map.MaximumElevationM && lowY >= map.MaximumElevationM)
             {
                 exposure.blast = 1f;
                 exposure.fragments = 1f;

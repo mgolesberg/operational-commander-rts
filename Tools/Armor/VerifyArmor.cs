@@ -15,7 +15,7 @@ namespace OCP
         public float clock;
         public int firedTotal;
 
-        public ArmorSim(uint seed)
+        public ArmorSim(uint seed, IDirectRayResolver directRays = null)
         {
             map = new MapData(400, 400);
             map.FillRect(0, 0, 399, 399, TerrainType.Open, 0);
@@ -23,7 +23,7 @@ namespace OCP
             tracker = new UnitTracker(64, 0f, 0f, 8f, cells, cells);
             int coarse = (400 + 9) / 10;
             flow = new FlowField(0f, 0f, 10f, coarse, coarse);
-            book = new OrderBook(64, map, tracker, flow, seed, null);
+            book = new OrderBook(64, map, tracker, flow, seed, null, directRays: directRays);
             clock = 0f;
             firedTotal = 0;
         }
@@ -112,11 +112,116 @@ namespace OCP
         public static int Run()
         {
             failures = 0;
+            ScenarioBoxGeometry();
+            ScenarioTerrainOcclusion();
             ScenarioFlatSubtracts();
             ScenarioChipFloor();
             ScenarioFrontalStacks();
             Console.WriteLine(failures == 0 ? "ARMOR OK" : "ARMOR FAIL (" + failures + ")");
             return failures;
+        }
+
+        static void ScenarioBoxGeometry()
+        {
+            var shots = new[]
+            {
+                new DirectShot { ox = 0.9f, oy = 4f, oz = 1.9f, dy = -1f, maxDistance = 10f,
+                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                new DirectShot { ox = 1.1f, oy = 4f, oz = 0f, dy = -1f, maxDistance = 10f,
+                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                new DirectShot { ox = -6f, oy = 2f, oz = 2f, dx = 1f, maxDistance = 20f,
+                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                new DirectShot { ox = -6f, oy = 2f, oz = 2.1f, dx = 1f, maxDistance = 20f,
+                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                new DirectShot { ox = 9f, oy = 1f, oz = -6f, dz = 1f, maxDistance = 20f,
+                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f }
+            };
+            var bodies = new[] {
+                new CombatBody { halfWidth = 1f, halfLength = 2f, topY = 2f },
+                new CombatBody { x = 8f, halfWidth = 2f, halfLength = 1f, topY = 2f }
+            };
+            var heights = new[] { 1f, 0f };
+            var hits = new DirectHit[shots.Length];
+            var indexed = new DirectHit[shots.Length];
+            var rng = new XorShift(1234u);
+            var gridRng = new XorShift(1234u);
+            var grid = new DirectFire.DirectGrid {
+                minX = -8f, minZ = -8f, cellSize = 8f, nx = 2, nz = 2,
+                cellStart = new int[5], cellCursor = new int[4],
+                cellEntries = new int[8], overflow = new int[2]
+            };
+            LegacyDirectRayResolver.Instance.Resolve(shots, shots.Length, bodies, bodies.Length,
+                null, null, 0f, heights, null, ref grid, ref rng, hits, float.PositiveInfinity);
+            DirectFire.BuildGrid(bodies, bodies.Length, ref grid);
+            DirectFire.ResolveGrid(shots, shots.Length, bodies, bodies.Length, null, null, 0f,
+                heights, null, ref grid, ref gridRng, indexed);
+            Check("corner ray hits raised box", hits[0].bodyIndex == 0 &&
+                Math.Abs(hits[0].distance - 1f) < 0.0001f, "impact distance 1 m");
+            Check("width and length are independent", hits[1].bodyIndex == -1 &&
+                hits[2].bodyIndex == 0 && hits[3].bodyIndex == -1, "width miss, length boundary hit, length miss");
+            Check("grid includes box protruding beyond grid edge", hits[4].bodyIndex == 1 &&
+                grid.overflowCount == 1, "ray runs outside the grid");
+            for (var i = 0; i < hits.Length; i++)
+                Check("grid matches brute ray " + i, hits[i].bodyIndex == indexed[i].bodyIndex &&
+                    hits[i].distance == indexed[i].distance && hits[i].damage == indexed[i].damage, "seed 1234");
+        }
+
+        static void ScenarioTerrainOcclusion()
+        {
+            var map = new MapData(16, 8);
+            map.SetCell(5, 2, TerrainType.Even, 3);
+            var ray = new DirectShot { ox = 2.5f, oy = 2f, oz = 2.5f, dx = 1f, maxDistance = 12f };
+            Check("ridge stops direct ray at its face",
+                Math.Abs(map.FirstBlocker(ray, 12f) - 2.5f) < 0.0001f, "expected 2.5 m");
+            Check("terrain behind a hit cannot stop the shot",
+                float.IsPositiveInfinity(map.FirstBlocker(ray, 2f)), "ray ends before ridge");
+            var shots = new[] { ray };
+            var bodies = new[] { new CombatBody { x = 9f, z = 2.5f, halfWidth = 0.5f, halfLength = 0.5f, topY = 3f } };
+            var brute = new DirectHit[1];
+            var indexed = new DirectHit[1];
+            var rng = new XorShift(1234u);
+            var gridRng = new XorShift(1234u);
+            var grid = new DirectFire.DirectGrid {
+                cellSize = 8f, nx = 2, nz = 1, cellStart = new int[3], cellCursor = new int[2],
+                cellEntries = new int[4], overflow = new int[1]
+            };
+            DirectFire.BuildGrid(bodies, 1, ref grid);
+            DirectFire.ResolveBrute(shots, 1, bodies, 1, null, null, 0f, null, null, ref rng, brute,
+                occlusion: map);
+            DirectFire.ResolveGrid(shots, 1, bodies, 1, null, null, 0f, null, null, ref grid, ref gridRng, indexed,
+                occlusion: map);
+            Check("indexed and brute paths both clip at the ridge",
+                brute[0].bodyIndex == -1 && indexed[0].bodyIndex == -1 &&
+                Math.Abs(brute[0].distance - 2.5f) < 0.0001f && brute[0].distance == indexed[0].distance,
+                "target starts behind the ridge");
+            Check("vision agrees with the ray blocker",
+                !Vision.HasLineOfSight(map, 2.5f, 2f, 2.5f, 12.5f, 2f, 2.5f), "shared terrain geometry");
+            ray.oy = 3f;
+            Check("top grazing stays clear for both queries",
+                float.IsPositiveInfinity(map.FirstBlocker(ray, 12f)) &&
+                Vision.HasLineOfSight(map, 2.5f, 3f, 2.5f, 12.5f, 3f, 2.5f), "height exactly 3 m");
+            map.SetCell(5, 2, TerrainType.Even, 0);
+            ray.oy = 2f;
+            Check("terrain edit clears the same ray",
+                float.IsPositiveInfinity(map.FirstBlocker(ray, 12f)), "ridge lowered to datum");
+            map.SetCell(2, 2, TerrainType.Even, -3);
+            ray.oy = -1f;
+            ray.dx = 0f;
+            ray.dy = -1f;
+            Check("vertical ray in depression reaches local ground",
+                Math.Abs(map.FirstBlocker(ray, 10f) - 2f) < 0.0001f, "starts below datum with 2 m clearance");
+
+            var sim = new ArmorSim(1234u);
+            sim.SpawnShooter(100.5f, 100.5f);
+            int target = sim.SpawnTarget(150.5f, 100.5f, 0, 0f, 0f);
+            sim.map.FillRect(125, 95, 125, 105, TerrainType.Even, 12);
+            Drive(sim, 10f);
+            Check("live orders fire and ridge absorbs damage",
+                sim.firedTotal == 5 && sim.Loss(target) == 0f, "seed 1234, five requested shots");
+            sim.map.FillRect(125, 95, 125, 105, TerrainType.Even, 0);
+            Drive(sim, 10f);
+            Check("live orders see terrain edit without rebuilding",
+                sim.firedTotal == 10 && sim.Loss(target) > 0f, "same units and order state");
         }
 
         static void Check(string name, bool pass, string detail)

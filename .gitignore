@@ -103,3 +103,5 @@ crashlytics-build.properties
 
 # Unity Files are too big to push to GitHub
 Assets/_Project/Scenes/
+!/Tools/Sim/Sim.csproj
+/Tools/Sim/bin/

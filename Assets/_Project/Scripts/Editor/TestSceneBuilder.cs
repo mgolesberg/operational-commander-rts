@@ -6,90 +6,30 @@ using UnityEngine.SceneManagement;
 
 namespace OCP.Editor
 {
-    // Generates the rudimentary battlefield test scene: ground plane, two
-    // lines of 5 infantry (1m gaps, lines 20m apart), orbit camera, key light.
-    // Works in Built-in and URP projects (transparent shader auto-detected).
+    // Generates the F-022 gate scenes (OrderQueue, TrenchRat, Explosives,
+    // ExplosionCover, FiringRange, Map, TerrainSpeed) plus the large-map
+    // Crucible/Gettysburg scenes. Works in Built-in and URP projects
+    // (transparent shader auto-detected).
     public static class TestSceneBuilder
     {
         const string VehicleTexturePath = "Assets/_Project/Art/Textures/Dark_grey_stainless_steel_heavily_scratched_worn_indented_top_edge_metal_surface_texture.jpg";
 
-        const string ScenePath = "Assets/_Project/Scenes/Test_MarineLines.unity";
         const string InfantryAssetName = "Futuristic_Grayscale_Mech_Infantry_Transparent";
         const string BuggyPortraitName = "300px-Halo_Reach_Warthog";
         const string TankPortraitName = "Futuristic_Tank_Hull_and_Turret_Showcase";
 
-        const int LineCount = 5;
-        const float InfantrySpacing = 2f; // 1m-wide infantry with 1m gaps
-        const float LineDistance = 20f;
-
-        [MenuItem("OCP/Build Infantry Test Scene")]
-        public static void Build()
+        [MenuItem("OCP/Build All Test Scenes")]
+        public static void BuildAllTestScenes()
         {
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Ground";
-            ground.transform.localScale = new Vector3(4f, 1f, 4f); // 40m x 40m
-            ground.transform.position = new Vector3(0f, 0f, LineDistance / 2f);
-            ApplyDirtToGroundPlane(ground);
-
-            var infantryTexture = FindTexture(InfantryAssetName);
-            if (infantryTexture == null)
-                Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryMaterial = MakeTransparent(infantryTexture);
-            for (var line = 0; line < 2; line++)
-            {
-                for (var i = 0; i < LineCount; i++)
-                {
-                    var x = (i - (LineCount - 1) / 2f) * InfantrySpacing;
-                    SpawnInfantry(infantryMaterial, new Vector3(x, 1f, line * LineDistance),
-                        "Infantry_L" + line + "_" + i);
-                }
-            }
-
-            var midpoint = new Vector3(0f, 1f, LineDistance / 2f);
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = midpoint;
-            rts.pitch = 30f;
-            rts.distance = 18f;
-            rts.minDistance = 2f;
-            rts.maxDistance = 200f;
-            rts.minX = -60f;
-            rts.maxX = 60f;
-            rts.minZ = -60f;
-            rts.maxZ = 60f;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            EditorSceneManager.SaveScene(scene, ScenePath);
-            Debug.Log("OCP: saved " + ScenePath);
-        }
-
-        static GameObject SpawnInfantry(Material material, Vector3 position, string name)
-        {
-            var infantry = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            infantry.name = name;
-            infantry.transform.position = position; // 1m x 2m, feet on ground
-            infantry.GetComponent<MeshRenderer>().sharedMaterial = material;
-            // Back-to-back quad: stock transparent shaders are single-sided,
-            // so this keeps the icon visible from any angle, first frame on.
-            var infantryBack = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            infantryBack.name = name + "Back";
-            infantryBack.transform.SetParent(infantry.transform, false);
-            infantryBack.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            infantryBack.GetComponent<MeshRenderer>().sharedMaterial = material;
-            // One collider (the front quad's) is enough from every angle;
-            // the spare would only swallow hover/click events meant for Unit.
-            Object.DestroyImmediate(infantryBack.GetComponent<Collider>());
-            infantry.AddComponent<YawBillboard>();
-            infantry.AddComponent<Unit>();
-            return infantry;
+            SyncUnitDefs();
+            BuildFiringRange();
+            BuildMapTestScene();
+            BuildTerrainSpeedTestScene();
+            BuildOrderQueueScene();
+            BuildTrenchRatScene();
+            BuildExplosivesScene();
+            BuildExplosionCoverScene();
+            AssetDatabase.SaveAssets();
         }
 
         [MenuItem("OCP/Build Firing Range Scene")]
@@ -108,16 +48,16 @@ namespace OCP.Editor
             var infantryTexture = FindTexture(InfantryAssetName);
             if (infantryTexture == null)
                 Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryMaterial = MakeTransparent(infantryTexture);
+            var infantryDef = EnsureInfantry();
 
-            var shooter300 = SpawnInfantry(infantryMaterial, new Vector3(0f, 1f, 0f), "Shooter300");
-            var shooter100 = SpawnInfantry(infantryMaterial, new Vector3(20f, 1f, 0f), "Shooter100");
-            var shooter500 = SpawnInfantry(infantryMaterial, new Vector3(40f, 1f, 0f), "Shooter500");
-            var shooter50 = SpawnInfantry(infantryMaterial, new Vector3(60f, 1f, 0f), "Shooter50");
-            var target300 = SpawnInfantry(infantryMaterial, new Vector3(0f, 1f, 300f), "Target300");
-            var target100 = SpawnInfantry(infantryMaterial, new Vector3(20f, 1f, 100f), "Target100");
-            var target500 = SpawnInfantry(infantryMaterial, new Vector3(40f, 1f, 500f), "Target500");
-            var target50 = SpawnInfantry(infantryMaterial, new Vector3(60f, 1f, 50f), "Target50");
+            var shooter300 = UnitFactory.Spawn(infantryDef, new Vector3(0f, 0f, 0f), "Shooter300");
+            var shooter100 = UnitFactory.Spawn(infantryDef, new Vector3(20f, 0f, 0f), "Shooter100");
+            var shooter500 = UnitFactory.Spawn(infantryDef, new Vector3(40f, 0f, 0f), "Shooter500");
+            var shooter50 = UnitFactory.Spawn(infantryDef, new Vector3(60f, 0f, 0f), "Shooter50");
+            var target300 = UnitFactory.Spawn(infantryDef, new Vector3(0f, 0f, 300f), "Target300");
+            var target100 = UnitFactory.Spawn(infantryDef, new Vector3(20f, 0f, 100f), "Target100");
+            var target500 = UnitFactory.Spawn(infantryDef, new Vector3(40f, 0f, 500f), "Target500");
+            var target50 = UnitFactory.Spawn(infantryDef, new Vector3(60f, 0f, 50f), "Target50");
 
             var driverObject = new GameObject("FiringRange");
             var driver = driverObject.AddComponent<FiringRangeDriver>();
@@ -172,7 +112,7 @@ namespace OCP.Editor
             const string scenePath = "Assets/_Project/Scenes/Test_Map.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new MapData(200, 200);
+            var map = new CompositeTerrain(200, 200);
             MapPresets.PaintDemo(map);
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
@@ -190,7 +130,7 @@ namespace OCP.Editor
             var infantryTexture = FindTexture(InfantryAssetName);
             if (infantryTexture == null)
                 Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryMaterial = MakeTransparent(infantryTexture);
+            var infantryDef = EnsureInfantry();
             var scattered = new System.Collections.Generic.List<Transform>();
             var rng = new XorShift(99);
             for (var i = 0; i < 40; i++)
@@ -201,8 +141,8 @@ namespace OCP.Editor
                     var sz = 5f + rng.NextUnit() * 190f;
                     if (!map.IsPassable((int)sx, (int)sz))
                         continue;
-                    var infantry = SpawnInfantry(infantryMaterial,
-                        new Vector3(sx, map.HeightAt((int)sx, (int)sz) + 1f, sz), "Scout_" + i);
+                    var infantry = UnitFactory.Spawn(infantryDef,
+                        new Vector3(sx, map.HeightAt((int)sx, (int)sz), sz), "Scout_" + i);
                     scattered.Add(infantry.transform);
                     break;
                 }
@@ -251,9 +191,9 @@ namespace OCP.Editor
             var map = TerrainSpeedTestDriver.CreateMap();
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
-            for (var z = 0; z < map.height / chunkCells; z++)
+            for (var z = 0; z < map.Height / chunkCells; z++)
             {
-                for (var x = 0; x < map.width / chunkCells; x++)
+                for (var x = 0; x < map.Width / chunkCells; x++)
                 {
                     var chunk = new GameObject($"Terrain_{x}_{z}");
                     chunk.AddComponent<MeshFilter>().sharedMesh = MapView.BuildChunk(map, x, z, chunkCells);
@@ -269,14 +209,14 @@ namespace OCP.Editor
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var camera = cameraObject.AddComponent<RtsCamera>();
-            camera.focus = new Vector3((TerrainSpeedTestDriver.StartX + TerrainSpeedTestDriver.FinishX) * 0.5f, 0f, map.height * 0.5f);
+            camera.focus = new Vector3((TerrainSpeedTestDriver.StartX + TerrainSpeedTestDriver.FinishX) * 0.5f, 0f, map.Height * 0.5f);
             camera.pitch = 57f;
             camera.distance = 900f;
             camera.maxDistance = 1600f;
             camera.minX = 0f;
-            camera.maxX = map.width;
+            camera.maxX = map.Width;
             camera.minZ = 0f;
-            camera.maxZ = map.height;
+            camera.maxZ = map.Height;
 
             var lightObject = new GameObject("Key Light");
             lightObject.AddComponent<Light>().type = LightType.Directional;
@@ -308,10 +248,99 @@ namespace OCP.Editor
                 var line = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 line.name = name;
                 Object.DestroyImmediate(line.GetComponent<Collider>());
-                line.transform.position = new Vector3(x, 0.025f, map.height * 0.5f);
-                line.transform.localScale = new Vector3(0.55f, 0.05f, map.height - 16f);
+                line.transform.position = new Vector3(x, 0.025f, map.Height * 0.5f);
+                line.transform.localScale = new Vector3(0.55f, 0.05f, map.Height - 16f);
                 line.GetComponent<MeshRenderer>().sharedMaterial = stripeMaterial;
             }
+        }
+
+        [MenuItem("OCP/Build Crucible Scene")]
+        public static void BuildCrucibleScene()
+        {
+            BuildLargeMapScene("Assets/_Project/Scenes/Test_Crucible.unity",
+                OrdersDriver.DemoScenario.Crucible, LargeMapPresets.CrucibleSize, 20);
+        }
+
+        [MenuItem("OCP/Build Gettysburg Scene")]
+        public static void BuildGettysburgScene()
+        {
+            BuildLargeMapScene("Assets/_Project/Scenes/Test_Gettysburg.unity",
+                OrdersDriver.DemoScenario.Gettysburg, LargeMapPresets.GettysburgSize, 40);
+        }
+
+        // Large-map scenes: full 1m gameplay grid painted from LargeMapPresets
+        // (same paint the driver runs at Start, so nothing huge is serialized),
+        // decimated visual chunks (500x500 quads each: Crucible 20m stride,
+        // Gettysburg 40m), and a friendly-only probe force. Not part of Build
+        // All: each map costs a multi-second paint plus ~25MB of mesh data.
+        static void BuildLargeMapScene(string scenePath, OrdersDriver.DemoScenario scenario,
+            int size, int stride)
+        {
+            SyncUnitDefs();
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var map = new CompositeTerrain(size, size);
+            if (scenario == OrdersDriver.DemoScenario.Crucible)
+                LargeMapPresets.PaintCrucible(map);
+            else
+                LargeMapPresets.PaintGettysburg(map);
+            var materials = MakeTerrainMaterials();
+            const int quads = 100;
+            var chunks = (size + quads * stride - 1) / (quads * stride);
+            for (var cz = 0; cz < chunks; cz++)
+            {
+                for (var cx = 0; cx < chunks; cx++)
+                {
+                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
+                    chunk.AddComponent<MeshFilter>().sharedMesh =
+                        MapView.BuildChunkDecimated(map, cx, cz, quads, stride);
+                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                }
+            }
+            // No MeshColliders: OrderInput ray-marches the store instead.
+
+            var driverObject = new GameObject("OrdersDriver");
+            var driver = driverObject.AddComponent<OrdersDriver>();
+            driver.scenario = scenario;
+            driver.mapSize = size;
+            driver.infantryDef = EnsureInfantry();
+            driver.buggyDef = EnsurePulsarBuggy();
+            driver.tankDef = EnsureIronCurtainTank();
+            driver.mortarDef = EnsureMediumMortarCarrier();
+
+            var settingsObject = new GameObject("SettingsWindow");
+            settingsObject.AddComponent<SettingsWindow>();
+
+            var helpObject = new GameObject("ControlsHelp");
+            helpObject.AddComponent<ControlsHelp>();
+
+            var midpoint = new Vector3(size * 0.5f, 0f, size * 0.5f);
+            var cameraObject = new GameObject("Main Camera");
+            cameraObject.tag = "MainCamera";
+            cameraObject.AddComponent<Camera>();
+            var rts = cameraObject.AddComponent<RtsCamera>();
+            rts.focus = midpoint;
+            rts.pitch = 55f;
+            rts.distance = size * 0.6f;
+            rts.minDistance = 5f;
+            rts.maxDistance = size * 1.5f;
+            rts.minX = 0f;
+            rts.maxX = size;
+            rts.minZ = 0f;
+            rts.maxZ = size;
+            var input = cameraObject.AddComponent<OrderInput>();
+            input.driver = driver;
+
+            var waypoints = cameraObject.AddComponent<WaypointView>();
+            waypoints.driver = driver;
+
+            var lightObject = new GameObject("Key Light");
+            var light = lightObject.AddComponent<Light>();
+            light.type = LightType.Directional;
+            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+
+            EditorSceneManager.SaveScene(scene, scenePath);
+            Debug.Log("OCP: saved " + scenePath);
         }
 
 
@@ -330,6 +359,8 @@ namespace OCP.Editor
             materials[6] = MakeOpaque(MapView.SubmeshColor(6));
             materials[MapView.RoughLightVegetation] = MakeTerrainMaterial("Ground003_Rough_Gray.png");
             materials[MapView.RoughThickVegetation] = MakeTerrainMaterial("Ground037_Rough_Gray.png");
+            materials[MapView.TreeBark] = MakeOpaque(MapView.SubmeshColor(MapView.TreeBark));
+            materials[MapView.TreeCanopy] = MakeOpaque(MapView.SubmeshColor(MapView.TreeCanopy));
             return materials;
         }
 
@@ -360,315 +391,19 @@ namespace OCP.Editor
             ground.GetComponent<MeshRenderer>().sharedMaterial = material;
         }
 
-        [MenuItem("OCP/Build Command Card Scene")]
-        public static void BuildCommandCardScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_CommandCard.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Ground";
-            ground.transform.localScale = new Vector3(2f, 1f, 2f); // 20m x 20m
-            ApplyDirtToGroundPlane(ground);
-
-            var weapon = EnsurePulseRifle();
-            var infantryTexture = FindTexture(InfantryAssetName);
-            if (infantryTexture == null)
-                Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryMaterial = MakeTransparent(infantryTexture);
-            SpawnInfantry(infantryMaterial, new Vector3(0f, 1f, 0f), "Infantry");
-
-            // Blockout rigs: cylinder infantry (1m x 2m) and box buggy
-            // (6m x 3m x 3m per the note), both gently bobbing.
-            var cylinder = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            cylinder.name = "InfantryRig";
-            cylinder.transform.position = new Vector3(-3f, 1f, 0f);
-            cylinder.GetComponent<MeshRenderer>().sharedMaterial =
-                MakeOpaque(new Color(0.7f, 0.65f, 0.55f));
-            var infantryBob = cylinder.AddComponent<SimpleBob>();
-            infantryBob.amplitude = 0.03f;
-            infantryBob.speed = 3f;
-            var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            box.name = "BuggyRig";
-            box.transform.localScale = new Vector3(6f, 3f, 3f);
-            box.transform.position = new Vector3(6f, 1.5f, 0f);
-            box.GetComponent<MeshRenderer>().sharedMaterial =
-                MakeOpaque(new Color(0.3f, 0.35f, 0.3f));
-            var buggyBob = box.AddComponent<SimpleBob>();
-            buggyBob.amplitude = 0.05f;
-            buggyBob.speed = 6f;
-
-            var commandObject = new GameObject("CommandWindow");
-            var command = commandObject.AddComponent<CommandWindow>();
-            command.weapons = new DirectWeaponDef[]
-                { weapon, EnsureBrowningPulsar(), EnsureTankCannon(),
-                  EnsureAsteroidBelt(), EnsureMediumCannon() };
-            var placeholder = EnsurePlaceholderPortrait();
-            command.portraits = new Texture2D[]
-                { infantryTexture, FindTexture(BuggyPortraitName), FindTexture(TankPortraitName),
-                  placeholder, placeholder };
-
-            var settingsObject = new GameObject("SettingsWindow");
-            settingsObject.AddComponent<SettingsWindow>();
-
-            var focus = new Vector3(0f, 1f, 0f);
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = focus;
-            rts.pitch = 20f;
-            rts.distance = 6f;
-            rts.minDistance = 1f;
-            rts.maxDistance = 60f;
-            rts.minX = -30f;
-            rts.maxX = 30f;
-            rts.minZ = -30f;
-            rts.maxZ = 30f;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
-        [MenuItem("OCP/Build Vehicle Scene")]
-        public static void BuildVehicleScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_Vehicles.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Ground";
-            ground.transform.localScale = new Vector3(6f, 1f, 4f); // 60m x 40m
-            ApplyDirtToGroundPlane(ground);
-
-            var buggy = EnsurePulsarBuggy();
-            var tank = EnsureIronCurtainTank();
-            UnitFactory.Spawn(buggy, new Vector3(-8f, 0f, 0f), "PulsarBuggy");
-            UnitFactory.Spawn(tank, new Vector3(8f, 0f, 0f), "IronCurtain");
-
-            var midpoint = new Vector3(0f, 0f, 0f);
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = midpoint;
-            rts.pitch = 35f;
-            rts.distance = 25f;
-            rts.minDistance = 2f;
-            rts.maxDistance = 150f;
-            rts.minX = -40f;
-            rts.maxX = 40f;
-            rts.minZ = -40f;
-            rts.maxZ = 40f;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
-        [MenuItem("OCP/Build Unit Presentation Scene")]
-        public static void BuildUnitPresentationScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_UnitPresentation.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Ground";
-            ground.transform.localScale = new Vector3(12f, 1f, 12f);
-            ApplyDirtToGroundPlane(ground);
-
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.distance = 48f;
-            rts.pitch = 42f;
-            rts.minDistance = 5f;
-            rts.maxDistance = 180f;
-            rts.minX = rts.minZ = -55f;
-            rts.maxX = rts.maxZ = 55f;
-            rts.edgePan = false;
-
-            var lighting = new GameObject("Key Light");
-            lighting.AddComponent<Light>().type = LightType.Directional;
-            lighting.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            var fixture = new GameObject("Unit Presentation").AddComponent<UnitPresentationComparison>();
-            fixture.infantry = EnsureInfantry();
-            fixture.vehicle = EnsurePulsarBuggy();
-            fixture.tank = EnsureIronCurtainTank();
-            fixture.mortar = EnsureMediumMortarCarrier();
-            fixture.rtsCamera = rts;
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
-        [MenuItem("OCP/Build Orders Scene")]
-        public static void BuildOrdersScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_Orders.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var map = new MapData(400, 400);
-            MapPresets.PaintOrders(map);
-            var materials = MakeTerrainMaterials();
-            const int chunkCells = 100;
-            for (var cz = 0; cz < 4; cz++)
-            {
-                for (var cx = 0; cx < 4; cx++)
-                {
-                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
-                    chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunk(map, cx, cz, chunkCells);
-                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
-                }
-            }
-            // No MeshColliders: OrderInput ray-marches MapData instead.
-
-            var driverObject = new GameObject("OrdersDriver");
-            var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.usePrototypeVehicleViews = true;
-            driver.infantryDef = EnsureInfantry();
-            driver.buggyDef = EnsurePulsarBuggy();
-            driver.tankDef = EnsureIronCurtainTank();
-
-            var settingsObject = new GameObject("SettingsWindow");
-            settingsObject.AddComponent<SettingsWindow>();
-
-            var killObject = new GameObject("KillTracker");
-            killObject.AddComponent<KillTracker>().driver = driver;
-
-            var midpoint = new Vector3(200f, 0f, 200f);
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = midpoint;
-            rts.pitch = 50f;
-            rts.distance = 250f;
-            rts.minDistance = 5f;
-            rts.maxDistance = 1000f;
-            rts.minX = -20f;
-            rts.maxX = 420f;
-            rts.minZ = -20f;
-            rts.maxZ = 420f;
-            var input = cameraObject.AddComponent<OrderInput>();
-            input.driver = driver;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
-        [MenuItem("OCP/Build Controls Scene")]
-        public static void BuildControlsScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_Controls.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var map = new MapData(400, 400);
-            MapPresets.PaintOrders(map);
-            var materials = MakeTerrainMaterials();
-            const int chunkCells = 100;
-            for (var cz = 0; cz < 4; cz++)
-            {
-                for (var cx = 0; cx < 4; cx++)
-                {
-                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
-                    chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunk(map, cx, cz, chunkCells);
-                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
-                }
-            }
-            // No MeshColliders: OrderInput ray-marches MapData instead.
-
-            var driverObject = new GameObject("OrdersDriver");
-            var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.infantryDef = EnsureInfantry();
-            driver.buggyDef = EnsurePulsarBuggy();
-            driver.tankDef = EnsureIronCurtainTank();
-
-            var settingsObject = new GameObject("SettingsWindow");
-            settingsObject.AddComponent<SettingsWindow>();
-
-            var helpObject = new GameObject("ControlsHelp");
-            helpObject.AddComponent<ControlsHelp>();
-
-            var killObject = new GameObject("KillTracker");
-            killObject.AddComponent<KillTracker>().driver = driver;
-
-            var midpoint = new Vector3(200f, 0f, 200f);
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = midpoint;
-            rts.pitch = 50f;
-            rts.distance = 250f;
-            rts.minDistance = 5f;
-            rts.maxDistance = 1000f;
-            rts.minX = -20f;
-            rts.maxX = 420f;
-            rts.minZ = -20f;
-            rts.maxZ = 420f;
-            var input = cameraObject.AddComponent<OrderInput>();
-            input.driver = driver;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
         [MenuItem("OCP/Build Order Queue Scene")]
         public static void BuildOrderQueueScene()
         {
-            BuildOrderScene(false);
+            BuildOrderScene();
         }
 
-        [MenuItem("OCP/Build Mortar Range Scene")]
-        public static void BuildMortarRangeScene()
+        static void BuildOrderScene()
         {
-            SyncPropelledDelivery();
-            BuildOrderScene(true);
-        }
-
-        [MenuItem("OCP/Build Transport Scene")]
-        public static void BuildTransportScene()
-        {
-            BuildOrderScene(false, true);
-        }
-
-        static void BuildOrderScene(bool mortar, bool transport = false)
-        {
-            var scenePath = transport ? "Assets/_Project/Scenes/Test_Transport.unity"
-                : mortar ? "Assets/_Project/Scenes/Test_MortarRange.unity"
-                : "Assets/_Project/Scenes/Test_OrderQueue.unity";
+            const string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new MapData(400, 400);
-            if (mortar)
-                MapPresets.PaintMortarRange(map);
-            else if (transport)
-                map.FillRect(0, 0, 399, 399, TerrainType.Open, 0);
-            else
-                MapPresets.PaintOrders(map);
+            var map = new CompositeTerrain(400, 400);
+            MapPresets.PaintOrders(map);
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
             for (var cz = 0; cz < 4; cz++)
@@ -681,15 +416,11 @@ namespace OCP.Editor
                     chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
                 }
             }
-            // No MeshColliders: OrderInput ray-marches MapData instead.
+            // No MeshColliders: OrderInput ray-marches the store instead.
 
             var driverObject = new GameObject("OrdersDriver");
             var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.scenario = transport ? OrdersDriver.DemoScenario.Transport
-                : mortar ? OrdersDriver.DemoScenario.MortarRange : OrdersDriver.DemoScenario.OrderQueue;
-            driver.usePrototypeVehicleViews = mortar || transport;
-            if (mortar)
-                driver.mortarDef = EnsureMediumMortarCarrier();
+            driver.scenario = OrdersDriver.DemoScenario.OrderQueue;
             driver.infantryDef = EnsureInfantry();
             driver.buggyDef = EnsurePulsarBuggy();
             driver.tankDef = EnsureIronCurtainTank();
@@ -703,14 +434,14 @@ namespace OCP.Editor
             var killObject = new GameObject("KillTracker");
             killObject.AddComponent<KillTracker>().driver = driver;
 
-            var midpoint = new Vector3(transport ? 145f : 150f, 0f, 200f);
+            var midpoint = new Vector3(150f, 0f, 200f);
             var cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
             rts.focus = midpoint;
             rts.pitch = 50f;
-            rts.distance = transport ? 55f : 250f;
+            rts.distance = 250f;
             rts.minDistance = 5f;
             rts.maxDistance = 1000f;
             rts.minX = -20f;
@@ -728,8 +459,6 @@ namespace OCP.Editor
             light.type = LightType.Directional;
             lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
 
-            if (mortar)
-                AssetDatabase.SaveAssets();
             EditorSceneManager.SaveScene(scene, scenePath);
             Debug.Log("OCP: saved " + scenePath);
             Debug.Log("OCP: verify F-001 (box-select blue west, Shift+M/A/G legs run in order, S clears;"
@@ -738,67 +467,13 @@ namespace OCP.Editor
                 + " and F-002 (F1-F4 recall, Ctrl+F1-F4 store, I/J/K/L rotate, ' jumps to selection)");
         }
 
-        [MenuItem("OCP/Build Buggy Vs Infantry Scene")]
-        public static void BuildBuggyVsInfantryScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_BuggyVsInfantry.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            // Flat 1000m field: one plane suffices, the sim map is flat too.
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Ground";
-            ground.transform.localScale = new Vector3(100f, 1f, 100f);
-            ground.transform.position = new Vector3(500f, 0f, 500f);
-            ApplyDirtToGroundPlane(ground);
-
-            var driverObject = new GameObject("OrdersDriver");
-            var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.scenario = OrdersDriver.DemoScenario.BuggyVsInfantry;
-            driver.usePrototypeVehicleViews = true;
-            driver.mapSize = 1000;
-            driver.simSpeed = 2f;
-            driver.infantryDef = EnsureInfantry();
-            driver.buggyDef = EnsurePulsarBuggy();
-            driver.tankDef = EnsureIronCurtainTank();
-
-            var settingsObject = new GameObject("SettingsWindow");
-            settingsObject.AddComponent<SettingsWindow>();
-
-            var killObject = new GameObject("KillTracker");
-            killObject.AddComponent<KillTracker>().driver = driver;
-
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = new Vector3(500f, 0f, 100f);
-            rts.pitch = 50f;
-            rts.distance = 300f;
-            rts.minDistance = 5f;
-            rts.maxDistance = 2500f;
-            rts.minX = -50f;
-            rts.maxX = 1050f;
-            rts.minZ = -50f;
-            rts.maxZ = 1050f;
-            var input = cameraObject.AddComponent<OrderInput>();
-            input.driver = driver;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
         [MenuItem("OCP/Build Trench Rat Scene")]
         public static void BuildTrenchRatScene()
         {
             const string scenePath = "Assets/_Project/Scenes/Test_TrenchRat.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new MapData(700, 700);
+            var map = new CompositeTerrain(700, 700);
             map.FillRect(0, 0, 699, 699, TerrainType.Open, 0);
             map.TrenchLine(250f, 300f, 450f, 300f, true);
             var materials = MakeTerrainMaterials();
@@ -924,7 +599,7 @@ namespace OCP.Editor
             Debug.Log("OCP: saved " + scenePath);
         }
 
-        static void AddExplosivesLanes(MapData map, ExplosivesDemoDriver driver,
+        static void AddExplosivesLanes(CompositeTerrain map, ExplosivesDemoDriver driver,
             UnitDef infantryDef, UnitDef buggyDef, UnitDef tankDef)
         {
             // Lane A: infantry squad in the open, 155mm ground burst.
@@ -1004,7 +679,7 @@ namespace OCP.Editor
                 2f + lane * 2f, label);
         }
 
-        static void AddInfantryLane(MapData map, ExplosivesDemoDriver driver,
+        static void AddInfantryLane(CompositeTerrain map, ExplosivesDemoDriver driver,
             UnitDef def, float laneZ, float burstZ, PropelledWeaponDef weapon, float delay)
         {
             for (var i = 0; i < 5; i++)
@@ -1019,7 +694,7 @@ namespace OCP.Editor
                 new Vector3(200.5f, 0f, burstZ), delay, "Lane " + laneZ);
         }
 
-        static void AddVehicleLane(MapData map, ExplosivesDemoDriver driver,
+        static void AddVehicleLane(CompositeTerrain map, ExplosivesDemoDriver driver,
             UnitDef def, float laneZ, int count, PropelledWeaponDef weapon, float delay)
         {
             for (var i = 0; i < count; i++)
@@ -1040,9 +715,6 @@ namespace OCP.Editor
             var unit = go.GetComponent<Unit>();
             unit.maxHealth = def.health;
             unit.health = def.health;
-            var billboard = go.GetComponent<YawBillboard>();
-            if (billboard != null)
-                billboard.faceCamera = true;
             driver.targets.Add(new ExplosivesDemoDriver.TargetConfig
             {
                 unit = unit
@@ -1491,11 +1163,11 @@ namespace OCP.Editor
             def.blastArmor = 4;
             def.lengthM = 6f;
             def.widthM = 3f;
-            def.heightM = 2f;
+            def.heightM = 2.5f;
             def.sizeClass = "small";
             def.locomotionClass = LocomotionClass.Wheeled;
-            def.topSpeedForwardMS = 28f;
-            def.cruiseSpeedMS = 28f;
+            def.topSpeedForwardMS = 34.7f;
+            def.cruiseSpeedMS = 34.7f;
             def.accelerationForwardMS2 = 10f;
             def.topSpeedReverseMS = 20f;
             def.accelerationReverseMS2 = 8f;
@@ -1540,12 +1212,12 @@ namespace OCP.Editor
             def.health = 82f;
             def.directArmor = 7;
             def.blastArmor = 10;
-            def.lengthM = 5f;
-            def.widthM = 3f;
-            def.heightM = 2f;
+            def.lengthM = 4.9f;
+            def.widthM = 2.7f;
+            def.heightM = 2.2f;
             def.externalSpots = "8";
-            def.topSpeedForwardMS = 21f;
-            def.cruiseSpeedMS = 16f;
+            def.topSpeedForwardMS = 17.78f;
+            def.cruiseSpeedMS = 17.78f;
             def.accelerationForwardMS2 = 2.25f;
             def.topSpeedReverseMS = 2.5f;
             def.accelerationReverseMS2 = 1.5f;
@@ -1559,7 +1231,7 @@ namespace OCP.Editor
                 new DirectWeaponMount(),
                 Mount("front_center", 30f, 90f, -10f, 45f, 90f, 0.05f)
             };
-            def.projectileAmmoCapacity = new System.Collections.Generic.List<int> { 48 };
+            def.projectileAmmoCapacity = new System.Collections.Generic.List<int> { 114 };
             def.billboard = FindTexture("Futuristic_Tank_Hull_and_Turret_Showcase"); // Temporary silhouette for the range.
             EditorUtility.SetDirty(def);
             return def;
@@ -1580,10 +1252,10 @@ namespace OCP.Editor
             def.health = 180f;
             def.directArmor = 14;
             def.blastArmor = 40;
-            def.lengthM = 7f;
-            def.widthM = 3f;
-            def.heightM = 2f;
-            def.gunOverhangM = 3f;
+            def.lengthM = 6.86f;
+            def.widthM = 3.6f;
+            def.heightM = 2.26f;
+            def.gunOverhangM = 2.67f;
             def.sizeClass = "medium";
             def.locomotionClass = LocomotionClass.Track;
             def.topSpeedForwardMS = 16.67f;
@@ -1608,7 +1280,7 @@ namespace OCP.Editor
                 { EnsureTankCannon(), EnsureBrowningPulsar() };
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
             {
-                Mount("top_center", 360f, 30f, 0f, 180f, 180f, 0.20f),
+                Mount("top_center", 360f, 30f, -5f, 13f, 5f, 0.20f),
                 Mount("top_center", 360f, 120f, -45f, 135f, 140f, 0.05f)
             };
             def.abilities = new System.Collections.Generic.List<UnitAbility>
@@ -1685,10 +1357,10 @@ namespace OCP.Editor
             def.heightM = 2f;
             def.sizeClass = "micro";
             def.locomotionClass = LocomotionClass.Leg;
-            def.topSpeedForwardMS = 1.67f;
-            def.cruiseSpeedMS = 1.67f;
+            def.topSpeedForwardMS = 2.5f;
+            def.cruiseSpeedMS = 2.5f;
             def.accelerationForwardMS2 = 1f;
-            def.topSpeedReverseMS = 0.8f;
+            def.topSpeedReverseMS = 1f;
             def.accelerationReverseMS2 = 1f;
             def.brakingMS2 = 8f;
             def.turnRadiusM = 0f;
@@ -1703,7 +1375,7 @@ namespace OCP.Editor
             def.carryValue = null;
             def.weapons = new System.Collections.Generic.List<WeaponDef> { EnsurePulseRifle() };
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
-                { Mount("top_right", 45f, 120f, 0f, 180f, 180f, 0f) };
+                { Mount("top_right", 45f, 120f, 0f, 180f, 180f, 0.4f) };
             def.abilities = new System.Collections.Generic.List<UnitAbility>
             {
                 new UnitAbility
@@ -1737,6 +1409,7 @@ namespace OCP.Editor
             {
                 new VisionWindow { facingDeg = 0f, widthDeg = 360f }
             };
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.billboard = FindTexture("Futuristic_Armored_Soldier_Front");
             def.billboardRear = FindTexture("Futuristic_Armored_Soldier_Rear");
             def.billboardKneelFront = FindTexture("Futuristic_Armored_Soldier_Front_Kneeling");

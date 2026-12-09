@@ -1,3 +1,5 @@
+using Sim.Content;
+using Sim.Runner;
 using UnityEngine;
 
 namespace OCP
@@ -11,19 +13,19 @@ namespace OCP
         public UnitDef speedTestDef;
         public Transform[] speedTestViews;
 
-        MapData map;
+        CompositeTerrain map;
         UnitTracker tracker;
         int[] queryBuf = new int[128];
         int neighbors;
-        OrderBook speedTest;
-        UnitTracker speedTracker;
-        float elapsed;
-        readonly int[] speedTestIds = new int[2];
-        readonly float[] arrival = new float[2];
+        SpeedLanePresentation speedTest;
+
+        public bool SpeedCourseReady => speedTest != null;
+        public float LaneArrivalSeconds(int lane) => speedTest?.Arrival(lane) ?? 0f;
+        public void CompleteSpeedValidation() => speedTest.CompleteForVerification();
 
         void Start()
         {
-            map = new MapData(200, 200);
+            map = new CompositeTerrain(200, 200);
             MapPresets.PaintDemo(map);
             var count = units != null ? units.Length : 0;
             tracker = new UnitTracker(count > 0 ? count : 1, 0f, 0f, 4f, 50, 50);
@@ -31,49 +33,18 @@ namespace OCP
                 tracker.Add(units[i].position.x, units[i].position.z, 0f, 0.5f);
             if (speedTestDef == null || speedTestViews == null || speedTestViews.Length != 2)
                 return;
-            speedTracker = new UnitTracker(2, 0f, 0f, 8f, 25, 25);
-            speedTest = new OrderBook(2, map, speedTracker, new FlowField(0f, 0f, 10f, 20, 20),
-                1234u, null, TerrainSpeedData.Load());
-            for (var lane = 0; lane < 2; lane++)
+            var costs = SpeedLanePresentation.LoadCosts();
+            var lanes = new SpeedLane[2];
+            for (var lane = 0; lane < lanes.Length; lane++)
             {
-                var position = speedTestViews[lane].position;
-                var yaw = Mathf.PI / 2f;
-                var radius = Mathf.Max(speedTestDef.widthM, speedTestDef.lengthM) / 2f;
-                var id = speedTracker.Add(position.x, position.z, yaw, radius);
-                speedTestIds[lane] = id;
-                speedTest.Spawn(id, new SpawnArgs
-                {
-                    x = position.x, z = position.z, yaw = yaw, radius = radius,
-                    hp = speedTestDef.health, topY = speedTestDef.heightM,
-                    domain = DirectFireDomain.Vehicle, locomotion = speedTestDef.Locomotion,
-                    topSpeed = speedTestDef.topSpeedForwardMS, turnRadius = speedTestDef.turnRadiusM,
-                    forwardAcceleration = speedTestDef.accelerationForwardMS2,
-                    braking = speedTestDef.brakingMS2,
-                    rotRadS = speedTestDef.rotationDegS * Mathf.Deg2Rad
-                });
-                speedTest.SetMove(id, MapPresets.SpeedLaneEndX, position.z);
+                var profile = new TerrainProfile(lane == 0 ? GroundKind.Road : GroundKind.Rough);
+                lanes[lane] = SpeedLanePresentation.Lane(speedTestDef, speedTestViews[lane].position,
+                    MapPresets.SpeedLaneEndX, costs, profile);
             }
+            speedTest = new SpeedLanePresentation(lanes, 20000, 20000, speedTestViews);
         }
 
-        void FixedUpdate()
-        {
-            if (speedTest == null || (arrival[0] > 0f && arrival[1] > 0f))
-                return;
-            elapsed += Time.fixedDeltaTime;
-            speedTest.Tick(Time.fixedDeltaTime, elapsed);
-            for (var lane = 0; lane < speedTestIds.Length; lane++)
-            {
-                var id = speedTestIds[lane];
-                TrackedUnit pose;
-                if (speedTracker.TryGet(id, out pose))
-                {
-                    speedTestViews[lane].SetPositionAndRotation(new Vector3(pose.x, speedTest.BaseY(id), pose.z),
-                        Quaternion.Euler(0f, pose.yaw * Mathf.Rad2Deg, 0f));
-                }
-                if (arrival[lane] == 0f && speedTest.GetOrder(id) == UnitOrder.Idle)
-                    arrival[lane] = elapsed;
-            }
-        }
+        void FixedUpdate() => speedTest?.Advance(Time.fixedDeltaTime);
 
         void Update()
         {
@@ -103,8 +74,9 @@ namespace OCP
 
         string LaneTime(int lane)
         {
-            return arrival[lane] > 0f ? arrival[lane].ToString("F2") + " s"
-                : elapsed.ToString("F2") + " s (moving)";
+            float arrived = speedTest.Arrival(lane);
+            return arrived > 0f ? arrived.ToString("F2") + " s"
+                : speedTest.Elapsed.ToString("F2") + " s (moving)";
         }
     }
 }

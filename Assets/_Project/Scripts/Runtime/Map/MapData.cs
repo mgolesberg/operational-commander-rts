@@ -1,8 +1,8 @@
 // Battlefield data: full-resolution height + terrain grids. Pure C#.
 // Full map is 5000x5000 1m cells (25M): short heights (50MB) + byte
 // terrain (25MB). Row-major, x runs fastest. Y-up; cell (x,z) spans
-// [x,x+1) x [z,z+1) with height in whole meters. No smoothing by design:
-// cliffs render as stepped skirts. Out-of-bounds reads as Impassable so
+// [x,x+1) x [z,z+1) with simulation height in whole meters.
+// Out-of-bounds reads as Impassable so
 // units stay in.
 //
 // Terrain byte: bits 0-2 ground category, 3-4 vegetation, 5 tracks,
@@ -15,15 +15,24 @@ namespace OCP
 
     public enum VegLevel : byte { None, Light, Thick }
 
-    public sealed class MapData
+    public interface IExplosionTerrain
     {
+        float MaximumElevationM { get; }
+        float TerrainObstruction(float x0, float y0, float z0, float x1, float y1, float z1, float limit);
+    }
+
+    public sealed class MapData : IShotOcclusion, IExplosionTerrain, ITerrainQueries
+    {
+        public int Width { get { return width; } }
+        public int Height { get { return height; } }
+
         public const byte BaseMask = 0x07;
         public const byte VegLightFlag = 0x08;
         public const byte VegThickFlag = 0x10;
         public const byte VegMask = 0x18;
         public const byte TracksFlag = 0x20;
-        const byte SoftFlag = 0x40;
-        const byte WetFlag = 0x80;
+        internal const byte SoftFlag = 0x40;
+        internal const byte WetFlag = 0x80;
         internal const int ImpassableProfile = 28;
         internal const int DeepWaterProfile = 30;
         internal const int SpeedProfileCount = 31;
@@ -32,10 +41,13 @@ namespace OCP
         public readonly int height;
         public readonly short[] elevation; // meters above datum
         public readonly byte[] terrain; // bitmask, see above
+        readonly System.Collections.Generic.HashSet<int> sharpSurface = new System.Collections.Generic.HashSet<int>();
         int maxElevation; // high-water mark, never decreases (safe: stale-high only prunes less)
 
         // Highest terrain ever written. Monotonic by design: lowering ops
         // (craters, trenches) can't lower it, so the sky ceiling stays valid.
+        public float MaximumElevationM { get { return maxElevation; } }
+
         public int MaxElevation
         {
             get { return maxElevation; }
@@ -70,6 +82,70 @@ namespace OCP
             else if (z >= height)
                 z = height - 1;
             return elevation[z * width + x];
+        }
+
+        // The ground is a stepped surface: each cell owns [x,x+1) ? [z,z+1).
+        // A ray tangent to a top is clear. A ray entering solid ground stops
+        // at the first wall or descending top intersection.
+        public float FirstBlocker(DirectShot shot, float limit)
+        {
+            return FirstTerrainContact(shot.ox, shot.oy, shot.oz, shot.dx, shot.dy, shot.dz, limit);
+        }
+
+        public float FirstTerrainContact(float ox, float oy, float oz, float dx, float dy, float dz, float limit)
+        {
+            if (limit <= 0f || (oy >= maxElevation &&
+                (double)oy + dy * (double)limit >= maxElevation))
+                return float.PositiveInfinity;
+
+            double entry = 0, exit = limit;
+            if (!ClipMapAxis(ox, dx, width, ref entry, ref exit) ||
+                !ClipMapAxis(oz, dz, height, ref entry, ref exit) || entry >= exit)
+                return float.PositiveInfinity;
+
+            int stepX = Math.Sign(dx);
+            int stepZ = Math.Sign(dz);
+            int x = EnteredCell(ox + dx * entry, stepX, width);
+            int z = EnteredCell(oz + dz * entry, stepZ, height);
+            while (InBounds(x, z))
+            {
+                double crossX = stepX == 0 ? double.PositiveInfinity :
+                    ((stepX > 0 ? x + 1 : x) - (double)ox) / dx;
+                double crossZ = stepZ == 0 ? double.PositiveInfinity :
+                    ((stepZ > 0 ? z + 1 : z) - (double)oz) / dz;
+                double end = Math.Min(exit, Math.Min(crossX, crossZ));
+                if (end > entry)
+                {
+                    double top = elevation[Index(x, z)];
+                    double startY = oy + dy * entry;
+                    if (startY < top) return (float)entry;
+                    if (dy < 0f && oy + dy * end < top)
+                        return (float)Math.Max(entry, (top - oy) / dy);
+                }
+
+                if (end >= exit) break;
+                if (crossX <= crossZ) x += stepX;
+                if (crossZ <= crossX) z += stepZ;
+                entry = Math.Max(entry, end);
+            }
+            return float.PositiveInfinity;
+        }
+
+        private static bool ClipMapAxis(float start, float direction, int size, ref double entry, ref double exit)
+        {
+            if (direction == 0f) return start >= 0f && start < size;
+            double a = -start / (double)direction;
+            double b = (size - (double)start) / direction;
+            entry = Math.Max(entry, Math.Min(a, b));
+            exit = Math.Min(exit, Math.Max(a, b));
+            return entry < exit;
+        }
+
+        private static int EnteredCell(double position, int step, int size)
+        {
+            double cell = Math.Floor(position);
+            if (step < 0 && cell == position) cell--;
+            return (int)Math.Max(0, Math.Min(size - 1, cell));
         }
 
         public TerrainType TerrainAt(int x, int z)
@@ -178,6 +254,7 @@ namespace OCP
             if (!InBounds(x, z))
                 return;
             var i = z * width + x;
+            if (sharpSurface.Count != 0) sharpSurface.Remove(i);
             this.terrain[i] = (byte)terrain;
             if (terrain == TerrainType.Even || terrain == TerrainType.Rough || terrain == TerrainType.Road)
                 this.terrain[i] |= (byte)((soft ? SoftFlag : 0) | (wet ? WetFlag : 0));
@@ -212,6 +289,19 @@ namespace OCP
                 for (var x = x0; x <= x1; x++)
                     SetCell(x, z, terrain, height);
             }
+        }
+
+        public bool HasSharpSurface(int x, int z)
+        {
+            return InBounds(x, z) && sharpSurface.Contains(Index(x, z));
+        }
+
+        // Rectangular excavations can opt into hard visual edges.
+        public void MarkSharpSurface(int x0, int z0, int x1, int z1)
+        {
+            for (int z = Math.Max(0, z0); z <= Math.Min(height - 1, z1); z++)
+            for (int x = Math.Max(0, x0); x <= Math.Min(width - 1, x1); x++)
+                sharpSurface.Add(Index(x, z));
         }
 
         public void FillCircle(int cx, int cz, int radius, TerrainType terrain, short height)
@@ -346,38 +436,6 @@ namespace OCP
             return obstruction;
         }
 
-        // Crater: parabolic bowl parallel to the local surface (depth is
-        // subtracted from each cell's own height, so slopes keep their
-        // tilt and hulls make the dig shallower in absolute terms).
-        // Touched cells become rough, losing veg and tracks.
-        public void CraterAt(float cx, float cz, float depth, float radius)
-        {
-            if (radius <= 0f || depth <= 0f)
-                return;
-            var r = (int)Math.Ceiling(radius);
-            var x0 = (int)Math.Floor(cx - radius);
-            var z0 = (int)Math.Floor(cz - radius);
-            for (var z = z0; z <= z0 + r * 2 + 1; z++)
-            {
-                for (var x = x0; x <= x0 + r * 2 + 1; x++)
-                {
-                    if (!InBounds(x, z))
-                        continue;
-                    var ddx = (x + 0.5f) - cx;
-                    var ddz = (z + 0.5f) - cz;
-                    var d = (float)Math.Sqrt(ddx * ddx + ddz * ddz);
-                    if (d > radius)
-                        continue;
-                    var t = 1f - (d / radius) * (d / radius);
-                    var i = z * width + x;
-                    elevation[i] = (short)Math.Round(elevation[i] - depth * t);
-                    var ground = (TerrainType)(terrain[i] & BaseMask);
-                    if (ground == TerrainType.Even || ground == TerrainType.Rough || ground == TerrainType.Road)
-                        terrain[i] = (byte)((terrain[i] & (SoftFlag | WetFlag)) | (byte)TerrainType.Rough);
-                }
-            }
-        }
-
         // Trench: 1m wide, 3m deep along the segment, zig-zagging ~10m
         // legs with alternating 2m offsets where terrain allows (offset
         // skipped when out of bounds or into impassable). Floor depth is
@@ -461,6 +519,7 @@ namespace OCP
                 if (refs > 0)
                     floor = lowest - 3f;
                 SetCell(x, z, TerrainType.Open, (short)floor);
+                sharpSurface.Add(Index(x, z));
                 if (openSouth)
                     OpenSouthStep(x, z);
             }
@@ -480,6 +539,7 @@ namespace OCP
             if (!IsPassable(x, nz))
                 return;
             SetCell(x, nz, t, -1);
+            sharpSurface.Add(Index(x, nz));
         }
 
         // Wreck: raises a disc to 1m over the local surface. No flag is
@@ -509,32 +569,5 @@ namespace OCP
             }
         }
 
-        // Tracks stamp on open ground, rough, and light veg (combining
-        // with those overlays); never on road, thick veg, or impassable.
-        // Restamping overwrites, so crossing tracks just persist.
-        public void StampTracks(float cx, float cz, float halfWidth)
-        {
-            if (halfWidth <= 0f)
-                return;
-            var r = (int)Math.Ceiling(halfWidth);
-            for (var z = (int)cz - r; z <= (int)cz + r; z++)
-            {
-                for (var x = (int)cx - r; x <= (int)cx + r; x++)
-                {
-                    if (!InBounds(x, z))
-                        continue;
-                    var ddx = (x + 0.5f) - cx;
-                    var ddz = (z + 0.5f) - cz;
-                    if (ddx * ddx + ddz * ddz > halfWidth * halfWidth)
-                        continue;
-                    var ground = TerrainAt(x, z);
-                    if (ground != TerrainType.Even && ground != TerrainType.Rough)
-                        continue;
-                    if (VegAt(x, z) == VegLevel.Thick)
-                        continue;
-                    terrain[z * width + x] |= TracksFlag;
-                }
-            }
-        }
     }
 }

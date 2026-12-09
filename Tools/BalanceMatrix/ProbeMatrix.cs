@@ -36,18 +36,18 @@ namespace OCP
         const float TankHP = 180f;
         const float BuggyLengthM = 6f;
         const float BuggyWidthM = 3f;
-        const float BuggyHeightM = 2f;
-        const float TankLengthM = 7f;
-        const float TankWidthM = 3f;
-        const float TankHeightM = 2f;
+        const float BuggyHeightM = 2.5f;
+        const float TankLengthM = 6.86f;
+        const float TankWidthM = 3.6f;
+        const float TankHeightM = 2.26f;
         const int BuggyDirectArmor = 4;
         const int TankDirectArmor = 14;
         const float ArmorMin = 0.5f;
         const float ArmorMax = 0.9f;
         // The direct matrix does not model propelled deliveries. Record the scenario
         // load and cadence here so the gate output identifies the indirect revision.
-        const int MortarCapacity = 48;
-        const float MortarForwardSpeed = 21f;
+        const int MortarCapacity = 114;
+        const float MortarForwardSpeed = 17.78f;
         const float MortarReverseSpeed = 2.5f;
         const float MortarTurnRate = 48f;
         const float InfantryBraking = 8f;
@@ -93,14 +93,14 @@ namespace OCP
         static float Fire(ref XorShift rng, float ox, float oy, float oz,
             float tx, float ty, float tz, float sigma, float baseDamage,
             CombatBody[] bodies, BodyArmor[] armor, FlankMemory[] mem, float now,
-            DirectShot[] shots, DirectHit[] hits)
+            DirectShot[] shots, DirectHit[] hits, IShotOcclusion terrain)
         {
             float ax, ay, az;
             DirectAim.DisperseAim(ref rng, ox, oy, oz, tx, ty, tz, sigma,
                 out ax, out ay, out az);
             shots[0] = MakeShot(ox, oy, oz, ax, ay, az, baseDamage);
             DirectFire.ResolveBrute(shots, 1, bodies, bodies.Length, armor, mem, now,
-                null, null, ref rng, hits);
+                null, null, ref rng, hits, occlusion: terrain);
             return hits[0].damage;
         }
 
@@ -111,7 +111,7 @@ namespace OCP
         // fired (volleys stop at the killing shot: no overkill padding).
         static void InfCell(int count, float arcCenterDeg, float arcSpanDeg,
             CombatBody body, BodyArmor[] armor, float hp, bool preseed, float preseedDeg,
-            float sigma, uint seedBase, out float meanSeconds, out float meanShots)
+            float sigma, uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
         {
             var bodies = new CombatBody[] { body };
             var shots = new DirectShot[1];
@@ -141,7 +141,7 @@ namespace OCP
                         var mz = RangeM * System.MathF.Cos(rad);
                         dealt += Fire(ref rng, mx, 1.2f, mz, 0f, 1.5f, 0f,
                             sigma, RifleDamage, bodies, armor, mem,
-                            volleys * RiflePeriod, shots, hits);
+                            volleys * RiflePeriod, shots, hits, terrain);
                         trialShots++;
                         if (dealt >= hp)
                             break;
@@ -158,7 +158,7 @@ namespace OCP
         // One gun firing from a fixed bearing until the target dies.
         static void GunCell(float damage, float period, float sigma, float shooterDeg,
             CombatBody body, BodyArmor[] armor, float hp, bool preseed, float preseedDeg,
-            uint seedBase, out float meanSeconds, out float meanShots)
+            uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
         {
             var bodies = new CombatBody[] { body };
             var shots = new DirectShot[1];
@@ -179,7 +179,7 @@ namespace OCP
                 while (dealt < hp && n < 2000)
                 {
                     dealt += Fire(ref rng, mx, 2f, mz, 0f, 1.5f, 0f,
-                        sigma, damage, bodies, armor, mem, n * period, shots, hits);
+                        sigma, damage, bodies, armor, mem, n * period, shots, hits, terrain);
                     n++;
                 }
                 total += (n - 1) * period;
@@ -190,6 +190,11 @@ namespace OCP
         }
 
         public static string Run()
+        {
+            return Run(null);
+        }
+
+        public static string Run(IShotOcclusion terrain)
         {
             var failures = 0;
             var text = new System.Text.StringBuilder();
@@ -208,10 +213,10 @@ namespace OCP
 
             CombatBody buggy;
             buggy.x = 0f; buggy.z = 0f;
-            buggy.radius = System.Math.Max(BuggyLengthM, BuggyWidthM) * 0.5f; buggy.topY = BuggyHeightM;
+            buggy.halfWidth = BuggyWidthM * 0.5f; buggy.halfLength = BuggyLengthM * 0.5f; buggy.topY = BuggyHeightM;
             CombatBody tank;
             tank.x = 0f; tank.z = 0f;
-            tank.radius = System.Math.Max(TankLengthM, TankWidthM) * 0.5f; tank.topY = TankHeightM;
+            tank.halfWidth = TankWidthM * 0.5f; tank.halfLength = TankLengthM * 0.5f; tank.topY = TankHeightM;
             var buggyArmor = new BodyArmor[1];
             buggyArmor[0].directArmor = BuggyDirectArmor;
             var tankArmor = new BodyArmor[1];
@@ -239,19 +244,19 @@ namespace OCP
 
             uint cell = 0;
             cell = EmitInfRow(text, 4, sigRifle, buggy, tank, buggyArmor, tankArmor, cell,
-                ref failures);
+                ref failures, terrain);
             cell = EmitInfRow(text, 6, sigRifle, buggy, tank, buggyArmor, tankArmor, cell,
-                ref failures);
+                ref failures, terrain);
             cell = EmitInfRow(text, 8, sigRifle, buggy, tank, buggyArmor, tankArmor, cell,
-                ref failures);
+                ref failures, terrain);
             cell = EmitGunRow(text, "browning ", PulsarDamage, PulsarPeriod, sigPulsar,
-                buggy, tank, buggyArmor, tankArmor, cell, ref failures);
+                buggy, tank, buggyArmor, tankArmor, cell, ref failures, terrain);
             cell = EmitGunRow(text, "asteroid ", ACDamage, ACPeriod, sigAC,
-                buggy, tank, buggyArmor, tankArmor, cell, ref failures);
+                buggy, tank, buggyArmor, tankArmor, cell, ref failures, terrain);
             cell = EmitGunRow(text, "midcan  ", MidDamage, MidPeriod, sigMid,
-                buggy, tank, buggyArmor, tankArmor, cell, ref failures);
+                buggy, tank, buggyArmor, tankArmor, cell, ref failures, terrain);
             EmitGunRow(text, "tnkcannon", CannonDamage, CannonPeriod, sigCannon,
-                buggy, tank, buggyArmor, tankArmor, cell, ref failures);
+                buggy, tank, buggyArmor, tankArmor, cell, ref failures, terrain);
 
             if (failures == 0)
                 text.AppendLine("MATRIX OK (35 cells, all finite)");
@@ -262,7 +267,7 @@ namespace OCP
 
         static uint EmitInfRow(System.Text.StringBuilder text, int count, float sigma,
             CombatBody buggy, CombatBody tank, BodyArmor[] buggyArmor, BodyArmor[] tankArmor,
-            uint baseSeed, ref int failures)
+            uint baseSeed, ref int failures, IShotOcclusion terrain)
         {
             var label = "inf" + count + (count < 10 ? "     " : "    ");
             text.Append(label);
@@ -270,19 +275,19 @@ namespace OCP
             float sec;
             float num;
             InfCell(count, 0f, 360f, buggy, buggyArmor, BuggyHP,
-                false, 0f, sigma, baseSeed + 1000u, out sec, out num);
+                false, 0f, sigma, baseSeed + 1000u, out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             InfCell(count, 0f, 360f, buggy, buggyArmor, BuggyHP,
-                true, 90f, sigma, baseSeed + 2000u, out sec, out num);
+                true, 90f, sigma, baseSeed + 2000u, out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             InfCell(count, 0f, 100f, tank, tankArmor, TankHP,
-                false, 0f, sigma, baseSeed + 3000u, out sec, out num);
+                false, 0f, sigma, baseSeed + 3000u, out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             InfCell(count, 120f, 100f, tank, tankArmor, TankHP,
-                false, 0f, sigma, baseSeed + 4000u, out sec, out num);
+                false, 0f, sigma, baseSeed + 4000u, out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             InfCell(count, 120f, 100f, tank, tankArmor, TankHP,
-                true, 210f, sigma, baseSeed + 5000u, out sec, out num);
+                true, 210f, sigma, baseSeed + 5000u, out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             text.AppendLine();
             return baseSeed + 10000u;
@@ -290,7 +295,7 @@ namespace OCP
 
         static uint EmitGunRow(System.Text.StringBuilder text, string label, float damage,
             float period, float sigma, CombatBody buggy, CombatBody tank,
-            BodyArmor[] buggyArmor, BodyArmor[] tankArmor, uint baseSeed, ref int failures)
+            BodyArmor[] buggyArmor, BodyArmor[] tankArmor, uint baseSeed, ref int failures, IShotOcclusion terrain)
         {
             text.Append(label);
             text.Append("| ");
@@ -298,23 +303,23 @@ namespace OCP
             float num;
             GunCell(damage, period, sigma, 0f,
                 buggy, buggyArmor, BuggyHP, false, 0f, baseSeed + 1000u,
-                out sec, out num);
+                out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             GunCell(damage, period, sigma, 0f,
                 buggy, buggyArmor, BuggyHP, true, 90f, baseSeed + 2000u,
-                out sec, out num);
+                out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             GunCell(damage, period, sigma, 0f,
                 tank, tankArmor, TankHP, false, 0f, baseSeed + 3000u,
-                out sec, out num);
+                out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             GunCell(damage, period, sigma, 90f,
                 tank, tankArmor, TankHP, false, 0f, baseSeed + 4000u,
-                out sec, out num);
+                out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             GunCell(damage, period, sigma, 90f,
                 tank, tankArmor, TankHP, true, 180f, baseSeed + 5000u,
-                out sec, out num);
+                out sec, out num, terrain);
             failures += EmitCell(text, sec, num);
             text.AppendLine();
             return baseSeed + 10000u;

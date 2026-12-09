@@ -28,10 +28,10 @@ MonoBehaviour:
   sizeClass: micro
   locomotionClass: 1
   movementClass: 
-  topSpeedForwardMS: 1.67
-  cruiseSpeedMS: 1.67
+  topSpeedForwardMS: 2.5
+  cruiseSpeedMS: 2.5
   accelerationForwardMS2: 1
-  topSpeedReverseMS: 0.8
+  topSpeedReverseMS: 1
   accelerationReverseMS2: 1
   brakingMS2: 8
   turnRadiusM: 0
@@ -61,7 +61,7 @@ MonoBehaviour:
     maxElevationDeg: 180
     verticalDegS: 180
     topSpeedReductionWhenFiringMS: 0
-    movingAccuracyReduction: 0
+    movingAccuracyReduction: 0.4
   abilities:
   - id: take_cover
     displayName: Take Cover
@@ -89,9 +89,9 @@ MonoBehaviour:
     traverseWithWeapon: 0
     weaponSlot: 0
   prototypeVehicleShape: 0
-  prototypeVehicleTexture: {fileID: 0}
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
   billboard: {fileID: 2800000, guid: fa83f362171729d469bd6b3c36a2b2dc, type: 3}
-  billboardRear: {fileID: 2800000, guid: c87f5c9f94fcd594e8660f9759d45d8b, type: 3}
+  billboardRear: {fileID: 0}
   billboardKneelFront: {fileID: 2800000, guid: d7188b6715394e44eaaa27860f1adc21, type: 3}
-  billboardKneelRear: {fileID: 2800000, guid: c106d6dc56d5e98499e2261d612d6f21, type: 3}
+  billboardKneelRear: {fileID: 0}
   turretBillboard: {fileID: 0}

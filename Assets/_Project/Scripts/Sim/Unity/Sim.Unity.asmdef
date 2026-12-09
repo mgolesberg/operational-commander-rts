@@ -1,0 +1,8 @@
+{
+  "name": "Sim.Unity",
+  "references": [
+    "Sim.Core",
+    "Sim.Protocol"
+  ],
+  "noEngineReferences": false
+}

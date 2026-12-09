@@ -29,29 +29,32 @@ namespace OCP
             return lane == 1 ? 8f : 0f; // Stand on solid ground alongside the trench.
         }
 
-        public static MapData CreateExplosivesDemo()
+        public static CompositeTerrain CreateExplosivesDemo()
         {
-            var map = new MapData(400, 400);
+            var map = new CompositeTerrain(400, 400);
             for (var z = 140; z <= 220; z += 80)
             {
                 map.FillRect(188, z, 195, z, TerrainType.Open, -1);
                 map.FillRect(196, z, 199, z, TerrainType.Open, -2);
                 map.FillRect(200, z, 212, z, TerrainType.Open, -3);
+                map.MarkSharpSurface(188, z, 212, z);
             }
             map.FillRect(197, 354, 197, 366, TerrainType.Open, 1);
             return map;
         }
 
-        public static MapData CreateExplosiveCoverDemo()
+        public static CompositeTerrain CreateExplosiveCoverDemo()
         {
-            var map = new MapData(400, 400);
+            var map = new CompositeTerrain(400, 400);
             for (var lane = 0; lane < 3; lane++)
             {
                 var z = (int)ExplosiveCoverLaneZ(lane);
                 map.FillRect(230, z - 5, 234, z + 5, TerrainType.Open, -3);
+                map.MarkSharpSurface(230, z - 5, 234, z + 5);
             }
             var shelfZ = (int)ExplosiveCoverLaneZ(2);
             map.FillRect(232, shelfZ - 1, 233, shelfZ + 1, TerrainType.Open, -2);
+            map.MarkSharpSurface(232, shelfZ - 1, 233, shelfZ + 1);
             // The fifth and sixth lanes have 1 m and 2 m revetments.
             map.FillRect(229, 275, 229, 285, TerrainType.Open, 1);
             map.FillRect(229, 329, 229, 341, TerrainType.Open, 2);
@@ -60,7 +63,7 @@ namespace OCP
 
         // Orders proving ground: flat maneuver room plus a central hill
         // tall enough to trigger crest debuffs (6m prominence).
-        public static void PaintOrders(MapData map)
+        public static void PaintOrders(CompositeTerrain map)
         {
             map.FillRect(0, 0, 399, 399, TerrainType.Open, 0);
             map.FillCircle(200, 200, 35, TerrainType.Open, 8);
@@ -70,16 +73,18 @@ namespace OCP
             map.OverlayCircle(320, 90, 20, true, VegLevel.None);
         }
 
-        public static void PaintMortarRange(MapData map)
+        public static void PaintMortarRange(CompositeTerrain map)
         {
             // Open targets at 82m, trenches at 166m, revetments at 304m.
             map.FillRect(181, 153, 188, 162, TerrainType.Open, -2);
             map.FillRect(181, 237, 188, 246, TerrainType.Open, -2);
+            map.MarkSharpSurface(181, 153, 188, 162);
+            map.MarkSharpSurface(181, 237, 188, 246);
             map.FillRect(320, 150, 322, 168, TerrainType.Open, 2);
             map.FillRect(320, 233, 322, 251, TerrainType.Open, 3);
         }
 
-        public static void PaintDemo(MapData map)
+        public static void PaintDemo(CompositeTerrain map)
         {
             map.FillRect(0, 0, 199, 199, TerrainType.Open, 0);
             map.FillCircle(50, 50, 25, TerrainType.Open, 0);

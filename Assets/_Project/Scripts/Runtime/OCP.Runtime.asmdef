@@ -1,7 +1,7 @@
 {
     "name": "OCP.Runtime",
     "rootNamespace": "OCP",
-    "references": [],
+    "references": ["Sim.Core", "Sim.Content", "Sim.Protocol", "Sim.Runner", "Sim.Unity"],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
