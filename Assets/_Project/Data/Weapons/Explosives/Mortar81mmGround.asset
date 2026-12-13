@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 81mm Mortar (Ground)
   flavorText: Medium mortar, M821.
   maximumRangeM: 5600
-  damagePerHit: 40
+  damagePerHit: 40000
   secondsPerShot: 2
   avoidInfantry: 0
   effectiveRangeM: 5600
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 0.95
   lethalRadiusM: 7
   casualtyRadiusM: 34
-  casualtyDamage: 4.285714
-  maxDamage: 40
+  casualtyDamage: 4286
+  maxDamage: 40000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

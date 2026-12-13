@@ -20,9 +20,9 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: armor
-  health: 180
-  directArmor: 14
-  blastArmor: 40
+  health: 180000
+  directArmor: 14000
+  blastArmor: 40000
   lengthM: 6.86
   widthM: 3.6
   heightM: 2.26

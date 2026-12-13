@@ -1,4 +1,3 @@
-using Sim.Content;
 using Sim.Runner;
 using UnityEngine;
 
@@ -38,9 +37,9 @@ namespace OCP
         public void CompleteSpeedValidation() => course.CompleteForVerification();
         public void RestartSpeedValidation() => Restart();
 
-        public static CompositeTerrain CreateMap()
+        public static MapData CreateMap()
         {
-            var map = new CompositeTerrain(MapWidth, MapDepth);
+            var map = new MapData(MapWidth, MapDepth);
             for (var lane = 0; lane < lanes.Length; lane++)
             {
                 var profile = lanes[lane];
@@ -78,24 +77,16 @@ namespace OCP
 
         void Restart()
         {
-            var costs = SpeedLanePresentation.LoadCosts();
             var specs = new SpeedLane[views.Length];
             for (var i = 0; i < views.Length; i++)
             {
                 var def = units[i % units.Length];
-                var lane = lanes[i / units.Length];
                 var z = 8f + (i / units.Length) * LaneWidth + (i % units.Length + 0.5f) * LaneWidth / units.Length;
-                var ground = lane.ground switch
-                {
-                    TerrainType.Road => GroundKind.Road,
-                    TerrainType.Rough => GroundKind.Rough,
-                    TerrainType.Water1m => GroundKind.Water1m,
-                    _ => GroundKind.Even
-                };
-                specs[i] = SpeedLanePresentation.Lane(def, new Vector3(StartX, 0f, z), FinishX, costs,
-                    new TerrainProfile(ground, (Vegetation)lane.vegetation, lane.soft, lane.wet));
+                var spawn = ScenarioBootstrap.MovementArgs(def, 0, StartX, z, Mathf.PI * 0.5f);
+                specs[i] = new SpeedLane(spawn, Mathf.RoundToInt(FinishX * 100f));
             }
-            course = new SpeedLanePresentation(specs, MapWidth * 100, MapDepth * 100, views);
+            course = new SpeedLanePresentation(specs, CreateMap(), views);
+            courseCamera.Terrain = course.Terrain;
         }
 
         void FixedUpdate()

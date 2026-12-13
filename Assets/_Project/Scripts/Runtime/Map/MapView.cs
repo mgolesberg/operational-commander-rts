@@ -6,6 +6,17 @@ namespace OCP
 {
     public static class MapView
     {
+        internal static bool GroundPoint(this TerrainSnapshots terrain, Ray ray, float limit, out Vector3 point)
+        {
+            point = default;
+            if (ray.direction.y >= -1e-6f) return false;
+            float distance = terrain.Rays.FirstTerrainContact(ray.origin.x, ray.origin.y, ray.origin.z,
+                ray.direction.x, ray.direction.y, ray.direction.z, limit, terrain.Width, terrain.Height);
+            if (!float.IsFinite(distance) || distance < 0f || distance > limit) return false;
+            point = ray.GetPoint(distance);
+            return true;
+        }
+
         public const int SubmeshCount = 11;
         public const int TreeBark = 9;
         public const int TreeCanopy = 10;
@@ -37,9 +48,9 @@ namespace OCP
             }
         }
 
-        public static int SubmeshAt(ITerrainQueries map, int x, int z)
+        internal static int SubmeshAt(TerrainSnapshots.Cell cell)
         {
-            var terrain = map.TerrainAt(x, z);
+            var terrain = cell.Ground;
             if (terrain == TerrainType.Road)
                 return 1;
             if (terrain == TerrainType.Impassable || terrain == TerrainType.WaterDeep)
@@ -47,13 +58,13 @@ namespace OCP
             if (terrain == TerrainType.Water1m)
                 return 0;
 
-            var veg = map.VegAt(x, z);
-            var rough = map.IsRough(x, z);
+            var veg = cell.Vegetation;
+            var rough = cell.Rough;
             if (rough && veg == VegLevel.Thick)
                 return RoughThickVegetation;
             if (rough && veg == VegLevel.Light)
                 return RoughLightVegetation;
-            if (map.HasTracks(x, z))
+            if (cell.Tracks)
                 return 6;
             if (veg == VegLevel.Thick)
                 return 5;
@@ -62,11 +73,11 @@ namespace OCP
             return rough ? 3 : 0;
         }
 
-        public static Mesh BuildChunk(ITerrainQueries map, int chunkX, int chunkZ, int chunkCells) =>
+        public static Mesh BuildChunk(TerrainSnapshots map, int chunkX, int chunkZ, int chunkCells) =>
             BuildChunkDecimated(map, chunkX, chunkZ, chunkCells, 1);
 
         // Large maps use fewer ground samples and fewer trees per square meter.
-        public static Mesh BuildChunkDecimated(ITerrainQueries map, int chunkX, int chunkZ, int quads, int stride)
+        public static Mesh BuildChunkDecimated(TerrainSnapshots map, int chunkX, int chunkZ, int quads, int stride)
         {
             int chunkCells = quads * stride;
             var verts = new List<Vector3>();
@@ -84,9 +95,10 @@ namespace OCP
                 int far = Mathf.Min(z + stride, map.Height);
                 int cx = (x + right) / 2;
                 int cz = (z + far) / 2;
-                var tris = subTris[SubmeshAt(map, cx, cz)];
-                var sharp = stride == 1 && map.HasSharpSurface(x, z);
-                var h = map.HeightAt(cx, cz);
+                var cell = map.Read(cx, cz);
+                var tris = subTris[SubmeshAt(cell)];
+                var sharp = stride == 1 && cell.Sharp;
+                var h = cell.Elevation;
                 var a = new Vector3(x, sharp ? h : CornerHeight(map, x, z), z);
                 var b = new Vector3(x, sharp ? h : CornerHeight(map, x, far), far);
                 var c = new Vector3(right, sharp ? h : CornerHeight(map, right, far), far);
@@ -113,7 +125,7 @@ namespace OCP
                 {
                     AddCutWall(map, right, z, sharp, d, c, verts, uvs, tris);
                     AddCutWall(map, x, far, sharp, c, b, verts, uvs, tris);
-                    AddDenseVegetation(map, x, z, new Vector3(x + 0.5f, centerHeight, z + 0.5f),
+                    AddDenseVegetation(cell, x, z, new Vector3(x + 0.5f, centerHeight, z + 0.5f),
                         false, verts, uvs, subTris);
                 }
                 else if (stride >= 8)
@@ -125,12 +137,12 @@ namespace OCP
                     void Plant(Vector3 corner)
                     {
                         Vector3 foot = Vector3.Lerp(center, corner, 0.5f);
-                        AddDenseVegetation(map, (int)foot.x, (int)foot.z, foot, true, verts, uvs, subTris);
+                        AddDenseVegetation(map.Read((int)foot.x, (int)foot.z), (int)foot.x, (int)foot.z, foot, true, verts, uvs, subTris);
                     }
                 }
                 else
                 {
-                    AddDenseVegetation(map, cx, cz, new Vector3((x + right) * 0.5f, centerHeight, (z + far) * 0.5f),
+                    AddDenseVegetation(cell, cx, cz, new Vector3((x + right) * 0.5f, centerHeight, (z + far) * 0.5f),
                         true, verts, uvs, subTris);
                 }
             }
@@ -157,7 +169,7 @@ namespace OCP
             return mesh;
         }
 
-        static float CornerHeight(ITerrainQueries map, int x, int z)
+        static float CornerHeight(TerrainSnapshots map, int x, int z)
         {
             float sum = 0f;
             int count = 0;
@@ -165,23 +177,27 @@ namespace OCP
             for (int dx = -1; dx <= 0; dx++)
             {
                 int cx = x + dx, cz = z + dz;
-                if (!map.InBounds(cx, cz) || map.HasSharpSurface(cx, cz))
+                if (!map.InBounds(cx, cz))
                     continue;
-                sum += map.HeightAt(cx, cz);
+                var cell = map.Read(cx, cz);
+                if (cell.Sharp)
+                    continue;
+                sum += cell.Elevation;
                 count++;
             }
-            return count == 0 ? map.HeightAt(x, z) : sum / count;
+            return count == 0 ? map.Read(x, z).Elevation : sum / count;
         }
 
-        static void AddCutWall(ITerrainQueries map, int nx, int nz, bool sharp, Vector3 a, Vector3 b,
+        static void AddCutWall(TerrainSnapshots map, int nx, int nz, bool sharp, Vector3 a, Vector3 b,
             List<Vector3> verts, List<Vector2> uvs, List<int> tris)
         {
             if (!map.InBounds(nx, nz))
                 return;
-            bool neighborSharp = map.HasSharpSurface(nx, nz);
+            var cell = map.Read(nx, nz);
+            bool neighborSharp = cell.Sharp;
             if (!sharp && !neighborSharp)
                 return;
-            float h = map.HeightAt(nx, nz);
+            float h = cell.Elevation;
             var c = new Vector3(b.x, neighborSharp ? h : CornerHeight(map, (int)b.x, (int)b.z), b.z);
             var d = new Vector3(a.x, neighborSharp ? h : CornerHeight(map, (int)a.x, (int)a.z), a.z);
             if (a.y == d.y && b.y == c.y)
@@ -218,10 +234,10 @@ namespace OCP
             }
         }
 
-        static void AddDenseVegetation(ITerrainQueries map, int x, int z, Vector3 foot, bool coarse,
+        static void AddDenseVegetation(TerrainSnapshots.Cell cell, int x, int z, Vector3 foot, bool coarse,
             List<Vector3> verts, List<Vector2> uvs, List<int>[] subTris)
         {
-            if (map.VegAt(x, z) != VegLevel.Thick)
+            if (cell.Vegetation != VegLevel.Thick)
                 return;
 
             // One candidate per 4 m square, with deterministic spacing and height.

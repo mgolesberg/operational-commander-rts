@@ -13,7 +13,7 @@ namespace OCP
         public void Refresh()
         {
             UnitSelection.CopySelected(units);
-            units.RemoveAll(unit => unit == null || !unit.isActiveAndEnabled || unit.health <= 0f);
+            units.RemoveAll(unit => unit == null || !unit.isActiveAndEnabled || unit.CurrentHealth <= 0f);
             if (units.Count == 0)
                 scroll = Vector2.zero;
         }
@@ -62,7 +62,7 @@ namespace OCP
             var portrait = unit.def != null ? unit.def.billboard : null;
             if (portrait != null && rect.height > 40f)
                 GUI.DrawTexture(new Rect(rect.x + 4f, rect.y + 16f, rect.width - 8f, rect.height - 38f), portrait, ScaleMode.ScaleToFit);
-            var health = unit.health.ToString("0.#") + " / " + unit.maxHealth.ToString("0.#");
+            var health = unit.CurrentHealth.ToString("0.#") + " / " + unit.CurrentMaxHealth.ToString("0.#");
             if (rect.height >= 35f)
                 GUI.Label(new Rect(rect.x, rect.yMax - 22f, rect.width, 15f), health, nameStyle);
             var track = new Rect(rect.x + 4f, rect.yMax - 6f, rect.width - 8f, 4f);

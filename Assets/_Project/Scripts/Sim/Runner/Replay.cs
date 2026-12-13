@@ -139,21 +139,38 @@ namespace Sim.Runner
     {
         private readonly BinaryReader reader;
         private readonly Heightfield ground;
+        private readonly GroupNavigationBinding navigation;
+        private readonly OCP.ITerrainQueries gameplayPaint;
+        private readonly OCP.TerrainSpeedTable gameplaySpeeds;
         private byte[] finalHash;
         private readonly List<(ulong Tick, long Offset)> checkpoints = new List<(ulong, long)>();
         public MatchHeader Header { get; }
         public ulong FinalTick { get; private set; }
 
         public ReplayReader(Stream stream, MatchHeader expected, Heightfield ground = null)
+            : this(stream, expected, ground, null)
+        {
+        }
+
+        public ReplayReader(Stream stream, MatchHeader expected, Heightfield ground, GroupNavigationBinding navigation,
+            OCP.ITerrainQueries gameplayPaint, OCP.TerrainSpeedTable gameplaySpeeds)
         {
             if (!stream.CanSeek) throw new ArgumentException("Replay reads require a seekable stream.", nameof(stream));
             this.ground = ground;
+            this.navigation = navigation;
+            this.gameplayPaint = gameplayPaint;
+            this.gameplaySpeeds = gameplaySpeeds;
             reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
             if (reader.ReadUInt32() != ReplayRecorder.Magic) throw new InvalidDataException("Unsupported replay format.");
             Header = new MatchHeader(reader.ReadUInt32(), reader.ReadUInt32(), reader.ReadUInt64(),
                 reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString());
             if (!Header.Equals(expected)) throw new InvalidDataException("Replay handshake mismatch.");
             BuildIndex();
+        }
+
+        public ReplayReader(Stream stream, MatchHeader expected, Heightfield ground, GroupNavigationBinding navigation)
+            : this(stream, expected, ground, navigation, null, null)
+        {
         }
 
         private void BuildIndex()
@@ -262,7 +279,7 @@ namespace Sim.Runner
             using var state = new MemoryStream();
             compressed.CopyTo(state);
             state.Position = 0;
-            return Simulation.ReadCheckpoint(state, ground);
+            return Simulation.ReadCheckpoint(state, ground, navigation, gameplayPaint, gameplaySpeeds);
         }
 
         private void ReadBatch(Simulation world)

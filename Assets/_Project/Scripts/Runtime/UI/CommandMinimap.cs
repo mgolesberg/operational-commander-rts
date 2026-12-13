@@ -10,14 +10,15 @@ namespace OCP
         List<Vector3> polygon = new List<Vector3>(12);
         List<Vector3> clipped = new List<Vector3>(12);
         Texture2D terrain;
-        ITerrainQueries source;
+        TerrainSnapshots source;
+        uint terrainRevision;
 
-        public void Draw(Rect bounds, OrdersDriver driver, Camera camera, RtsCamera rtsCamera)
+        public void Draw(Rect bounds, ScenarioBootstrap driver, Camera camera, RtsCamera rtsCamera)
         {
-            var map = driver.HudMap;
+            var map = driver.Terrain;
             if (map == null || bounds.width <= 2f)
                 return;
-            if (source != map)
+            if (source != map || terrainRevision != map.Revision)
                 BuildTexture(map);
             var scale = Mathf.Min(bounds.width / map.Width, bounds.height / map.Height);
             var size = new Vector2(map.Width * scale, map.Height * scale);
@@ -26,18 +27,18 @@ namespace OCP
             if (rtsCamera != null && GUI.Button(rect, GUIContent.none, GUIStyle.none))
             {
                 var mouse = Event.current.mousePosition;
-                rtsCamera.JumpTo(new Vector3((mouse.x - rect.xMin) / scale, rtsCamera.groundY, (rect.yMax - mouse.y) / scale));
+                rtsCamera.JumpTo(new Vector3((mouse.x - rect.xMin) / scale, 0f, (rect.yMax - mouse.y) / scale));
             }
             if (Event.current.type != EventType.Repaint)
                 return;
 
-            var units = driver.HudUnits;
+            var units = driver.Presentation.Units;
             for (var i = 0; i < units.Length; i++)
             {
                 var unit = units[i];
-                if (unit == null || !unit.isActiveAndEnabled || unit.health <= 0f)
+                if (unit == null || !unit.TryGetSelectionPosition(out var position))
                     continue;
-                var p = Project(rect, scale, unit.transform.position);
+                var p = Project(rect, scale, position);
                 if (!rect.Contains(p))
                     continue;
                 var color = unit.selected ? Color.white : unit.side == driver.playerSide
@@ -46,7 +47,7 @@ namespace OCP
             }
 
             if (camera != null)
-                DrawCameraFootprint(rect, scale, map, camera, rtsCamera != null ? rtsCamera.groundY : 0f);
+                DrawCameraFootprint(rect, scale, map, camera);
         }
 
         static Vector2 Project(Rect rect, float scale, Vector3 point)
@@ -54,10 +55,11 @@ namespace OCP
             return new Vector2(rect.xMin + point.x * scale, rect.yMax - point.z * scale);
         }
 
-        void BuildTexture(ITerrainQueries map)
+        void BuildTexture(TerrainSnapshots map)
         {
             Release();
             source = map;
+            terrainRevision = map.Revision;
             terrain = new Texture2D(Resolution, Resolution, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
             var pixels = new Color32[Resolution * Resolution];
             for (var y = 0; y < Resolution; y++)
@@ -66,11 +68,12 @@ namespace OCP
                 {
                     var cellX = x * map.Width / Resolution;
                     var cellZ = y * map.Height / Resolution;
-                    var ground = map.TerrainAt(cellX, cellZ);
+                    var cell = map.Read(cellX, cellZ);
+                    var ground = cell.Ground;
                     var color = ground == TerrainType.Water1m || ground == TerrainType.WaterDeep
                         ? new Color(0.20f, 0.42f, 0.55f)
-                        : MapView.SubmeshColor(MapView.SubmeshAt(map, cellX, cellZ));
-                    var shade = Mathf.Clamp(0.67f + map.HeightAt(cellX, cellZ) * 0.028f, 0.40f, 1f);
+                        : MapView.SubmeshColor(MapView.SubmeshAt(cell));
+                    var shade = Mathf.Clamp(0.67f + cell.Elevation * 0.028f, 0.40f, 1f);
                     pixels[y * Resolution + x] = new Color(color.r * shade, color.g * shade, color.b * shade, 1f);
                 }
             }
@@ -78,8 +81,11 @@ namespace OCP
             terrain.Apply(false, true);
         }
 
-        void DrawCameraFootprint(Rect rect, float scale, ITerrainQueries map, Camera camera, float ground)
+        void DrawCameraFootprint(Rect rect, float scale, TerrainSnapshots map, Camera camera)
         {
+            var middle = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
+            var ground = map.GroundPoint(middle, camera.farClipPlane, out var hit)
+                ? hit.y : map.Read(map.Width / 2, map.Height / 2).Elevation;
             GeometryUtility.CalculateFrustumPlanes(camera, planes);
             // Clip the ground projection to the map and to the visible viewport above the HUD.
             var visibleBottom = Mathf.Clamp01((CommandHud.Panel.height - camera.pixelRect.yMin) / camera.pixelHeight);

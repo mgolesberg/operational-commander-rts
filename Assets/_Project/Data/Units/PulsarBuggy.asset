@@ -18,9 +18,9 @@ MonoBehaviour:
   naval: 0
   unitClass: motorized
   specializedClass: light
-  health: 48
-  directArmor: 4
-  blastArmor: 4
+  health: 48000
+  directArmor: 4000
+  blastArmor: 4000
   lengthM: 6
   widthM: 3
   heightM: 2.5

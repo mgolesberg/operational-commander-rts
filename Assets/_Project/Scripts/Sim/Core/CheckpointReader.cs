@@ -11,10 +11,17 @@ namespace Sim.Core
         public static Simulation ReadCheckpoint(Stream input, Heightfield ground = null) =>
             ReadCheckpoint(input, ground, null);
 
-        public static Simulation ReadCheckpoint(Stream input, Heightfield ground, GroupNavigationBinding binding)
+        public static Simulation ReadCheckpoint(Stream input, Heightfield ground, GroupNavigationBinding binding) =>
+            ReadCheckpoint(input, ground, binding, null, null);
+
+        public static Simulation ReadCheckpoint(Stream input, Heightfield ground, GroupNavigationBinding binding,
+            OCP.ITerrainQueries gameplayPaint, OCP.TerrainSpeedTable gameplaySpeeds)
         {
             using var reader = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true);
-            if (reader.ReadUInt32() != Schema) throw new InvalidDataException("Unsupported checkpoint schema.");
+            uint schema = reader.ReadUInt32();
+            if (schema != Schema && schema != GameplayCheckpointSchema)
+                throw new InvalidDataException("Unsupported checkpoint schema.");
+            bool gameplay = schema == GameplayCheckpointSchema;
             ulong tick = reader.ReadUInt64();
             ulong seed = reader.ReadUInt64();
             int width = reader.ReadInt32();
@@ -44,16 +51,59 @@ namespace Sim.Core
                 if (increment != world.random[i].Increment) throw new InvalidDataException("Invalid RNG stream selector.");
                 world.random[i].RestoreState(state);
             }
-            world.ReadUnits(reader);
+            world.ReadUnits(reader, gameplay);
             bool hasTerrain = reader.ReadBoolean();
             if (hasTerrain != (ground != null)) throw new InvalidDataException("Checkpoint terrain does not match the supplied map.");
             world.terrain?.ReadState(reader);
-            world.ReadGroups(reader, binding);
-            if (input.ReadByte() != -1) throw new InvalidDataException("Trailing checkpoint data.");
+            if (gameplay)
+            {
+                if (!hasTerrain) throw new InvalidDataException("Gameplay checkpoints require Sim terrain.");
+                world.ReadGameplayCheckpoint(reader, gameplayPaint, gameplaySpeeds);
+            }
+            else
+                world.ReadOrderSections(reader, binding);
             return world;
         }
 
-        private void ReadUnits(BinaryReader reader)
+        private void ReadOrderSections(BinaryReader reader, GroupNavigationBinding binding)
+        {
+            int? section = ReadSectionTag(reader);
+            bool hasGroups = section == GroupSectionMagic;
+            if (hasGroups)
+            {
+                ReadGroups(reader, binding);
+                section = ReadSectionTag(reader);
+            }
+            else if (binding != null)
+            {
+                BindGroupNavigation(binding);
+            }
+            if (hasGroups && section == DirectSectionMagic)
+            {
+                ReadDirect(reader);
+                section = ReadSectionTag(reader);
+            }
+            if (section == TacticalSectionMagic)
+            {
+                ReadTacticalOrders(reader);
+                section = ReadSectionTag(reader);
+            }
+            if (section == MixedOrderSectionMagic)
+            {
+                ReadMixedOrderQueues(reader);
+                section = ReadSectionTag(reader);
+            }
+            if (section.HasValue) throw new InvalidDataException("Unknown or out-of-order checkpoint section.");
+        }
+
+        private static int? ReadSectionTag(BinaryReader reader)
+        {
+            int first = reader.BaseStream.ReadByte();
+            if (first < 0) return null;
+            return first | reader.ReadByte() << 8 | reader.ReadByte() << 16 | reader.ReadByte() << 24;
+        }
+
+        private void ReadUnits(BinaryReader reader, bool gameplay)
         {
             var occupied = new bool[Capacity];
             freeCount = reader.ReadInt32();
@@ -81,7 +131,8 @@ namespace Sim.Core
                 rx[slot] = ReadResidual(reader);
                 ry[slot] = ReadResidual(reader);
                 rz[slot] = ReadResidual(reader);
-                if (ids[slot] == 0 || ids[slot] >= nextId || type[slot] >= types.Length ||
+                bool invalidId = gameplay ? ids[slot] != (uint)slot : ids[slot] == 0 || ids[slot] >= nextId;
+                if (invalidId || type[slot] >= types.Length ||
                     team[slot] == byte.MaxValue || (uint)x[slot] >= (uint)WidthCm || (uint)y[slot] >= (uint)HeightCm ||
                     slots.ContainsKey(ids[slot]))
                     throw new InvalidDataException("Invalid checkpoint unit.");

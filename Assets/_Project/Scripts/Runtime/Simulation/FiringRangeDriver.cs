@@ -1,12 +1,9 @@
+using Sim.Core;
 using UnityEngine;
 
 namespace OCP
 {
-    // Firing-range test driver: one infantryman engages a target at 300m, another
-    // a target at 100m, using real weapon stats, fire-rate tickers, tracers,
-    // and an on-screen shot log. Deterministic per lane: each lane owns an
-    // XorShift stream seeded from `seed`, so identical seeds give identical
-    // shot sequences every run (only log interleaving may vary with fps).
+    // Each fixed-step lane has an independent deterministic gameplay world.
     public sealed class FiringRangeDriver : MonoBehaviour
     {
         [Header("Scenario (assigned by the scene builder)")]
@@ -21,28 +18,18 @@ namespace OCP
         public float tracerWidth = 0.12f;
         public int tracerPoolSize = 32;
 
-        // Pulse Rifle fallback if the weapon asset is missing.
-        const float FallbackDamage = 19f;
-        const float FallbackPeriod = 2f;
-        const float FallbackAccuracy = 0.34f;
-        const float FallbackMaxRange = 500f;
-
         const int LogSize = 48;
-
         int laneCount;
-        XorShift[] rng;
-        float[] nextShot;
+        MatchRunner[] runners;
+        Unit[] victims;
         float clock;
-        float aimSigma;
         int[] fired;
         int[] hits;
         float[] damage;
         float[] laneRange;
 
-        CombatBody[] bodies;
-        Unit[] bodyUnits;
-        DirectShot[] shotBuf = new DirectShot[1];
-        DirectHit[] hitBuf = new DirectHit[1];
+        public int LaneCount => laneCount;
+        public int Shots(int lane) => fired[lane];
 
         GameObject[] tracerObjects;
         Material[] tracerMaterials;
@@ -54,27 +41,22 @@ namespace OCP
 
         void Start()
         {
-            if (shooters == null || targets == null
+            if (weapon == null || shooters == null || targets == null
                 || shooters.Length != targets.Length || shooters.Length == 0)
             {
-                Debug.LogError("OCP: firing range needs matching shooter/target arrays.");
+                Debug.LogError("OCP: firing range needs a weapon and matching shooter/target arrays.");
                 enabled = false;
                 return;
             }
             laneCount = shooters.Length;
-            rng = new XorShift[laneCount];
-            nextShot = new float[laneCount];
+            runners = new MatchRunner[laneCount];
+            victims = new Unit[laneCount];
             fired = new int[laneCount];
             hits = new int[laneCount];
             damage = new float[laneCount];
             laneRange = new float[laneCount];
-            bodies = new CombatBody[2 * laneCount];
-            bodyUnits = new Unit[2 * laneCount];
-            var accuracy = weapon != null ? weapon.accuracy1m2At500M : FallbackAccuracy;
-            aimSigma = DirectAim.SigmaFromAccuracy(accuracy);
             if (tracerLife <= 0f)
                 tracerLife = 0.8f;
-            var period = Period();
             for (var lane = 0; lane < laneCount; lane++)
             {
                 if (shooters[lane] == null || targets[lane] == null)
@@ -83,13 +65,24 @@ namespace OCP
                     enabled = false;
                     return;
                 }
-                rng[lane] = new XorShift(XorShift.MixSeed(seed + (uint)lane));
-                SetBody(lane, shooters[lane].position);
-                SetBody(laneCount + lane, targets[lane].position);
-                bodyUnits[lane] = shooters[lane].GetComponent<Unit>();
-                bodyUnits[laneCount + lane] = targets[lane].GetComponent<Unit>();
-                laneRange[lane] = (targets[lane].position - shooters[lane].position).magnitude;
-                nextShot[lane] = lane * period / laneCount; // stagger lanes for a readable log
+                var world = SimTerrainQueries.CreateFlatTerrainWorld(1000, 1000, seed + (uint)lane, 2, null);
+                world.InitializeGameplay(new SimTerrainQueries(world, 1000, 1000), TerrainSpeedData.Load());
+                var terrain = new TerrainSnapshots(world, 1000, 1000);
+                var shooter = shooters[lane].GetComponent<Unit>();
+                var target = victims[lane] = targets[lane].GetComponent<Unit>();
+                Vector3 origin = shooters[lane].position, goal = targets[lane].position;
+                var args = ScenarioBootstrap.MovementArgs(shooter.def, 0, origin.x, origin.z,
+                    Mathf.Atan2(goal.x - origin.x, goal.z - origin.z));
+                args.slots = new[] { ScenarioBootstrap.WeaponSlot(shooter.def, 0, weapon, 1) };
+                shooter.BindSimulation(world, world.SpawnGameplayUnit(args), terrain);
+                var dummy = ScenarioBootstrap.MovementArgs(target.def, 1, goal.x, goal.z, Mathf.PI);
+                target.BindSimulation(world, world.SpawnGameplayUnit(dummy), terrain);
+                laneRange[lane] = (goal - origin).magnitude;
+                var runner = runners[lane] = new MatchRunner(world);
+                int index = lane;
+                runner.AfterTick += _ => ConsumeShots(index);
+                if (lane == 0 && Camera.main != null && Camera.main.TryGetComponent(out RtsCamera camera))
+                    camera.Terrain = terrain;
             }
             tracerObjects = new GameObject[tracerPoolSize];
             tracerMaterials = new Material[tracerPoolSize];
@@ -116,34 +109,11 @@ namespace OCP
             PushLog("Firing range start — seed " + seed);
         }
 
-        float Period()
-        {
-            return weapon != null ? weapon.secondsPerShot : FallbackPeriod;
-        }
-
-        void SetBody(int index, Vector3 pos)
-        {
-            CombatBody body;
-            body.x = pos.x;
-            body.z = pos.z;
-            body.halfWidth = 0.5f;
-            body.halfLength = 0.5f;
-            body.topY = 2f;
-            bodies[index] = body;
-        }
-
         void Update()
         {
             clock += Time.deltaTime;
-            var period = Period();
-            for (var lane = 0; lane < laneCount; lane++)
-            {
-                if (clock >= nextShot[lane])
-                {
-                    Fire(lane);
-                    nextShot[lane] += period;
-                }
-            }
+            for (int lane = 0; lane < laneCount; lane++)
+                runners[lane].Advance(Time.deltaTime);
             for (var i = 0; i < tracerPoolSize; i++)
             {
                 if (tracerAge[i] > tracerLife)
@@ -164,50 +134,25 @@ namespace OCP
             }
         }
 
-        void Fire(int lane)
+        void ConsumeShots(int lane)
         {
-            var from = shooters[lane].position + Vector3.up * 1.2f;
-            var aim = targets[lane].position + Vector3.up * 1f;
-            float ax, ay, az;
-            DirectAim.DisperseAim(ref rng[lane],
-                from.x, from.y, from.z, aim.x, aim.y, aim.z, aimSigma,
-                out ax, out ay, out az);
-            float dx, dy, dz;
-            DirectFire.AimDirection(from.x, from.y, from.z, ax, ay, az,
-                out dx, out dy, out dz);
-            DirectShot shot;
-            shot.ox = from.x;
-            shot.oy = from.y;
-            shot.oz = from.z;
-            shot.dx = dx;
-            shot.dy = dy;
-            shot.dz = dz;
-            shot.maxDistance = weapon != null ? weapon.maximumRangeM : FallbackMaxRange;
-            shot.baseDamage = weapon != null ? weapon.damagePerHit : FallbackDamage;
-            shot.excludeIndex = lane;
-            shot.coverMultiplier = 1f;
-            shot.domain = DirectFireDomain.Infantry;
-            shotBuf[0] = shot;
-            // All-infantry flat range: no armor, memories, heights, or crests.
-            DirectFire.ResolveBrute(shotBuf, 1, bodies, bodies.Length, null, null, 0f,
-                null, null, ref rng[lane], hitBuf);
-            var hit = hitBuf[0];
-            fired[lane]++;
-            if (hit.bodyIndex >= 0)
+            var shots = runners[lane].Orders.FiredShots;
+            if (shots.Count == 0) return;
+            var target = victims[lane];
+            float total = target.CurrentMaxHealth - target.CurrentHealth;
+            if (target.CurrentHealth <= 0)
             {
-                hits[lane]++;
-                damage[lane] += hit.damage;
-                var victim = bodyUnits[hit.bodyIndex];
-                if (victim != null)
-                    victim.TakeDamage(hit.damage);
-                PushLog("Lane " + (lane + 1) + ": HIT body " + hit.bodyIndex
-                    + " for " + hit.damage.ToString("F1"));
+                target.selected = false;
+                target.gameObject.SetActive(false);
             }
-            else
-            {
-                PushLog("Lane " + (lane + 1) + ": MISS");
-            }
-            SpawnTracer(from, new Vector3(dx, dy, dz), hit.distance, shot.domain);
+            float dealt = total - damage[lane];
+            damage[lane] = total;
+            fired[lane] += shots.Count;
+            if (dealt > 0) hits[lane]++;
+            PushLog("Lane " + (lane + 1) + (dealt > 0 ? " HIT for " + dealt.ToString("F1") : " MISS"));
+            foreach (var shot in shots)
+                SpawnTracer(new Vector3(shot.ox, shot.oy, shot.oz), new Vector3(shot.dx, shot.dy, shot.dz),
+                    shot.dist, shot.domain);
         }
 
         void SpawnTracer(Vector3 from, Vector3 dir, float distance, DirectFireDomain domain)

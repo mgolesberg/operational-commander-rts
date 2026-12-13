@@ -70,7 +70,7 @@ namespace OCP
             }
             else
             {
-                var dps = WeaponStats.Dps(weapon.damagePerHit, weapon.secondsPerShot);
+                var dps = WeaponStats.Dps(weapon.damagePerHit / 1000f, weapon.secondsPerShot);
                 var expected = WeaponStats.ExpectedDps(dps, weapon.accuracy1m2At500M);
                 var sigma = DirectAim.SigmaFromAccuracy(weapon.accuracy1m2At500M);
                 var range90 = WeaponStats.RangeForBoxHit(sigma, 0.5f, 0.9f);
@@ -86,7 +86,7 @@ namespace OCP
                 }
                 GUILayout.Label(weapon.weaponName.ToUpper());
                 GUILayout.Label(weapon.flavorText);
-                GUILayout.Label("Damage " + weapon.damagePerHit.ToString("F1"));
+                GUILayout.Label("Damage " + (weapon.damagePerHit / 1000f).ToString("F1"));
                 GUILayout.Label("1 shot / " + weapon.secondsPerShot.ToString("F1") + "s");
                 GUILayout.Label("Maximum effective range " + weapon.maximumRangeM.ToString("F0") + " m");
                 GUILayout.Label("Accuracy "

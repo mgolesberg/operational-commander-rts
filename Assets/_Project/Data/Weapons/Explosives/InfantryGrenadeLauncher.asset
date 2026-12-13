@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 40 mm Infantry Grenade Launcher
   flavorText: Squad close support upgrade.
   maximumRangeM: 350
-  damagePerHit: 40
+  damagePerHit: 40000
   secondsPerShot: 20
   avoidInfantry: 0
   effectiveRangeM: 150
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 0.07
   lethalRadiusM: 5
   casualtyRadiusM: 15
-  casualtyDamage: 0.25
-  maxDamage: 40
+  casualtyDamage: 250
+  maxDamage: 40000
   groundBurstProfile: 1
   burstHeightM: 0
   purePressure: 0

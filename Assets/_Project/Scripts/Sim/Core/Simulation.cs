@@ -9,14 +9,19 @@ namespace Sim.Core
 {
     public readonly struct UnitSnapshot
     {
-        public readonly uint Id, Health, SurfaceId;
+        public readonly uint Id, Health, MaxHealth, SurfaceId;
+        public readonly bool IsInside, IsRiding;
         public readonly ushort Type, Yaw;
         public readonly byte Team;
         public readonly int X, Y, Z;
 
-        internal UnitSnapshot(uint id, uint health, ushort type, ushort yaw, byte team, int x, int y, int z, uint surfaceId)
+        internal UnitSnapshot(uint id, uint health, ushort type, ushort yaw, byte team, int x, int y, int z, uint surfaceId,
+            uint maxHealth, bool isInside = false, bool isRiding = false)
         {
             Id = id;
+            MaxHealth = maxHealth;
+            IsInside = isInside;
+            IsRiding = isRiding;
             Health = health;
             Type = type;
             Yaw = yaw;
@@ -116,8 +121,15 @@ namespace Sim.Core
 
         private UnitSnapshot SnapshotAtSlot(int slot)
         {
+            if (gameplayTracker != null)
+            {
+                SurfaceSample surface = terrain?.Query(x[slot], y[slot]) ?? default;
+                return new UnitSnapshot(ids[slot], (uint)gameplayOrders.HP(slot), type[slot], yaw[slot],
+                    team[slot], x[slot], y[slot], z[slot], surface.SurfaceId,
+                    (uint)gameplayOrders.MaxHP(slot), gameplayOrders.IsInside(slot), gameplayOrders.IsRiding(slot));
+            }
             return new UnitSnapshot(ids[slot], health[slot], type[slot], yaw[slot],
-                team[slot], x[slot], y[slot], z[slot], surfaceIds[slot]);
+                team[slot], x[slot], y[slot], z[slot], surfaceIds[slot], types[type[slot]].Health);
         }
 
         // Results follow canonical command order and remain valid until the next Step.
@@ -127,7 +139,29 @@ namespace Sim.Core
         public ReadOnlySpan<CommandResult> Step(ReadOnlySpan<Command> batch,
             ReadOnlySpan<SurfacePatch> construction, out bool constructionAccepted)
         {
+            if (gameplayOrders != null)
+                return StepGameplay(batch, construction, out constructionAccepted);
+            return StepMovement(batch, construction, out constructionAccepted);
+        }
+
+        private ReadOnlySpan<CommandResult> StepMovement(ReadOnlySpan<Command> batch,
+            ReadOnlySpan<SurfacePatch> construction, out bool constructionAccepted)
+        {
             ulong nextTick = checked(Tick + 1);
+            PrepareCommands(batch, ref commands, ref results);
+            for (int i = 0; i < batch.Length; i++) results[i] = Apply(commands[i]);
+            constructionAccepted = construction.IsEmpty || (terrain != null && terrain.TryConstruct(construction));
+            ProcessGroups();
+            SteerDirectMoves();
+            SteerChases();
+            AdvanceMovement();
+            Tick = nextTick;
+            return results.AsSpan(0, batch.Length);
+        }
+
+        private static void PrepareCommands(ReadOnlySpan<Command> batch,
+            ref Command[] commands, ref CommandResult[] results)
+        {
             if (commands.Length < batch.Length)
             {
                 commands = new Command[batch.Length];
@@ -138,13 +172,6 @@ namespace Sim.Core
             for (int i = 1; i < batch.Length; i++)
                 if (commands[i - 1].CompareTo(commands[i]) == 0)
                     throw new ArgumentException("Duplicate player sequence within tick.", nameof(batch));
-
-            for (int i = 0; i < batch.Length; i++) results[i] = Apply(commands[i]);
-            constructionAccepted = construction.IsEmpty || (terrain != null && terrain.TryConstruct(construction));
-            ProcessGroups();
-            AdvanceMovement();
-            Tick = nextTick;
-            return results.AsSpan(0, batch.Length);
         }
 
         public SurfacePatch ReadPlacement(BinaryReader reader)
@@ -190,6 +217,15 @@ namespace Sim.Core
         public bool NavigationReady => terrain?.NavigationReady ?? true;
         public bool PublishNavigation(uint revision) => terrain != null && terrain.PublishNavigation(revision);
 
+        public bool TryConstructTerrain(ReadOnlySpan<SurfacePatch> patches)
+        {
+            if (terrain == null || !terrain.TryConstruct(patches))
+                return false;
+            if (!patches.IsEmpty)
+                gameplayOrders?.InvalidateMovementTerrain();
+            return true;
+        }
+
         private void AdvanceMovement()
         {
             for (int i = 0; i < Count; i++)
@@ -211,19 +247,30 @@ namespace Sim.Core
 
         private void AdvanceGrounded(int slot)
         {
-            int nextX = x[slot];
-            int nextY = y[slot];
-            SimMath.AdvanceAxis(ref nextX, vx[slot], ref rx[slot], 0, WidthCm - 1);
-            SimMath.AdvanceAxis(ref nextY, vy[slot], ref ry[slot], 0, HeightCm - 1);
-            if (terrain.CanTraverse(x[slot], y[slot], nextX, nextY))
-            {
-                x[slot] = nextX;
-                y[slot] = nextY;
-            }
-            else rx[slot] = ry[slot] = 0;
+            TryAdvanceHorizontal(slot, WidthCm - 1, HeightCm - 1, null);
             SurfaceSample sample = terrain.Query(x[slot], y[slot]);
             z[slot] = sample.ElevationCm;
             surfaceIds[slot] = sample.SurfaceId;
+        }
+
+        // Both order modes integrate mm/s on the same fixed tick. Gameplay
+        // additionally checks authored paint and updates elevation in its stance phase.
+        private bool TryAdvanceHorizontal(int slot, int lastX, int lastY, OCP.SimTerrainQueries map)
+        {
+            int nextX = x[slot], nextY = y[slot];
+            SimMath.AdvanceAxis(ref nextX, vx[slot], ref rx[slot], 0, lastX);
+            SimMath.AdvanceAxis(ref nextY, vy[slot], ref ry[slot], 0, lastY);
+            bool clear = map != null
+                ? map.CanTraverseCm(x[slot], y[slot], nextX, nextY)
+                : terrain.CanTraverse(x[slot], y[slot], nextX, nextY);
+            if (!clear)
+            {
+                rx[slot] = ry[slot] = 0;
+                return false;
+            }
+            x[slot] = nextX;
+            y[slot] = nextY;
+            return true;
         }
 
         private CommandResult Apply(Command command)
@@ -231,13 +278,26 @@ namespace Sim.Core
             if (command.Player == byte.MaxValue) return CommandResult.Invalid;
             if (command.Kind == CommandKind.Spawn) return Spawn(command);
             if (command.Kind == CommandKind.GroupMove) return ApplyGroupMove(command);
-            if (command.Kind != CommandKind.Remove && command.Kind != CommandKind.SetVelocity)
+            if (command.Kind == CommandKind.DirectMove) return ApplyDirectMove(command);
+            if (command.Kind == CommandKind.QueueDirectMove) return ApplyQueueDirectMove(command);
+            if (command.Kind == CommandKind.HoldFire || command.Kind == CommandKind.Chase ||
+                command.Kind == CommandKind.QueueChase)
+                return ApplyTacticalOrder(command);
+            if (command.Kind != CommandKind.Remove && command.Kind != CommandKind.SetVelocity &&
+                command.Kind != CommandKind.Stop)
                 return CommandResult.Invalid;
             if (!slots.TryGetValue(command.Unit, out int slot)) return CommandResult.UnknownUnit;
             if (team[slot] != command.Player) return CommandResult.WrongPlayer;
-            // A direct velocity or removal overrides group steering for that unit.
+            // A direct velocity or removal overrides group and direct steering for that unit.
             RemoveFromGroups(command.Unit);
-            if (command.Kind == CommandKind.SetVelocity)
+            directMoves.Remove(command.Unit);
+            tacticalOrders.Remove(command.Unit);
+            mixedOrderQueues.Remove(command.Unit);
+            if (command.Kind == CommandKind.Stop)
+            {
+                StopMotion(slot);
+            }
+            else if (command.Kind == CommandKind.SetVelocity)
             {
                 vx[slot] = command.X;
                 vy[slot] = command.Y;
@@ -287,6 +347,18 @@ namespace Sim.Core
         // The index is derived from committed coordinates. Its presence never changes the tick result.
         public void QueryUnits(BoundsCm area, List<uint> results, out int candidateCount)
         {
+            if (gameplayTracker != null)
+            {
+                gameplayTracker.QueryBounds(area, results, out candidateCount);
+                return;
+            }
+            EnsureUnitIndex();
+            unitIndex.Query(area, results);
+            candidateCount = unitIndex.CandidateCount;
+        }
+
+        private void EnsureUnitIndex()
+        {
             if (unitIndex == null)
             {
                 unitIndex = new SpatialIndex();
@@ -296,8 +368,6 @@ namespace Sim.Core
                     unitIndex.Upsert(ids[slot], UnitBounds(slot));
                 }
             }
-            unitIndex.Query(area, results);
-            candidateCount = unitIndex.CandidateCount;
         }
 
         private BoundsCm UnitBounds(int slot)
@@ -313,8 +383,11 @@ namespace Sim.Core
         // BinaryWriter encodes primitive integers in little-endian order.
         public void WriteCheckpoint(Stream output)
         {
+            var gameplayTerrain = gameplayOrders?.terrain as OCP.SimTerrainQueries;
+            if (gameplayOrders != null && gameplayTerrain == null)
+                throw new InvalidOperationException("Gameplay checkpoints require a Sim terrain adapter.");
             using var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, leaveOpen: true);
-            writer.Write(Schema);
+            writer.Write(gameplayTerrain == null ? Schema : GameplayCheckpointSchema);
             writer.Write(Tick);
             writer.Write(Seed);
             writer.Write(WidthCm);
@@ -343,7 +416,14 @@ namespace Sim.Core
             for (int i = 0; i < Count; i++) WriteUnit(writer, active[i]);
             writer.Write(terrain != null);
             terrain?.WriteState(writer);
+            if (gameplayTerrain != null)
+            {
+                WriteGameplayCheckpoint(writer, gameplayTerrain);
+                return;
+            }
             WriteGroups(writer);
+            WriteTacticalOrders(writer);
+            WriteMixedOrderQueues(writer);
         }
 
         private void WriteUnit(BinaryWriter writer, int slot)

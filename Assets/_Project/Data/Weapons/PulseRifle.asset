@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: Pulse Rifle
   flavorText: Centuries ago, the grunt had to lug guns and rocket launchers if he wanted to engaged a variety of threats. The pulse rifle carries enough punch to threaten anything at close range. Don't worry, the generals found other weight for his robot back to hump.
   maximumRangeM: 500
-  damagePerHit: 19
+  damagePerHit: 19000
   secondsPerShot: 2
   avoidInfantry: 0
   accuracy1m2At500M: 0.34

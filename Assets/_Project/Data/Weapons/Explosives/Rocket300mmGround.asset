@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 300mm Rocket (Ground)
   flavorText: Smerch unitary.
   maximumRangeM: 70000
-  damagePerHit: 3800
+  damagePerHit: 3800000
   secondsPerShot: 100
   avoidInfantry: 0
   effectiveRangeM: 70000
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 95
   lethalRadiusM: 16
   casualtyRadiusM: 48
-  casualtyDamage: 4.285714
-  maxDamage: 3800
+  casualtyDamage: 4286
+  maxDamage: 3800000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 120mm Mortar (Ground)
   flavorText: Heavy mortar, M933.
   maximumRangeM: 7240
-  damagePerHit: 84
+  damagePerHit: 84000
   secondsPerShot: 3.75
   avoidInfantry: 0
   effectiveRangeM: 7240
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 2.1
   lethalRadiusM: 10
   casualtyRadiusM: 46
-  casualtyDamage: 4.285714
-  maxDamage: 84
+  casualtyDamage: 4286
+  maxDamage: 84000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

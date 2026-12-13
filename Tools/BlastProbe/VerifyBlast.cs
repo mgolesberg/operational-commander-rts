@@ -50,29 +50,17 @@ namespace OCP
             {
                 W("grenade", 5f, 15f, 40f, 0f, false, 0f, 0.25f),
                 W("60mm-gnd", 5f, 24f, 40f, 0f, false, 0f, 0.25f),
-                W("60mm-air", 7.5f, 36f, 40f, 5f, false, 0f, 0.25f),
                 W("81mm-gnd", 8.5f, 40f, 40f, 0f, false, 0f, 0.95f),
-                W("81mm-air", 13f, 60f, 40f, 5f, false, 0f, 0.95f),
                 W("120mm-gnd", 12f, 55f, 84f, 0f, false, 1.25f, 2.1f),
-                W("120mm-air", 18f, 83f, 84f, 5f, false, 0f, 2.1f),
                 W("105mm-gnd", 11f, 48f, 110f, 0f, false, 0f, 2.75f),
-                W("105mm-air", 16.5f, 72f, 110f, 5f, false, 0f, 2.75f),
                 W("155mm-gnd", 16f, 65f, 400f, 0f, false, 2f, 10f),
-                W("155mm-air", 24f, 98f, 400f, 5f, false, 0f, 10f),
                 W("122mm-gnd", 7f, 24f, 240f, 0f, false, 0f, 6f),
-                W("122mm-air", 10.5f, 36f, 240f, 5f, false, 0f, 6f),
                 W("227mm-gnd", 12f, 40f, 1060f, 0f, false, 0f, 26.5f),
-                W("227mm-air", 18f, 60f, 1060f, 5f, false, 0f, 26.5f),
                 W("300mm-gnd", 19f, 55f, 3800f, 0f, false, 3.25f, 95f),
-                W("300mm-air", 28.5f, 83f, 3800f, 5f, false, 0f, 95f),
                 W("Mk81-gnd", 12f, 43f, 1880f, 0f, false, 2.5f, 47f),
-                W("Mk81-air", 24f, 86f, 1880f, 5f, false, 0f, 47f),
                 W("Mk82-gnd", 17f, 68f, 3720f, 0f, false, 4f, 93f),
-                W("Mk82-air", 34f, 136f, 3720f, 5f, false, 0f, 93f),
                 W("Mk83-gnd", 24f, 93f, 8640f, 0f, false, 5f, 3.5f),
-                W("Mk83-air", 48f, 186f, 8640f, 5f, false, 0f, 216f),
                 W("Mk84-gnd", 32f, 125f, 18360f, 0f, false, 6.5f, 459f),
-                W("Mk84-air", 64f, 250f, 18360f, 5f, false, 0f, 459f),
                 W("W50k-pure", 5f, 21f, 2140f, 0f, true, 2.75f, 53.5f),
                 W("W100k-pure", 7.5f, 27f, 4280f, 0f, true, 3.75f, 107f),
             };
@@ -105,9 +93,7 @@ namespace OCP
                 r, cover, skyline, armor, ref rng);
         }
 
-        // Pass a mirror to resolve exposures against authoritative Sim terrain;
-        // null samples the spare store directly for the standalone baseline.
-        public static int Run(Func<CompositeTerrain, IExplosionTerrain> mirror = null)
+        public static int Run()
         {
             failures = 0;
             var log = new StringBuilder();
@@ -134,8 +120,7 @@ namespace OCP
             }
             ScenarioTrench(log, table);
             ScenarioVehicles(log, table);
-            ScenarioAirburst(log, table);
-            Checks(table, mirror);
+            Checks(table);
             log.AppendLine(failures == 0 ? "BLAST OK" : "BLAST FAILURES: " + failures);
             Console.Write(log.ToString());
             return failures;
@@ -187,35 +172,15 @@ namespace OCP
             return "  ";
         }
 
-        static void ScenarioAirburst(StringBuilder log, BlastWeapon[] table)
-        {
-            var g = Find(table, "155mm-gnd");
-            var a = Find(table, "155mm-air");
-            log.AppendLine("S3: 155mm ground vs 5m airburst, exposed infantry blast expectation.");
-            var rs = new float[] { 0f, 16f, 40f, 65f, 98f, 130f };
-            foreach (var r in rs)
-            {
-                log.AppendLine("  r=" + r.ToString("F0").PadLeft(3) + " gnd=" + F1(Exp(g, r)) + " air=" + F1(Exp(a, r)));
-            }
-        }
-
-        static IExplosionTerrain ResolveTerrain(Func<CompositeTerrain, IExplosionTerrain> mirror, CompositeTerrain map)
-        {
-            if (mirror == null)
-                return map;
-            return mirror(map);
-        }
-
-        static void Checks(BlastWeapon[] table, Func<CompositeTerrain, IExplosionTerrain> mirror)
+        static void Checks(BlastWeapon[] table)
         {
             Console.WriteLine("Checks:");
-            CheckTerrainShadows(mirror);
-            CheckBodyExposure(mirror);
-            CheckCoverScene(mirror);
+            CheckTerrainShadows();
+            CheckBodyExposure();
+            CheckCoverScene();
             CheckGroundBurstProfiles();
             CheckDemoAim("155mm ground lane", 200.5f, 0f, 44.5f, 650f);
             CheckDemoAim("155mm trench lane", 200.5f, 0f, 124.5f, 650f);
-            CheckDemoAim("155mm overhead lane", 200.5f, 5f, 220.5f, 650f);
             CheckDemoAim("227mm vehicle lane", 200f, 0f, 300f, 900f);
             CheckDemoAim("Mk82 wall lane", 200f, 0f, 360f, 150f);
             foreach (var w in table)
@@ -248,9 +213,6 @@ namespace OCP
                 Exp(g155, 0f).ToString("F0") + " >= tank 200HP side-on: mission kill");
             var w100 = Find(table, "W100k-pure");
             Check("pure pressure tail cut", Exp(w100, w100.casualtyR * 1.5f) == 0f, "0 past casualty");
-            var a155 = Find(table, "155mm-air");
-            Check("airburst outranges ground", Exp(a155, g155.casualtyR) > Exp(g155, g155.casualtyR),
-                "air=" + Exp(a155, g155.casualtyR).ToString("F1") + " gnd=5.0");
             var w120 = Find(table, "120mm-gnd");
             var r1 = new XorShift(XorShift.MixSeed(3u));
             var r2 = new XorShift(XorShift.MixSeed(3u));
@@ -286,20 +248,6 @@ namespace OCP
             var frac = wounded / 2000f;
             Check("casualty: ~half take >= 5", frac >= 0.45f && frac <= 0.7f,
                 (frac * 100f).ToString("F1") + "%");
-            var ar = new XorShift(XorShift.MixSeed(17u));
-            var trenchAir = 0f;
-            var trenchGnd = 0f;
-            for (var i = 0; i < 200; i++)
-            {
-                trenchAir += Full(a155, 10f, TrenchCover, TrenchSkyline, 0, ref ar);
-            }
-            ar = new XorShift(XorShift.MixSeed(17u));
-            for (var i = 0; i < 200; i++)
-            {
-                trenchGnd += Full(g155, 10f, TrenchCover, TrenchSkyline, 0, ref ar);
-            }
-            Check("airburst defeats trench overhead", trenchAir > trenchGnd,
-                "air=" + (trenchAir / 200f).ToString("F1") + " gnd=" + (trenchGnd / 200f).ToString("F1"));
             float ix, iz;
             var t = Ballistics.TimeToImpact(0f, 2f, 0f, 150f, 120f, 0f, 1e-4f, 0f, out ix, out iz);
             Check("shell lands", t > 0f && Math.Abs(ix - 0f) > 100f, "t=" + t.ToString("F1") + "s x=" + ix.ToString("F0") + "m");
@@ -314,13 +262,13 @@ namespace OCP
             Check("solver hits grenade target", miss < 2f, "miss=" + miss.ToString("F1") + "m");
         }
 
-        static void CheckTerrainShadows(Func<CompositeTerrain, IExplosionTerrain> mirror)
+        static void CheckTerrainShadows()
         {
-            var map = new CompositeTerrain(64, 64);
+            var map = new MapData(64, 64);
             map.FillRect(10, 10, 30, 10, TerrainType.Open, -3);
             // The bulk ray benchmark stays on the legacy tracer as a diagnostic;
             // every gate assertion below resolves against the passed terrain.
-            var terrain = ResolveTerrain(mirror, map);
+            var terrain = SimTerrainAuthority.Mirror(map);
             const float limit = ExplosiveDamage.FullShadowDepthM;
             var exposed = terrain.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, 0.5f, 11.5f, limit);
             var shallow = terrain.TerrainObstruction(20.5f, 0f, 20.5f, 20.5f, -0.5f, 10.5f, limit);
@@ -332,7 +280,7 @@ namespace OCP
             Check("clear overhead and along-trench paths", overhead == 0f && alongTrench == 0f,
                 "overhead=" + overhead.ToString("F2") + " along=" + alongTrench.ToString("F2"));
             map.AddHull(20.5f, 25.5f, 1f);
-            terrain = ResolveTerrain(mirror, map);
+            terrain = SimTerrainAuthority.Mirror(map);
             var behindHull = terrain.TerrainObstruction(20.5f, 0f, 30.5f, 20.5f, 0.5f, 20.5f, limit);
             Check("raised wreck casts a shadow", behindHull > 0f, behindHull.ToString("F2"));
 
@@ -346,15 +294,16 @@ namespace OCP
             Check("crater bypasses terrain shadow", ShadowDamage(deep, 10f, true)
                 == ShadowDamage(0f, 10f, true), "same seeded burst");
 
-            var wideMap = new CompositeTerrain(512, 512);
-            wideMap.SetCell(0, 0, TerrainType.Open, 10); // Disable the flat-map shortcut.
+            var wideMap = new MapData(512, 512);
+            wideMap.SetCell(2, 2, TerrainType.Open, 10); // Disable the flat-map shortcut.
+            var wideTerrain = SimTerrainAuthority.Mirror(wideMap);
             const int rays = 100000;
             var checksum = 0f;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             for (var i = 0; i < rays; i++)
             {
                 var z = 1.5f + i % 200;
-                checksum += wideMap.TerrainObstruction(5.5f, 0f, z, 255.5f, 0.5f, z + 120f, limit);
+                checksum += wideTerrain.TerrainObstruction(5.5f, 0f, z, 255.5f, 0.5f, z + 120f, limit);
             }
             timer.Stop();
             Console.WriteLine("  Terrain trace benchmark: " + rays + " clear diagonal rays (370 cells each), "
@@ -368,11 +317,11 @@ namespace OCP
                 0f, !fragments, craterR, 10f, obstruction, 0, ref rng);
         }
 
-        static void CheckBodyExposure(Func<CompositeTerrain, IExplosionTerrain> mirror)
+        static void CheckBodyExposure()
         {
-            var map = new CompositeTerrain(40, 40);
+            var map = new MapData(40, 40);
             map.SetCell(20, 20, TerrainType.Open, -1);
-            var openGround = ResolveTerrain(mirror, map);
+            var openGround = SimTerrainAuthority.Mirror(map);
             var standing = ExplosionExposure.Sample(openGround, 10.5f, 0f, 20.5f,
                 20.5f, -1f, 20.5f, 2f, 1f, 1f, -1f, 0f, true, false);
             var crouched = ExplosionExposure.Sample(openGround, 10.5f, 0f, 20.5f,
@@ -383,7 +332,7 @@ namespace OCP
 
             map.SetCell(20, 20, TerrainType.Open, 0);
             map.FillRect(15, 16, 15, 24, TerrainType.Open, 1);
-            var lowWall = ResolveTerrain(mirror, map);
+            var lowWall = SimTerrainAuthority.Mirror(map);
             var partial = SampleVehicle(lowWall, -1f, true);
             Check("low wall gives partial vehicle exposure", partial.blast > 0.25f
                 && partial.blast < 1f && partial.fragments > 0f && partial.fragments < 1f
@@ -392,7 +341,7 @@ namespace OCP
 
             map.FillRect(15, 16, 15, 24, TerrainType.Open, 0);
             map.FillRect(18, 16, 18, 24, TerrainType.Open, 3);
-            var tallWall = ResolveTerrain(mirror, map);
+            var tallWall = SimTerrainAuthority.Mirror(map);
             var front = SampleVehicle(tallWall, -1f, true);
             var ordinaryVehicle = SampleVehicle(tallWall, -1f, false);
             var rear = SampleVehicle(tallWall, 1f, true);
@@ -420,10 +369,10 @@ namespace OCP
                 3f, 3f, 8f, facingX, 0f, false, frontalArmor);
         }
 
-        static void CheckCoverScene(Func<CompositeTerrain, IExplosionTerrain> mirror)
+        static void CheckCoverScene()
         {
             var map = MapPresets.CreateExplosiveCoverDemo();
-            var terrain = ResolveTerrain(mirror, map);
+            var terrain = SimTerrainAuthority.Mirror(map);
             var damage = new float[6];
             var feet = new float[] { -3f, 0f, -2.05f, 0f, 0f, 0f };
             for (var lane = 0; lane < damage.Length; lane++)

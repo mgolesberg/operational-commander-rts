@@ -17,9 +17,11 @@ namespace Sim.Core
         public readonly Func<int, int, TerrainProfile> BaseProfile;
         public readonly Func<Locomotion, NavigationCell, NavigationCell, bool> AllowsTransition;
         public readonly int[] SpeedsMmPerSec;
+        private readonly int[] directSpeedsByUnitType;
 
         public GroupNavigationBinding(TerrainCosts costs, Func<int, int, TerrainProfile> baseProfile,
-            Func<Locomotion, NavigationCell, NavigationCell, bool> allowsTransition, int[] speedsMmPerSec)
+            Func<Locomotion, NavigationCell, NavigationCell, bool> allowsTransition, int[] speedsMmPerSec,
+            int[] directSpeedsByUnitType = null)
         {
             if (costs == null) throw new ArgumentNullException(nameof(costs));
             if (baseProfile == null) throw new ArgumentNullException(nameof(baseProfile));
@@ -32,7 +34,17 @@ namespace Sim.Core
             BaseProfile = baseProfile;
             AllowsTransition = allowsTransition;
             SpeedsMmPerSec = (int[])speedsMmPerSec.Clone();
+            if (directSpeedsByUnitType != null)
+            {
+                foreach (int speed in directSpeedsByUnitType)
+                    if (speed <= 0) throw new ArgumentException("Direct move speeds must be positive.");
+                this.directSpeedsByUnitType = (int[])directSpeedsByUnitType.Clone();
+            }
         }
+
+        internal int DirectSpeed(ushort unitType, ushort profile) =>
+            directSpeedsByUnitType != null && unitType < directSpeedsByUnitType.Length
+                ? directSpeedsByUnitType[unitType] : SpeedsMmPerSec[profile];
     }
 
     internal sealed class GroupMemberState
@@ -40,6 +52,19 @@ namespace Sim.Core
         public int Leg;
         public NavigationCell Cell;
         public bool Arrived;
+    }
+
+    internal struct DirectLeg
+    {
+        public int X, Y;
+        public ushort Profile;
+    }
+
+    internal sealed class DirectOrder
+    {
+        public int X, Y;
+        public ushort Profile;
+        public readonly Queue<DirectLeg> Legs = new Queue<DirectLeg>();
     }
 
     internal sealed class GroupState
@@ -117,6 +142,12 @@ namespace Sim.Core
         private bool portalCacheValid;
         private readonly SortedDictionary<long, GroupState> groups = new SortedDictionary<long, GroupState>();
         private readonly Dictionary<uint, long> memberGroup = new Dictionary<uint, long>();
+        // Single-unit direct orders. Keyed by unit ID in a sorted map so the
+        // per-tick steer order is deterministic. Checkpointed in their own
+        // trailing section, written only when non-empty so worlds without
+        // direct orders keep byte-identical checkpoints.
+        private readonly SortedDictionary<uint, DirectOrder> directMoves =
+            new SortedDictionary<uint, DirectOrder>();
         // Tick-start position cells of travelling members, frozen for the tick.
         private readonly HashSet<NavigationCell> occupiedCells = new HashSet<NavigationCell>();
         // Cells already claimed this tick. Together with the frozen set this
@@ -126,6 +157,7 @@ namespace Sim.Core
         private readonly List<long> groupScratch = new List<long>();
 
         public int GroupCount => groups.Count;
+        public bool HasGroupNavigation => groupBinding != null;
 
         public void BindGroupNavigation(GroupNavigationBinding binding)
         {
@@ -236,7 +268,127 @@ namespace Sim.Core
                 group.Members.Add(command.Unit, member);
                 memberGroup[command.Unit] = key;
             }
+            // A group order supersedes a direct order on the same unit.
+            directMoves.Remove(command.Unit);
+            tacticalOrders.Remove(command.Unit);
+            mixedOrderQueues.Remove(command.Unit);
             return CommandResult.Accepted;
+        }
+
+        // Single-unit direct move: the Phase 2 order primitive. Same speed
+        // rule and arrival radius as group steering, but no portal search, no
+        // field build, and no claim-waiting: the unit steers straight at the
+        // destination every tick. Blocked ground stops it via the same
+        // CanTraverse gate that holds group members. A new DirectMove
+        // replaces the order and drops any queued legs; cancel everything
+        // with Stop.
+        private CommandResult ApplyDirectMove(Command command)
+        {
+            if (groupBinding == null || !HasTerrain) return CommandResult.Invalid;
+            if (command.Type >= TerrainCosts.LocomotionCount ||
+                (uint)command.X >= (uint)WidthCm || (uint)command.Y >= (uint)HeightCm)
+                return CommandResult.Invalid;
+            if (!slots.TryGetValue(command.Unit, out int slot)) return CommandResult.UnknownUnit;
+            if (team[slot] != command.Player) return CommandResult.WrongPlayer;
+            RemoveFromGroups(command.Unit);
+            tacticalOrders.Remove(command.Unit);
+            mixedOrderQueues.Remove(command.Unit);
+            directMoves[command.Unit] = new DirectOrder { X = command.X, Y = command.Y, Profile = command.Type };
+            return CommandResult.Accepted;
+        }
+
+        // Queued direct leg: appends behind the live order, or drives
+        // immediately when the unit holds no direct order (the same
+        // from-Idle rule as the book's shift-queue). Arrival pops the next
+        // leg without stopping; the queue drains in order.
+        private CommandResult ApplyQueueDirectMove(Command command)
+        {
+            if (groupBinding == null || !HasTerrain) return CommandResult.Invalid;
+            if (command.Type >= TerrainCosts.LocomotionCount ||
+                (uint)command.X >= (uint)WidthCm || (uint)command.Y >= (uint)HeightCm)
+                return CommandResult.Invalid;
+            if (!slots.TryGetValue(command.Unit, out int slot)) return CommandResult.UnknownUnit;
+            if (team[slot] != command.Player) return CommandResult.WrongPlayer;
+            if (TryAppendMixedOrder(command)) return CommandResult.Accepted;
+            RemoveFromGroups(command.Unit);
+            tacticalOrders.Remove(command.Unit);
+            if (!directMoves.TryGetValue(command.Unit, out DirectOrder order))
+            {
+                order = new DirectOrder { X = command.X, Y = command.Y, Profile = command.Type };
+                directMoves.Add(command.Unit, order);
+                return CommandResult.Accepted;
+            }
+            DirectLeg leg;
+            leg.X = command.X;
+            leg.Y = command.Y;
+            leg.Profile = command.Type;
+            order.Legs.Enqueue(leg);
+            return CommandResult.Accepted;
+        }
+
+        public int DirectMoveCount => directMoves.Count;
+
+        public int RemainingDirectLegs(uint unit) =>
+            directMoves.TryGetValue(unit, out DirectOrder order) ? 1 + order.Legs.Count : 0;
+
+        public int DirectQueueCount
+        {
+            get
+            {
+                int total = 0;
+                foreach (var order in directMoves.Values) total += order.Legs.Count;
+                return total;
+            }
+        }
+
+        // Diagnostics and test surface: the destination of a live direct order.
+        public bool TryGetDirectTarget(uint unit, out int x, out int y)
+        {
+            if (directMoves.TryGetValue(unit, out DirectOrder order))
+            {
+                x = order.X;
+                y = order.Y;
+                return true;
+            }
+            x = 0;
+            y = 0;
+            return false;
+        }
+
+        private void SteerDirectMoves()
+        {
+            if (groupBinding == null || directMoves.Count == 0) return;
+            groupScratch.Clear();
+            foreach (var entry in directMoves)
+            {
+                uint unit = entry.Key;
+                if (!slots.TryGetValue(unit, out int slot)) { groupScratch.Add(unit); continue; }
+                DirectOrder order = entry.Value;
+                long dx = (long)order.X - x[slot];
+                long dy = (long)order.Y - y[slot];
+                if (dx * dx + dy * dy <= (long)GroupArrivalRadiusCm * GroupArrivalRadiusCm)
+                {
+                    if (order.Legs.Count == 0)
+                    {
+                        groupScratch.Add(unit);
+                        vx[slot] = 0;
+                        vy[slot] = 0;
+                        continue;
+                    }
+                    DirectLeg next = order.Legs.Dequeue();
+                    order.X = next.X;
+                    order.Y = next.Y;
+                    order.Profile = next.Profile;
+                }
+                SteerToward(slot, order.X, order.Y,
+                    ScaledSpeed(slot, order.Profile, groupBinding.DirectSpeed(type[slot], order.Profile)));
+            }
+            foreach (long key in groupScratch)
+            {
+                uint unit = (uint)key;
+                directMoves.Remove(unit);
+                StartNextMixedOrder(unit);
+            }
         }
 
         private void LeaveGroup(uint unitId, long key)
@@ -288,8 +440,8 @@ namespace Sim.Core
                 for (int ry = y0; ry <= y1; ry++)
                 for (int rx = x0; rx <= x1; rx++)
                 {
-                    if (rx + 1 <= x1) AddEdgePortals(portals, rx, ry, rx + 1, ry, profile);
-                    if (ry + 1 <= y1) AddEdgePortals(portals, rx, ry, rx, ry + 1, profile);
+                    if (rx + 1 <= x1) AddEdgePortals(groupTopology, portals, rx, ry, rx + 1, ry, profile);
+                    if (ry + 1 <= y1) AddEdgePortals(groupTopology, portals, rx, ry, rx, ry + 1, profile);
                 }
                 shared = new PortalIndex(portals.ToArray(), x0, x1, y0, y1);
                 portalCache.Add(key, shared);
@@ -300,7 +452,7 @@ namespace Sim.Core
         // Diagnostics and test surface: distinct shared windows cached for the current revisions.
         public int PortalCacheSize => portalCache.Count;
 
-        private void AddEdgePortals(List<NavigationPortal> portals, int ax, int ay, int bx, int by, ushort profile)
+        private static void AddEdgePortals(IRegionalNavigation topology, List<NavigationPortal> portals, int ax, int ay, int bx, int by, ushort profile)
         {
             for (int offset = 0; offset < FlowField.Side; offset++)
             {
@@ -316,9 +468,9 @@ namespace Sim.Core
                     to = new NavigationCell(bx, by, offset);
                 }
                 var forward = new NavigationPortal(from, to);
-                if (groupTopology.CanCrossPortal(forward, profile)) portals.Add(forward);
+                if (topology.CanCrossPortal(forward, profile)) portals.Add(forward);
                 var backward = new NavigationPortal(to, from);
-                if (groupTopology.CanCrossPortal(backward, profile)) portals.Add(backward);
+                if (topology.CanCrossPortal(backward, profile)) portals.Add(backward);
             }
         }
 
@@ -405,8 +557,10 @@ namespace Sim.Core
                         member.Leg = leg;
                         break;
                     case RouteMove.Arrived:
-                        if (Math.Abs((long)group.DestX - x[slot]) <= GroupArrivalRadiusCm &&
-                            Math.Abs((long)group.DestY - y[slot]) <= GroupArrivalRadiusCm)
+                        long arrivalDx = (long)group.DestX - x[slot];
+                        long arrivalDy = (long)group.DestY - y[slot];
+                        if (arrivalDx * arrivalDx + arrivalDy * arrivalDy <=
+                            (long)GroupArrivalRadiusCm * GroupArrivalRadiusCm)
                         {
                             member.Arrived = true;
                             occupiedCells.Remove(member.Cell);
@@ -415,7 +569,7 @@ namespace Sim.Core
                         }
                         else
                         {
-                            SteerToward(slot, group.DestX, group.DestY, speed);
+                            SteerToward(slot, group.DestX, group.DestY, ScaledSpeed(slot, group.Profile, speed));
                         }
                         break;
                     case RouteMove.Waiting:
@@ -449,17 +603,33 @@ namespace Sim.Core
             {
                 member.Cell = next;
                 CellCenter(next, out int tx, out int ty);
-                SteerToward(slots[unitId], tx, ty, groupBinding.SpeedsMmPerSec[group.Profile]);
+                SteerToward(slots[unitId], tx, ty,
+                    ScaledSpeed(slots[unitId], group.Profile, groupBinding.SpeedsMmPerSec[group.Profile]));
             }
             return move;
         }
 
+        // Owner-decided unified speed rule (ADR-001): group steering scales
+        // the profile speed by the terrain factor under the member, matching
+        // the gameplay speed table. Blocked ground (0 percent) holds the member.
+        private int ScaledSpeed(int slot, ushort profile, int baseMmPerSec)
+        {
+            int percent = groupBinding.Costs.SpeedPercent(
+                groupBinding.BaseProfile(x[slot], y[slot]), (Locomotion)profile);
+            return (int)((long)baseMmPerSec * percent / 100);
+        }
+
         private void SteerToward(int slot, int tx, int ty, int speedMmPerSec)
         {
-            long vxValue = ((long)tx - x[slot]) * 100;
-            long vyValue = ((long)ty - y[slot]) * 100;
-            vx[slot] = (int)Math.Max(-speedMmPerSec, Math.Min(speedMmPerSec, vxValue));
-            vy[slot] = (int)Math.Max(-speedMmPerSec, Math.Min(speedMmPerSec, vyValue));
+            SteerToward(x[slot], y[slot], tx, ty, speedMmPerSec, 1f / SimMath.TickRate, out vx[slot], out vy[slot]);
+        }
+
+        private static void SteerToward(int x, int y, int tx, int ty, int speedMmPerSec, float dt,
+            out int vx, out int vy)
+        {
+            int unitsPerCm = (int)Math.Round(10d / dt);
+            vx = (int)Math.Clamp(((long)tx - x) * unitsPerCm, -speedMmPerSec, speedMmPerSec);
+            vy = (int)Math.Clamp(((long)ty - y) * unitsPerCm, -speedMmPerSec, speedMmPerSec);
         }
 
         private void WriteGroups(BinaryWriter writer)
@@ -496,26 +666,72 @@ namespace Sim.Core
             foreach (int speed in groupBinding.SpeedsMmPerSec) writer.Write(speed);
             groupCache.WriteState(writer);
             foreach (var entry in groups) entry.Value.Route.WriteState(writer);
+            WriteDirect(writer);
+        }
+
+        private const int DirectSectionMagic = 0x4449524D;
+
+        private void WriteDirect(BinaryWriter writer)
+        {
+            if (directMoves.Count == 0) return;
+            writer.Write(DirectSectionMagic);
+            writer.Write(directMoves.Count);
+            foreach (var entry in directMoves)
+            {
+                writer.Write(entry.Key);
+                writer.Write(entry.Value.X);
+                writer.Write(entry.Value.Y);
+                writer.Write(entry.Value.Profile);
+                writer.Write(entry.Value.Legs.Count);
+                foreach (DirectLeg leg in entry.Value.Legs)
+                {
+                    writer.Write(leg.X);
+                    writer.Write(leg.Y);
+                    writer.Write(leg.Profile);
+                }
+            }
+        }
+
+        private void ReadDirect(BinaryReader reader)
+        {
+            int count = reader.ReadInt32();
+            if (count < 0) throw new InvalidDataException("Invalid direct-move count.");
+            for (int i = 0; i < count; i++)
+            {
+                uint unit = reader.ReadUInt32();
+                int x = reader.ReadInt32();
+                int y = reader.ReadInt32();
+                ushort profile = reader.ReadUInt16();
+                int legs = reader.ReadInt32();
+                if (!slots.TryGetValue(unit, out _) || profile >= TerrainCosts.LocomotionCount ||
+                    (uint)x >= (uint)WidthCm || (uint)y >= (uint)HeightCm || legs < 0)
+                    throw new InvalidDataException("Invalid direct-move entry.");
+                var restored = new DirectOrder { X = x, Y = y, Profile = profile };
+                for (int l = 0; l < legs; l++)
+                {
+                    int lx = reader.ReadInt32();
+                    int ly = reader.ReadInt32();
+                    ushort lp = reader.ReadUInt16();
+                    if (lp >= TerrainCosts.LocomotionCount ||
+                        (uint)lx >= (uint)WidthCm || (uint)ly >= (uint)HeightCm)
+                        throw new InvalidDataException("Invalid direct-move leg.");
+                    DirectLeg leg;
+                    leg.X = lx;
+                    leg.Y = ly;
+                    leg.Profile = lp;
+                    restored.Legs.Enqueue(leg);
+                }
+                directMoves.Add(unit, restored);
+            }
         }
 
         private void ReadGroups(BinaryReader reader, GroupNavigationBinding binding)
         {
-            int magic;
-            try
-            {
-                magic = reader.ReadInt32();
-            }
-            catch (EndOfStreamException)
-            {
-                if (binding != null) BindGroupNavigation(binding);
-                return;
-            }
-            if (magic != GroupSectionMagic) throw new InvalidDataException("Invalid group checkpoint section.");
             int groupCount = reader.ReadInt32();
             if (groupCount < 0) throw new InvalidDataException("Invalid group count.");
-            if (groupCount > 0 && binding == null)
+            if (binding == null)
                 throw new InvalidDataException("A navigation binding is required to restore group orders.");
-            if (binding != null) BindGroupNavigation(binding);
+            BindGroupNavigation(binding);
             var restored = new List<KeyValuePair<long, GroupState>>();
             for (int i = 0; i < groupCount; i++)
             {

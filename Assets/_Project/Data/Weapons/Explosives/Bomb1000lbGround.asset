@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: GP bomb Mk83, impact.
   maximumRangeM: 0
   effectiveRangeM: 0
-  damagePerHit: 8640
+  damagePerHit: 8640000
   secondsPerShot: 10
   avoidInfantry: 0
   mountSpot: 
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 216
   lethalRadiusM: 20
   casualtyRadiusM: 78
-  casualtyDamage: 4.285714
-  maxDamage: 8640
+  casualtyDamage: 4286
+  maxDamage: 8640000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

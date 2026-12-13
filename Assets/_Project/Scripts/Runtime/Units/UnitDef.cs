@@ -21,11 +21,12 @@ namespace OCP
         public string specializedClass;
 
         [Header("Body")]
-        public float health = 1f;
+        [Tooltip("Milli-HP (1000 = 1 HP)")]
+        public int health = 1000;
         [Header("Armor (flat integer reduction, AoE-style: damage minus armor, minimum 1 chip)")]
-        [Tooltip("Note key: direct_armor — flat points subtracted from every direct-fire hit")]
+        [Tooltip("Note key: direct_armor — flat milli-HP points subtracted from every direct-fire hit")]
         public int directArmor;
-        [Tooltip("Note key: blast_armor — flat points subtracted from explosive overpressure (F-003)")]
+        [Tooltip("Note key: blast_armor — flat milli-HP points subtracted from explosive overpressure (F-003)")]
         public int blastArmor;
         [Tooltip("Meters")] public float lengthM = 1f;
         [Tooltip("Meters")] public float widthM = 1f;
@@ -151,6 +152,6 @@ namespace OCP
         public string displayName;
         [TextArea] public string description;
         public DirectWeaponDef resistedWeapon;
-        [Min(0f)] public float damageReduction;
+        [Min(0)] public int damageReduction;
     }
 }

@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 227mm Rocket (Ground)
   flavorText: GMLRS unitary.
   maximumRangeM: 70000
-  damagePerHit: 1060
+  damagePerHit: 1060000
   secondsPerShot: 50
   avoidInfantry: 0
   effectiveRangeM: 70000
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 26.5
   lethalRadiusM: 10
   casualtyRadiusM: 34
-  casualtyDamage: 4.285714
-  maxDamage: 1060
+  casualtyDamage: 4286
+  maxDamage: 1060000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

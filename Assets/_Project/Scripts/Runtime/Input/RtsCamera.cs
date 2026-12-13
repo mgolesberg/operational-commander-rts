@@ -63,7 +63,10 @@ namespace OCP
         readonly float[] bookmarkPitch = new float[BookmarkKeys.Length];
         readonly bool[] bookmarkSet = new bool[BookmarkKeys.Length];
 
+        public bool previewMap;
+        internal TerrainSnapshots Terrain { get; set; }
         Camera cam;
+        OrderInput orderInput;
         bool grabPanning;
         Vector3 lastPanMouse;
         bool clickArmed;
@@ -75,6 +78,13 @@ namespace OCP
         void Start()
         {
             cam = GetComponent<Camera>();
+            if (previewMap)
+            {
+                var paint = new MapData(200, 200);
+                MapPresets.PaintDemo(paint);
+                Terrain = new TerrainSnapshots(MapPresets.SampleHeightfieldWorld(paint, 200, 1234), 200, 200, paint);
+            }
+            orderInput = GetComponent<OrderInput>();
             if (cam != null)
             {
                 var w = maxX - minX;
@@ -143,7 +153,7 @@ namespace OCP
             }
             PanEdge(yawOnly, fast);
             PanGrab();
-            ClickEmptyToClear();
+            SelectStandalone();
             TickBookmarks();
             ApplyTransform();
         }
@@ -178,11 +188,10 @@ namespace OCP
             }
         }
 
-        // Left release without a drag: clear selection unless the press was
-        // claimed by UI or the release ray lands on a unit (which selected
-        // itself on press via Unit.OnMouseDown).
-        void ClickEmptyToClear()
+        void SelectStandalone()
         {
+            if (orderInput != null && orderInput.isActiveAndEnabled && orderInput.Ready)
+                return;
             if (Input.GetMouseButtonDown(0))
             {
                 clickArmed = !CommandHud.PointerOver;
@@ -198,11 +207,9 @@ namespace OCP
                 return;
             if ((Input.mousePosition - clickDownPos).magnitude >= clickThresholdPx)
                 return;
-            RaycastHit hitInfo;
-            if (Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out hitInfo)
-                && hitInfo.collider.GetComponentInParent<Unit>() != null)
-                return;
-            UnitSelection.Clear();
+            var picked = UnitSelection.PickLocal(cam.ScreenPointToRay(Input.mousePosition), cam.farClipPlane);
+            if (picked != null) picked.SelectFromClick();
+            else UnitSelection.Clear();
         }
 
         void PanEdge(Quaternion yawOnly, float fast)
@@ -253,22 +260,13 @@ namespace OCP
             lastPanMouse = now;
         }
 
+        TerrainSnapshots ActiveTerrain => orderInput != null && orderInput.Ready ? orderInput.driver.Terrain : Terrain;
+
         bool GroundPoint(Vector3 screen, out Vector3 ground)
         {
-            var ray = cam.ScreenPointToRay(screen);
-            if (Mathf.Abs(ray.direction.y) < 1e-6f)
-            {
-                ground = focus;
-                return false;
-            }
-            var t = (groundY - ray.origin.y) / ray.direction.y;
-            if (t < 0f)
-            {
-                ground = focus;
-                return false;
-            }
-            ground = ray.origin + ray.direction * t;
-            return true;
+            ground = default;
+            var source = ActiveTerrain;
+            return source != null && source.GroundPoint(cam.ScreenPointToRay(screen), cam.farClipPlane, out ground);
         }
 
         void ApplyTransform()
@@ -276,8 +274,10 @@ namespace OCP
             pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
             distance = Mathf.Clamp(distance, minDistance, maxDistance);
             focus.x = Mathf.Clamp(focus.x, minX, maxX);
-            focus.y = groundY;
             focus.z = Mathf.Clamp(focus.z, minZ, maxZ);
+            var source = ActiveTerrain;
+            focus.y = source == null ? groundY : source.Read(Mathf.Clamp((int)focus.x, 0, source.Width - 1),
+                Mathf.Clamp((int)focus.z, 0, source.Height - 1)).Elevation;
             var rotation = Quaternion.Euler(pitch, yaw, 0f);
             transform.position = focus + rotation * new Vector3(0f, 0f, -distance);
             transform.LookAt(focus);

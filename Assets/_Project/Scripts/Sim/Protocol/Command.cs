@@ -2,7 +2,13 @@ using System;
 
 namespace Sim.Protocol
 {
-    public enum CommandKind : byte { Spawn, SetVelocity, Remove, GroupMove }
+    public enum CommandKind : byte
+    {
+        Spawn, SetVelocity, Remove, GroupMove, DirectMove, QueueDirectMove, Stop, HoldFire, Chase, QueueChase,
+        // GameplayOrder uses a scenario unit ID, order type, and queue bit in Z.
+        // X/Y are centimeters for point orders. X is a scenario ID for Chase and Board.
+        GameplayOrder, Unload
+    }
     public enum CommandResult : byte { Accepted, Invalid, UnknownUnit, WrongPlayer, Capacity }
 
     public readonly struct Command : IComparable<Command>
@@ -32,5 +38,11 @@ namespace Sim.Protocol
             int player = Player.CompareTo(other.Player);
             return player != 0 ? player : Sequence.CompareTo(other.Sequence);
         }
+
+        public static Command Chase(byte player, uint sequence, uint unit, uint target, int holdDistanceCm) =>
+            new Command(player, sequence, CommandKind.Chase, unit, x: unchecked((int)target), y: holdDistanceCm);
+
+        public static Command QueueChase(byte player, uint sequence, uint unit, uint target, int holdDistanceCm) =>
+            new Command(player, sequence, CommandKind.QueueChase, unit, x: unchecked((int)target), y: holdDistanceCm);
     }
 }

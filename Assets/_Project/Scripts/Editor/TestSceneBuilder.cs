@@ -6,8 +6,8 @@ using UnityEngine.SceneManagement;
 
 namespace OCP.Editor
 {
-    // Generates the F-022 gate scenes (OrderQueue, TrenchRat, Explosives,
-    // ExplosionCover, FiringRange, Map, TerrainSpeed) plus the large-map
+    // Generates the F-022 gate scenes (OrderQueue, TrenchRat,
+    // FiringRange, Map, TerrainSpeed) plus the large-map
     // Crucible/Gettysburg scenes. Works in Built-in and URP projects
     // (transparent shader auto-detected).
     public static class TestSceneBuilder
@@ -27,8 +27,6 @@ namespace OCP.Editor
             BuildTerrainSpeedTestScene();
             BuildOrderQueueScene();
             BuildTrenchRatScene();
-            BuildExplosivesScene();
-            BuildExplosionCoverScene();
             AssetDatabase.SaveAssets();
         }
 
@@ -112,8 +110,9 @@ namespace OCP.Editor
             const string scenePath = "Assets/_Project/Scenes/Test_Map.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new CompositeTerrain(200, 200);
+            var map = new MapData(200, 200);
             MapPresets.PaintDemo(map);
+            var terrainView = new TerrainSnapshots(MapPresets.SampleHeightfieldWorld(map, 200, 1234), 200, 200, map);
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
             for (var cz = 0; cz < 2; cz++)
@@ -122,42 +121,9 @@ namespace OCP.Editor
                 {
                     var chunk = new GameObject("Chunk_" + cx + "_" + cz);
                     chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunk(map, cx, cz, chunkCells);
+                        MapView.BuildChunk(terrainView, cx, cz, chunkCells);
                     chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
                 }
-            }
-
-            var infantryTexture = FindTexture(InfantryAssetName);
-            if (infantryTexture == null)
-                Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryDef = EnsureInfantry();
-            var scattered = new System.Collections.Generic.List<Transform>();
-            var rng = new XorShift(99);
-            for (var i = 0; i < 40; i++)
-            {
-                for (var tries = 0; tries < 20; tries++)
-                {
-                    var sx = 5f + rng.NextUnit() * 190f;
-                    var sz = 5f + rng.NextUnit() * 190f;
-                    if (!map.IsPassable((int)sx, (int)sz))
-                        continue;
-                    var infantry = UnitFactory.Spawn(infantryDef,
-                        new Vector3(sx, map.HeightAt((int)sx, (int)sz), sz), "Scout_" + i);
-                    scattered.Add(infantry.transform);
-                    break;
-                }
-            }
-
-            var driverObject = new GameObject("MapTest");
-            var driver = driverObject.AddComponent<MapTestDriver>();
-            driver.units = scattered.ToArray();
-            driver.speedTestDef = EnsurePulsarBuggy();
-            driver.speedTestViews = new Transform[2];
-            for (var lane = 0; lane < driver.speedTestViews.Length; lane++)
-            {
-                var name = lane == 0 ? "Road Buggy" : "Rough Buggy";
-                driver.speedTestViews[lane] = UnitFactory.Spawn(driver.speedTestDef,
-                    new Vector3(MapPresets.SpeedLaneStartX, 0f, MapPresets.SpeedLaneZ(lane)), name).transform;
             }
 
             var midpoint = new Vector3(100f, 0f, 100f);
@@ -166,6 +132,7 @@ namespace OCP.Editor
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
             rts.focus = midpoint;
+            rts.previewMap = true;
             rts.pitch = 37f;
             rts.distance = 150f;
             rts.maxDistance = 1200f;
@@ -189,6 +156,8 @@ namespace OCP.Editor
             const string scenePath = "Assets/_Project/Scenes/Test_TerrainSpeed.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var map = TerrainSpeedTestDriver.CreateMap();
+            var world = SimTerrainQueries.CreateFlatTerrainWorld(map.Width, map.Height, 1234);
+            var terrainView = new TerrainSnapshots(world, map.Width, map.Height, map);
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
             for (var z = 0; z < map.Height / chunkCells; z++)
@@ -196,7 +165,7 @@ namespace OCP.Editor
                 for (var x = 0; x < map.Width / chunkCells; x++)
                 {
                     var chunk = new GameObject($"Terrain_{x}_{z}");
-                    chunk.AddComponent<MeshFilter>().sharedMesh = MapView.BuildChunk(map, x, z, chunkCells);
+                    chunk.AddComponent<MeshFilter>().sharedMesh = MapView.BuildChunk(terrainView, x, z, chunkCells);
                     chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
                 }
             }
@@ -258,32 +227,33 @@ namespace OCP.Editor
         public static void BuildCrucibleScene()
         {
             BuildLargeMapScene("Assets/_Project/Scenes/Test_Crucible.unity",
-                OrdersDriver.DemoScenario.Crucible, LargeMapPresets.CrucibleSize, 20);
+                ScenarioBootstrap.DemoScenario.Crucible, LargeMapPresets.CrucibleSize, 20);
         }
 
         [MenuItem("OCP/Build Gettysburg Scene")]
         public static void BuildGettysburgScene()
         {
             BuildLargeMapScene("Assets/_Project/Scenes/Test_Gettysburg.unity",
-                OrdersDriver.DemoScenario.Gettysburg, LargeMapPresets.GettysburgSize, 40);
+                ScenarioBootstrap.DemoScenario.Gettysburg, LargeMapPresets.GettysburgSize, 40);
         }
 
-        // Large-map scenes: full 1m gameplay grid painted from LargeMapPresets
-        // (same paint the driver runs at Start, so nothing huge is serialized),
-        // decimated visual chunks (500x500 quads each: Crucible 20m stride,
-        // Gettysburg 40m), and a friendly-only probe force. Not part of Build
-        // All: each map costs a multi-second paint plus ~25MB of mesh data.
-        static void BuildLargeMapScene(string scenePath, OrdersDriver.DemoScenario scenario,
+        // Large-map scenes: Sim-native heightfield sampled from the
+        // LargeMapPresets paint (same sampling the driver runs at Start, so
+        // nothing huge is serialized), decimated visual chunks (500x500
+        // quads each: Crucible 20m stride, Gettysburg 40m), and a
+        // friendly-only probe force. Not part of Build All: each map costs
+        // a multi-second paint plus ~25MB of mesh data.
+        static void BuildLargeMapScene(string scenePath, ScenarioBootstrap.DemoScenario scenario,
             int size, int stride)
         {
             SyncUnitDefs();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new CompositeTerrain(size, size);
-            if (scenario == OrdersDriver.DemoScenario.Crucible)
-                LargeMapPresets.PaintCrucible(map);
-            else
-                LargeMapPresets.PaintGettysburg(map);
+            var paint = scenario == ScenarioBootstrap.DemoScenario.Crucible
+                ? LargeMapPresets.CreateCrucible() : LargeMapPresets.CreateGettysburg();
+            var world = MapPresets.SampleHeightfieldWorld(paint, size, 1234);
+            var map = new TerrainSnapshots(world, size, size, paint);
+            var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
             var materials = MakeTerrainMaterials();
             const int quads = 100;
             var chunks = (size + quads * stride - 1) / (quads * stride);
@@ -291,16 +261,11 @@ namespace OCP.Editor
             {
                 for (var cx = 0; cx < chunks; cx++)
                 {
-                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
-                    chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunkDecimated(map, cx, cz, quads, stride);
-                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                    AddSimTerrainChunk(driver, map, materials, cx, cz, quads, stride);
                 }
             }
-            // No MeshColliders: OrderInput ray-marches the store instead.
+            // Ground picking uses the Sim.Core terrain surface.
 
-            var driverObject = new GameObject("OrdersDriver");
-            var driver = driverObject.AddComponent<OrdersDriver>();
             driver.scenario = scenario;
             driver.mapSize = size;
             driver.infantryDef = EnsureInfantry();
@@ -397,30 +362,41 @@ namespace OCP.Editor
             BuildOrderScene();
         }
 
+        static void AddSimTerrainChunk(ScenarioBootstrap driver, TerrainSnapshots terrain, Material[] materials,
+            int x, int z, int quads, int stride)
+        {
+            var chunk = new GameObject("Chunk_" + x + "_" + z);
+            chunk.AddComponent<MeshFilter>().sharedMesh = MapView.BuildChunkDecimated(terrain, x, z, quads, stride);
+            chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
+            var view = chunk.AddComponent<SimTerrainChunk>();
+            view.driver = driver;
+            view.chunkX = x;
+            view.chunkZ = z;
+            view.quads = quads;
+            view.stride = stride;
+            view.bakedRevision = terrain.Revision;
+        }
+
         static void BuildOrderScene()
         {
             const string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new CompositeTerrain(400, 400);
-            MapPresets.PaintOrders(map);
+            var terrain = SimTerrainQueries.CreateFlatTerrainWorld(400, 400, 1234);
+            var map = new TerrainSnapshots(terrain, 400, 400);
+            var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
             for (var cz = 0; cz < 4; cz++)
             {
                 for (var cx = 0; cx < 4; cx++)
                 {
-                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
-                    chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunk(map, cx, cz, chunkCells);
-                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                    AddSimTerrainChunk(driver, map, materials, cx, cz, chunkCells, 1);
                 }
             }
-            // No MeshColliders: OrderInput ray-marches the store instead.
+            // Ground clicks query the same surface used by the scene's orders.
 
-            var driverObject = new GameObject("OrdersDriver");
-            var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.scenario = OrdersDriver.DemoScenario.OrderQueue;
+            driver.scenario = ScenarioBootstrap.DemoScenario.OrderQueue;
             driver.infantryDef = EnsureInfantry();
             driver.buggyDef = EnsurePulsarBuggy();
             driver.tankDef = EnsureIronCurtainTank();
@@ -473,25 +449,20 @@ namespace OCP.Editor
             const string scenePath = "Assets/_Project/Scenes/Test_TrenchRat.unity";
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var map = new CompositeTerrain(700, 700);
-            map.FillRect(0, 0, 699, 699, TerrainType.Open, 0);
-            map.TrenchLine(250f, 300f, 450f, 300f, true);
+            var world = MapPresets.CreateSimTrenchRatWithPaint(700, 1234, out var paint);
+            var terrainView = new TerrainSnapshots(world, 700, 700, paint);
+            var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
             var materials = MakeTerrainMaterials();
             const int chunkCells = 100;
             for (var cz = 0; cz < 7; cz++)
             {
                 for (var cx = 0; cx < 7; cx++)
                 {
-                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
-                    chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunk(map, cx, cz, chunkCells);
-                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                    AddSimTerrainChunk(driver, terrainView, materials, cx, cz, chunkCells, 1);
                 }
             }
 
-            var driverObject = new GameObject("OrdersDriver");
-            var driver = driverObject.AddComponent<OrdersDriver>();
-            driver.scenario = OrdersDriver.DemoScenario.TrenchRat;
+            driver.scenario = ScenarioBootstrap.DemoScenario.TrenchRat;
             driver.mapSize = 700;
             driver.infantryDef = EnsureInfantry();
             driver.buggyDef = EnsurePulsarBuggy();
@@ -547,196 +518,6 @@ namespace OCP.Editor
             return created;
         }
 
-        [MenuItem("OCP/Build Explosives Scene")]
-        public static void BuildExplosivesScene()
-        {
-            BuildExplosivesScene(false);
-        }
-
-        [MenuItem("OCP/Build Explosion Cover Scene")]
-        public static void BuildExplosionCoverScene()
-        {
-            BuildExplosivesScene(true);
-        }
-
-        static void BuildExplosivesScene(bool compareCover)
-        {
-            var scenePath = compareCover ? "Assets/_Project/Scenes/Test_ExplosionCover.unity"
-                : "Assets/_Project/Scenes/Test_Explosives.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-
-            var map = compareCover ? MapPresets.CreateExplosiveCoverDemo() : MapPresets.CreateExplosivesDemo();
-            var materials = MakeTerrainMaterials();
-            const int chunkCells = 100;
-            for (var cz = 0; cz < 4; cz++)
-            {
-                for (var cx = 0; cx < 4; cx++)
-                {
-                    var chunk = new GameObject("Chunk_" + cx + "_" + cz);
-                    chunk.AddComponent<MeshFilter>().sharedMesh =
-                        MapView.BuildChunk(map, cx, cz, chunkCells);
-                    chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
-                }
-            }
-
-            var infantryDef = EnsureInfantry();
-            var buggyDef = EnsurePulsarBuggy();
-            var tankDef = EnsureIronCurtainTank();
-
-            var driverObject = new GameObject("ExplosivesDemo");
-            var driver = driverObject.AddComponent<ExplosivesDemoDriver>();
-            driver.seed = 1234;
-            driver.compareCover = compareCover;
-
-            if (compareCover)
-                AddCoverComparisons(driver, infantryDef, tankDef);
-            else
-                AddExplosivesLanes(map, driver, infantryDef, buggyDef, tankDef);
-
-            AddExplosivesSceneView(compareCover);
-            AssetDatabase.SaveAssets();
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
-        }
-
-        static void AddExplosivesLanes(CompositeTerrain map, ExplosivesDemoDriver driver,
-            UnitDef infantryDef, UnitDef buggyDef, UnitDef tankDef)
-        {
-            // Lane A: infantry squad in the open, 155mm ground burst.
-            AddInfantryLane(map, driver, infantryDef, 60.5f, 44.5f,
-                Ensure155mmGround(), 2f);
-            // Lane B: infantry squad in a trench, high-arc mortar ground burst.
-            AddInfantryLane(map, driver, infantryDef, 140.5f, 124.5f,
-                Ensure81mmGround(), 8f);
-            // Lane C: infantry in a trench, with the airburst above the opening.
-            AddInfantryLane(map, driver, infantryDef, 220.5f, 220.5f,
-                Ensure155mmAir(), 14f);
-            // Lane D: scripted team spotting on a moving vehicle.
-            var trackedIndex = driver.targets.Count + 1;
-            var rocket = Ensure227mmGround();
-            AddVehicleLane(map, driver, buggyDef, 300f, 3, rocket, 20f);
-            var tracked = driver.targets[trackedIndex];
-            tracked.invulnerable = true; // Keep the correction demonstration repeatable.
-            tracked.groundVelocity = new Vector2(1.5f, 0f);
-            var first = driver.shots[driver.shots.Count - 1];
-            first.trackingTarget = tracked.unit;
-            AddDemoShot(driver, rocket, first.firingPoint, first.burstPoint, 24f, "Lane D volley", tracked.unit, 1);
-            AddDemoShot(driver, rocket, first.firingPoint, first.burstPoint, 24.15f, "Lane D volley", tracked.unit, 1);
-            AddDemoShot(driver, rocket, first.firingPoint, first.burstPoint, 29f, "Lane D follow-up", tracked.unit);
-            // Lane E: tank side-on behind a low wall, Mk82 ground burst.
-            AddVehicleLane(map, driver, tankDef, 360f, 1,
-                EnsureMk82Ground(), 26f);
-        }
-
-        static void AddExplosivesSceneView(bool compareCover)
-        {
-            var settingsObject = new GameObject("SettingsWindow");
-            settingsObject.AddComponent<SettingsWindow>();
-
-            var cameraObject = new GameObject("Main Camera");
-            cameraObject.tag = "MainCamera";
-            cameraObject.AddComponent<Camera>();
-            var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = new Vector3(compareCover ? 222f : 200f, 0f, 200f);
-            rts.pitch = 50f;
-            rts.distance = 300f;
-            rts.minDistance = 5f;
-            rts.maxDistance = 1000f;
-            rts.minX = -20f;
-            rts.maxX = 420f;
-            rts.minZ = -20f;
-            rts.maxZ = 420f;
-
-            var lightObject = new GameObject("Key Light");
-            var light = lightObject.AddComponent<Light>();
-            light.type = LightType.Directional;
-            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-
-        }
-
-        static void AddCoverComparisons(ExplosivesDemoDriver driver, UnitDef infantry, UnitDef tank)
-        {
-            var weapon = Ensure155mmGround();
-            AddCoverComparison(driver, infantry, weapon, -3f, "Infantry at trench bottom");
-            AddCoverComparison(driver, infantry, weapon, 0f, "Infantry above trench");
-            AddCoverComparison(driver, infantry, weapon, -infantry.heightM - 0.05f, "Infantry head just below lip");
-            var tankWeapon = EnsureMk82Ground();
-            AddCoverComparison(driver, tank, tankWeapon, 0f, "Tank in the open");
-            AddCoverComparison(driver, tank, tankWeapon, 0f, "Tank behind 1 m revetment");
-            AddCoverComparison(driver, tank, tankWeapon, 0f, "Tank behind 2 m revetment");
-        }
-
-        static void AddCoverComparison(ExplosivesDemoDriver driver, UnitDef def,
-            PropelledWeaponDef weapon, float feetY, string label)
-        {
-            var lane = driver.shots.Count;
-            var z = MapPresets.ExplosiveCoverLaneZ(lane);
-            var offsetX = MapPresets.ExplosiveCoverLaneOffsetX(lane);
-            var target = UnitFactory.Spawn(def,
-                new Vector3(MapPresets.ExplosiveCoverTargetX + offsetX, feetY, z), label);
-            RegisterDemoTarget(driver, target, def);
-            AddDemoShot(driver, weapon, Vector3.zero, new Vector3(MapPresets.ExplosiveCoverBurstXForLane(lane), 0f, z),
-                2f + lane * 2f, label);
-        }
-
-        static void AddInfantryLane(CompositeTerrain map, ExplosivesDemoDriver driver,
-            UnitDef def, float laneZ, float burstZ, PropelledWeaponDef weapon, float delay)
-        {
-            for (var i = 0; i < 5; i++)
-            {
-                var x = 192.5f + i * 4f;
-                var gy = map.HeightAt((int)x, (int)laneZ);
-                var go = UnitFactory.Spawn(def, new Vector3(x, gy, laneZ),
-                    def.name + "_" + laneZ + "_" + i);
-                RegisterDemoTarget(driver, go, def);
-            }
-            AddDemoShot(driver, weapon, new Vector3(30f, 25f, burstZ),
-                new Vector3(200.5f, 0f, burstZ), delay, "Lane " + laneZ);
-        }
-
-        static void AddVehicleLane(CompositeTerrain map, ExplosivesDemoDriver driver,
-            UnitDef def, float laneZ, int count, PropelledWeaponDef weapon, float delay)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                var x = 192f + i * 12f;
-                var gy = map.HeightAt((int)x, (int)laneZ);
-                var go = UnitFactory.Spawn(def, new Vector3(x, gy, laneZ),
-                    def.name + "_" + laneZ + "_" + i);
-                RegisterDemoTarget(driver, go, def);
-            }
-            AddDemoShot(driver, weapon, new Vector3(30f, 25f, laneZ),
-                new Vector3(200f, 0f, laneZ), delay, "Lane " + laneZ);
-        }
-
-        static void RegisterDemoTarget(ExplosivesDemoDriver driver, GameObject go,
-            UnitDef def)
-        {
-            var unit = go.GetComponent<Unit>();
-            unit.maxHealth = def.health;
-            unit.health = def.health;
-            driver.targets.Add(new ExplosivesDemoDriver.TargetConfig
-            {
-                unit = unit
-            });
-        }
-
-        static void AddDemoShot(ExplosivesDemoDriver driver, PropelledWeaponDef weapon,
-            Vector3 firingPoint, Vector3 burstPoint, float delay, string lane,
-            Unit trackingTarget = null, int volley = 0)
-        {
-            driver.shots.Add(new ExplosivesDemoDriver.ShotConfig
-            {
-                weapon = weapon,
-                firingPoint = firingPoint,
-                burstPoint = burstPoint,
-                delayS = delay,
-                laneName = lane,
-                trackingTarget = trackingTarget,
-                volley = volley
-            });
-        }
-
         static PropelledWeaponDef FindOrCreatePropelledWeapon(string assetName, string path)
         {
             var guids = AssetDatabase.FindAssets(assetName);
@@ -759,7 +540,7 @@ namespace OCP.Editor
         // Explosive defs mirror ocp-rts-notes/Weapons, Propelled.md (stats table).
         // Inspector tweaks get overwritten on rebuild — tune stats in the note instead.
         static PropelledWeaponDef EnsureExplosive(string asset, string display, string flavor,
-            float tnt, float lethal, float casualty, float maxDmg, float burstH, bool pure,
+            float tnt, float lethal, float casualty, int maxDmg, float burstH, bool pure,
             float craterR, float craterD, PropelledFlight flight, float speed, float drag,
             float range, float period, GroundBurstProfile profile = GroundBurstProfile.Legacy)
         {
@@ -774,7 +555,7 @@ namespace OCP.Editor
             def.tntEquivalentKg = tnt;
             def.lethalRadiusM = lethal;
             def.casualtyRadiusM = casualty;
-            def.casualtyDamage = ExplosiveDamage.GroundCasualtyPressure(profile);
+            def.casualtyDamage = (int)(ExplosiveDamage.GroundCasualtyPressure(profile) * 1000f + 0.5f);
             def.groundBurstProfile = profile;
             def.maxDamage = maxDmg;
             def.burstHeightM = burstH;
@@ -835,170 +616,98 @@ namespace OCP.Editor
                 EditorUtility.SetDirty(weapon);
             }
             EnsureExplosive("InfantryGrenadeLauncher", "40 mm Infantry Grenade Launcher", "Squad close support upgrade.",
-                0.07f, 5f, 15f, 40f, 0f, false, 0f, 0f,
+                0.07f, 5f, 15f, 40000, 0f, false, 0f, 0f,
                 PropelledFlight.Ballistic, 0f, 0f, 350f, 20f, GroundBurstProfile.FragmentDominant);
         }
 
         static PropelledWeaponDef EnsureGrenade()
         {
             return EnsureExplosive("Grenade", "Frag Grenade", "M67 numbers; the belt-fed 40mm shares the stat line.",
-                0.25f, 4f, 12f, 1f, 0f, false, 0f, 0f, PropelledFlight.Thrown, 15f, 1e-4f, 35f, 3f, GroundBurstProfile.FragmentDominant);
+                0.25f, 4f, 12f, 1000, 0f, false, 0f, 0f, PropelledFlight.Thrown, 15f, 1e-4f, 35f, 3f, GroundBurstProfile.FragmentDominant);
         }
 
         static PropelledWeaponDef Ensure60mmGround()
         {
             return EnsureExplosive("Mortar60mmGround", "60mm Mortar (Ground)", "Light mortar, M720.",
-                0.25f, 4f, 20f, 1f, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 200f, 1e-4f, 3500f, 4f, GroundBurstProfile.FragmentDominant);
-        }
-
-        static PropelledWeaponDef Ensure60mmAir()
-        {
-            return EnsureExplosive("Mortar60mmAir", "60mm Mortar (Airburst 5m)", "Light mortar, M720, VT fuzed.",
-                0.25f, 7.5f, 36f, 40f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 200f, 1e-4f, 3500f, 4f);
+                0.25f, 4f, 20f, 1000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 200f, 1e-4f, 3500f, 4f, GroundBurstProfile.FragmentDominant);
         }
 
         static PropelledWeaponDef Ensure81mmGround()
         {
             return EnsureExplosive("Mortar81mmGround", "81mm Mortar (Ground)", "Medium mortar, M821.",
-                0.95f, 7f, 34f, 40f, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 250f, 1e-4f, 5900f, 5f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure81mmAir()
-        {
-            return EnsureExplosive("Mortar81mmAir", "81mm Mortar (Airburst 5m)", "Medium mortar, M821, VT fuzed.",
-                0.95f, 13f, 60f, 40f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 250f, 1e-4f, 5900f, 5f);
+                0.95f, 7f, 34f, 40000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 250f, 1e-4f, 5900f, 5f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef Ensure120mmGround()
         {
             return EnsureExplosive("Mortar120mmGround", "120mm Mortar (Ground)", "Heavy mortar, M933.",
-                2.1f, 10f, 46f, 84f, 0f, false, 1.25f, 1f, PropelledFlight.Ballistic, 300f, 1e-4f, 7200f, 8f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure120mmAir()
-        {
-            return EnsureExplosive("Mortar120mmAir", "120mm Mortar (Airburst 5m)", "Heavy mortar, M933, VT fuzed.",
-                2.1f, 18f, 83f, 84f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 300f, 1e-4f, 7200f, 8f);
+                2.1f, 10f, 46f, 84000, 0f, false, 1.25f, 1f, PropelledFlight.Ballistic, 300f, 1e-4f, 7200f, 8f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef Ensure105mmGround()
         {
             return EnsureExplosive("Shell105mmGround", "105mm Shell (Ground)", "Light artillery, M1.",
-                2.75f, 9f, 42f, 110f, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 600f, 2e-5f, 14000f, 6f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure105mmAir()
-        {
-            return EnsureExplosive("Shell105mmAir", "105mm Shell (Airburst 5m)", "Light artillery, M1, VT fuzed.",
-                2.75f, 16.5f, 72f, 110f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 600f, 2e-5f, 14000f, 6f);
+                2.75f, 9f, 42f, 110000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 600f, 2e-5f, 14000f, 6f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef Ensure155mmGround()
         {
             return EnsureExplosive("Shell155mmGround", "155mm Shell (Ground)", "Standard artillery, M795.",
-                10f, 14f, 58f, 400f, 0f, false, 2f, 1f, PropelledFlight.Ballistic, 650f, 2e-5f, 22000f, 20f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure155mmAir()
-        {
-            return EnsureExplosive("Shell155mmAir", "155mm Shell (Airburst 5m)", "Standard artillery, M795, VT fuzed.",
-                10f, 24f, 98f, 400f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 650f, 2e-5f, 22000f, 20f);
+                10f, 14f, 58f, 400000, 0f, false, 2f, 1f, PropelledFlight.Ballistic, 650f, 2e-5f, 22000f, 20f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef Ensure122mmGround()
         {
             return EnsureExplosive("Rocket122mmGround", "122mm Rocket (Ground)", "Grad.",
-                6f, 6f, 20f, 240f, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 800f, 2e-5f, 40000f, 3f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure122mmAir()
-        {
-            return EnsureExplosive("Rocket122mmAir", "122mm Rocket (Airburst 5m)", "Grad, airburst.",
-                6f, 10.5f, 36f, 240f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 800f, 2e-5f, 40000f, 3f);
+                6f, 6f, 20f, 240000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 800f, 2e-5f, 40000f, 3f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef Ensure227mmGround()
         {
             return EnsureExplosive("Rocket227mmGround", "227mm Rocket (Ground)", "GMLRS unitary.",
-                26.5f, 10f, 34f, 1060f, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 900f, 2e-5f, 84000f, 30f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure227mmAir()
-        {
-            return EnsureExplosive("Rocket227mmAir", "227mm Rocket (Airburst 5m)", "GMLRS unitary, airburst.",
-                26.5f, 18f, 60f, 1060f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 900f, 2e-5f, 84000f, 30f);
+                26.5f, 10f, 34f, 1060000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 900f, 2e-5f, 84000f, 30f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef Ensure300mmGround()
         {
             return EnsureExplosive("Rocket300mmGround", "300mm Rocket (Ground)", "Smerch unitary.",
-                95f, 16f, 48f, 3800f, 0f, false, 3.25f, 1.5f, PropelledFlight.Ballistic, 1000f, 2e-5f, 90000f, 60f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef Ensure300mmAir()
-        {
-            return EnsureExplosive("Rocket300mmAir", "300mm Rocket (Airburst 5m)", "Smerch unitary, airburst.",
-                95f, 28.5f, 83f, 3800f, 5f, false, 0f, 0f, PropelledFlight.Ballistic, 1000f, 2e-5f, 90000f, 60f);
+                95f, 16f, 48f, 3800000, 0f, false, 3.25f, 1.5f, PropelledFlight.Ballistic, 1000f, 2e-5f, 90000f, 60f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef EnsureMk81Ground()
         {
             return EnsureExplosive("Bomb250lbGround", "250lb Bomb (Ground)", "GP bomb Mk81, impact.",
-                47f, 10f, 36f, 1880f, 0f, false, 2.5f, 1.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef EnsureMk81Air()
-        {
-            return EnsureExplosive("Bomb250lbAir", "250lb Bomb (Airburst 5m)", "GP bomb Mk81, low airburst.",
-                47f, 24f, 86f, 1880f, 5f, false, 0f, 0f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
+                47f, 10f, 36f, 1880000, 0f, false, 2.5f, 1.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef EnsureMk82Ground()
         {
             return EnsureExplosive("Bomb500lbGround", "500lb Bomb (Ground)", "GP bomb Mk82, impact.",
-                93f, 14f, 58f, 3720f, 0f, false, 4f, 2.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef EnsureMk82Air()
-        {
-            return EnsureExplosive("Bomb500lbAir", "500lb Bomb (Airburst 5m)", "GP bomb Mk82, low airburst.",
-                93f, 34f, 136f, 3720f, 5f, false, 0f, 0f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
+                93f, 14f, 58f, 3720000, 0f, false, 4f, 2.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef EnsureMk83Ground()
         {
             return EnsureExplosive("Bomb1000lbGround", "1000lb Bomb (Ground)", "GP bomb Mk83, impact.",
-                216f, 20f, 78f, 8640f, 0f, false, 5f, 3.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef EnsureMk83Air()
-        {
-            return EnsureExplosive("Bomb1000lbAir", "1000lb Bomb (Airburst 5m)", "GP bomb Mk83, low airburst.",
-                216f, 48f, 186f, 8640f, 5f, false, 0f, 0f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
+                216f, 20f, 78f, 8640000, 0f, false, 5f, 3.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef EnsureMk84Ground()
         {
             return EnsureExplosive("Bomb2000lbGround", "2000lb Bomb (Ground)", "GP bomb Mk84, impact.",
-                459f, 26f, 100f, 18360f, 0f, false, 6.5f, 5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
-        }
-
-        static PropelledWeaponDef EnsureMk84Air()
-        {
-            return EnsureExplosive("Bomb2000lbAir", "2000lb Bomb (Airburst 5m)", "GP bomb Mk84, low airburst.",
-                459f, 64f, 250f, 18360f, 5f, false, 0f, 0f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
+                459f, 26f, 100f, 18360000, 0f, false, 6.5f, 5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
         }
 
         static PropelledWeaponDef EnsureWarhead50kg()
         {
             return EnsureExplosive("Warhead50kg", "Generic 50kg Warhead", "Misc warhead, pure pressure per the chart.",
-                53.5f, 4f, 18f, 2140f, 0f, true, 2.75f, 1.5f, PropelledFlight.Static, 0f, 0f, 0f, 30f, GroundBurstProfile.PressureOnly);
+                53.5f, 4f, 18f, 2140000, 0f, true, 2.75f, 1.5f, PropelledFlight.Static, 0f, 0f, 0f, 30f, GroundBurstProfile.PressureOnly);
         }
 
         static PropelledWeaponDef EnsureWarhead100kg()
         {
             return EnsureExplosive("Warhead100kg", "Generic 100kg Warhead", "Misc warhead, pure pressure per the chart.",
-                107f, 6f, 24f, 4280f, 0f, true, 3.75f, 2f, PropelledFlight.Static, 0f, 0f, 0f, 30f, GroundBurstProfile.PressureOnly);
+                107f, 6f, 24f, 4280000, 0f, true, 3.75f, 2f, PropelledFlight.Static, 0f, 0f, 0f, 30f, GroundBurstProfile.PressureOnly);
         }
 
         static DirectWeaponDef EnsurePulseRifle()
@@ -1008,7 +717,7 @@ namespace OCP.Editor
             def.flavorText = "Centuries ago, the grunt had to lug guns and rocket launchers if he wanted to engaged a variety of threats. The pulse rifle carries enough punch to threaten anything at close range. Don't worry, the generals found other weight for his robot back to hump.";
             def.maximumRangeM = 500f;
             def.accuracy1m2At500M = 0.34f;
-            def.damagePerHit = 19f;
+            def.damagePerHit = 19000;
             def.secondsPerShot = 2f;
             EditorUtility.SetDirty(def);
             return def;
@@ -1022,7 +731,7 @@ namespace OCP.Editor
             def.flavorText = "Some things never change.";
             def.maximumRangeM = 3000f;
             def.accuracy1m2At500M = 0.24f;
-            def.damagePerHit = 13.333333f;
+            def.damagePerHit = 13333;
             def.secondsPerShot = 0.75f;
             EditorUtility.SetDirty(def);
             return def;
@@ -1036,7 +745,7 @@ namespace OCP.Editor
             def.flavorText = "Hits more than you'd think against tank sized targets";
             def.maximumRangeM = 4000f;
             def.accuracy1m2At500M = 0.50f;
-            def.damagePerHit = 132f;
+            def.damagePerHit = 132000;
             def.secondsPerShot = 8f;
             def.avoidInfantry = true;
             def.freeTraverseDeg = 360f;
@@ -1053,7 +762,7 @@ namespace OCP.Editor
             def.flavorText = "Twenty-five millimeters of sustained disagreement.";
             def.maximumRangeM = 2500f;
             def.accuracy1m2At500M = 0.30f;
-            def.damagePerHit = 24f;
+            def.damagePerHit = 24000;
             def.secondsPerShot = 1f;
             EditorUtility.SetDirty(def);
             return def;
@@ -1067,7 +776,7 @@ namespace OCP.Editor
             def.flavorText = "Big enough to matter, small enough to bring along.";
             def.maximumRangeM = 3500f;
             def.accuracy1m2At500M = 0.40f;
-            def.damagePerHit = 56f;
+            def.damagePerHit = 56000;
             def.secondsPerShot = 3f;
             def.avoidInfantry = true;
             def.mountSpot = "top_center";
@@ -1145,8 +854,8 @@ namespace OCP.Editor
             Debug.Log(table.ToString());
         }
 
-        // Pulsar Buggy stats mirror Units/Basic/Pulsar Buggy.md. Health is
-        // still the template placeholder (1): real values land later.
+        // Pulsar Buggy stats mirror Units/Basic/Pulsar Buggy.md.
+        // Health and damage live in the defs as 32-bit milli-HP integers.
         static UnitDef EnsurePulsarBuggy()
         {
             var def = FindOrCreateUnit("PulsarBuggy", "Assets/_Project/Data/Units/PulsarBuggy.asset");
@@ -1158,9 +867,9 @@ namespace OCP.Editor
             def.specializedClass = "light";
             def.prototypeVehicleShape = PrototypeVehicleShape.Buggy;
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
-            def.health = 48f;
-            def.directArmor = 4;
-            def.blastArmor = 4;
+            def.health = 48000;
+            def.directArmor = 4000;
+            def.blastArmor = 4000;
             def.lengthM = 6f;
             def.widthM = 3f;
             def.heightM = 2.5f;
@@ -1209,9 +918,9 @@ namespace OCP.Editor
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.locomotionClass = LocomotionClass.Track;
             def.sizeClass = "small";
-            def.health = 82f;
-            def.directArmor = 7;
-            def.blastArmor = 10;
+            def.health = 82000;
+            def.directArmor = 7000;
+            def.blastArmor = 10000;
             def.lengthM = 4.9f;
             def.widthM = 2.7f;
             def.heightM = 2.2f;
@@ -1249,9 +958,9 @@ namespace OCP.Editor
             def.specializedClass = "armor";
             def.prototypeVehicleShape = PrototypeVehicleShape.Tank;
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
-            def.health = 180f;
-            def.directArmor = 14;
-            def.blastArmor = 40;
+            def.health = 180000;
+            def.directArmor = 14000;
+            def.blastArmor = 40000;
             def.lengthM = 6.86f;
             def.widthM = 3.6f;
             def.heightM = 2.26f;
@@ -1349,7 +1058,7 @@ namespace OCP.Editor
             def.naval = false;
             def.unitClass = "infantry";
             def.specializedClass = "assault";
-            def.health = 10f;
+            def.health = 10000;
             def.directArmor = 0;
             def.blastArmor = 0;
             def.lengthM = 1f;
@@ -1402,7 +1111,7 @@ namespace OCP.Editor
                     displayName = "You Dare Use My Own Weapon Against Me?",
                     description = "Takes 9 HP less damage from Pulse Rifle hits, with a minimum of 1 HP per hit.",
                     resistedWeapon = (DirectWeaponDef)def.weapons[0],
-                    damageReduction = 9f
+                    damageReduction = 9000
                 }
             };
             def.vision = new System.Collections.Generic.List<VisionWindow>

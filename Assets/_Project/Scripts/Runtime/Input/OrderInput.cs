@@ -16,7 +16,7 @@ namespace OCP
     // box select) never issue.
     public sealed class OrderInput : MonoBehaviour
     {
-        public OrdersDriver driver;
+        public ScenarioBootstrap driver;
         public KeyCode attackMoveKey = KeyCode.A;
         [UnityEngine.Serialization.FormerlySerializedAs("quietMoveKey")]
         public KeyCode moveOrderKey = KeyCode.D;
@@ -29,7 +29,7 @@ namespace OCP
         public enum PendingOrder { None, AttackMove, PriorityMove, QuietMove, AttackGround }
         public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload }
 
-        public bool Ready => driver != null && driver.Sim != null;
+        public bool Ready => driver != null && driver.Match != null;
 
         static PendingOrder pending = PendingOrder.None;
 
@@ -107,23 +107,25 @@ namespace OCP
             if (Input.GetMouseButtonUp(0) && leftArmed)
             {
                 leftArmed = false;
-                if (CommandHud.PointerOver)
+                if (!CommandHud.PointerOver)
                 {
-                    RtsCamera.suppressEmptyClick = true;
-                }
-                else if (pending != PendingOrder.None)
-                {
-                    if (IsClick(leftDownPos))
+                    if (pending != PendingOrder.None)
                     {
-                        ResolveTargetedClick();
-                        // The click became an order: don't let the camera
-                        // read the same release as an empty-ground deselect.
-                        RtsCamera.suppressEmptyClick = true;
+                        if (IsClick(leftDownPos))
+                            ResolveTargetedClick();
                     }
-                }
-                else if (!IsClick(leftDownPos))
-                {
-                    BoxSelect();
+                    else if (!IsClick(leftDownPos))
+                    {
+                        BoxSelect();
+                    }
+                    else
+                    {
+                        var unit = PickUnit();
+                        if (unit != null)
+                            unit.SelectFromClick();
+                        else
+                            UnitSelection.Clear();
+                    }
                 }
             }
             if (Input.GetMouseButtonDown(1))
@@ -229,7 +231,7 @@ namespace OCP
             for (var i = 0; i < count; i++)
             {
                 var unit = selection[i];
-                if (Controllable(unit) && driver.Sim.HasTransportSeats(unit.unitId))
+                if (Controllable(unit) && driver.Match.Orders.HasTransportSeats(unit.unitId))
                     return true;
             }
             return false;
@@ -250,23 +252,13 @@ namespace OCP
                 var enemy = pending == PendingOrder.AttackMove ? PickUnit() : null;
                 var target = Usable(enemy) && enemy.side != driver.playerSide ? enemy.unitId : -1;
                 var hasTerrain = PickGround(out var cursor);
-                var hasCursor = hasTerrain;
-                if (!hasCursor && cam != null)
-                {
-                    var ray = cam.ScreenPointToRay(Input.mousePosition);
-                    if (new Plane(Vector3.up, Vector3.zero).Raycast(ray, out var distance))
-                    {
-                        cursor = ray.GetPoint(distance);
-                        hasCursor = true;
-                    }
-                }
                 var count = SelectedUnits();
                 for (var i = 0; i < count; i++)
                 {
                     var unit = selection[i];
                     if (!Controllable(unit))
                         continue;
-                    for (var slot = 0; slot < OrderBook.MaxSlots; slot++)
+                    for (var slot = 0; slot < Sim.Core.Simulation.GameplayUnits.MaxSlots; slot++)
                     {
                         var mount = battery.At(unit.unitId, slot);
                         if (mount == null || mount.weapon.maximumRangeM <= 0f)
@@ -278,7 +270,7 @@ namespace OCP
                         DrawEllipse(circle, battery, origin, Vector3.forward, maxRange, maxRange,
                             new Color(1f, 0.8f, 0.25f, 0.75f), 0.6f);
 
-                        if (hasCursor)
+                        if (hasTerrain)
                         {
                             var direction = cursor - origin;
                             direction.y = 0f;
@@ -286,7 +278,7 @@ namespace OCP
                             var aspect = Mathf.Sqrt(Mathf.Max(1f, mount.weapon.alongToCrossRatio));
                             var radius = IndirectTrajectory.ProbabilityRadius(cep, 0.95f);
                             var ring = PreviewLine(indirectPreviews, impactsShown++, "95% impact area", 64);
-                            var canFire = hasTerrain && withinRange && mount.ammo.Rounds > 0;
+                            var canFire = withinRange && mount.Rounds > 0;
                             DrawEllipse(ring, battery, cursor, direction, radius * aspect, radius / aspect,
                                 canFire ? Color.cyan : new Color(1f, 0.4f, 0.3f), 0.35f);
                         }
@@ -294,7 +286,7 @@ namespace OCP
                         if (indirectRangeLabel == null)
                         {
                             indirectRangeLabel = "Max range " + maxRange.ToString("N0") + " m";
-                            if (hasCursor)
+                            if (hasTerrain)
                             {
                                 var distance = IndirectTrajectory.PlanarRange(origin, cursor);
                                 indirectRangeLabel += "  |  Cursor " + distance.ToString("N0") + " m";
@@ -407,32 +399,23 @@ namespace OCP
             for (var i = 0; i < n; i++)
             {
                 var unit = pool[i];
-                if (unit.side != driver.playerSide)
+                if (unit.side != driver.playerSide || !Usable(unit) ||
+                    !unit.TryGetSelectionPosition(out var position))
                     continue;
-                var sp = cam.WorldToScreenPoint(unit.transform.position);
+                var sp = cam.WorldToScreenPoint(position);
                 if (sp.z >= 0f && sp.x >= x0 && sp.x <= x1 && sp.y >= y0 && sp.y <= y1)
                     unit.selected = true;
             }
         }
 
-        Unit PickUnit()
-        {
-            RaycastHit hitInfo;
-            if (cam == null)
-                return null;
-            if (!Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out hitInfo))
-                return null;
-            if (hitInfo.collider == null)
-                return null;
-            return hitInfo.collider.GetComponentInParent<Unit>();
-        }
+        Unit PickUnit() => driver.Presentation.PickUnit(cam, Input.mousePosition);
 
         bool PickGround(out Vector3 point)
         {
             point = new Vector3();
             if (cam == null)
                 return false;
-            return driver.GroundPoint(cam, Input.mousePosition, out point);
+            return driver.Presentation.GroundPoint(cam, Input.mousePosition, out point);
         }
 
         int SelectedUnits()
@@ -442,12 +425,13 @@ namespace OCP
 
         bool Usable(Unit unit)
         {
-            return unit != null && unit.unitId >= 0 && driver.Sim.IsAlive(unit.unitId);
+            return unit != null && unit.TrySnapshot(out var state) && state.Health > 0 && !state.IsInside;
         }
 
         bool Controllable(Unit unit)
         {
-            return Usable(unit) && unit.side == driver.playerSide && !driver.Sim.IsRiding(unit.unitId);
+            return unit != null && unit.TrySnapshot(out var state) && state.Health > 0 &&
+                state.Team == driver.playerSide && !state.IsRiding;
         }
 
         void ResolveTargetedClick()
@@ -455,8 +439,7 @@ namespace OCP
             var mode = pending;
             var queue = Queueing();
             var picked = PickUnit();
-            if (picked != null && picked.side != driver.playerSide && Usable(picked)
-                && driver.Sim.IsAlive(picked.unitId))
+            if (picked != null && picked.side != driver.playerSide && Usable(picked))
             {
                 if (mode == PendingOrder.AttackMove)
                 {
@@ -465,10 +448,7 @@ namespace OCP
                     {
                         if (Controllable(selection[i]))
                         {
-                            if (queue)
-                                driver.Sim.QueueChase(selection[i].unitId, picked.unitId);
-                            else
-                                driver.Sim.SetChase(selection[i].unitId, picked.unitId);
+                            driver.Match.IssueOrder(selection[i].unitId, UnitOrder.Chase, target: picked.unitId, queue: queue);
                         }
                     }
                     pending = PendingOrder.None;
@@ -476,8 +456,8 @@ namespace OCP
                 }
                 if (mode == PendingOrder.AttackGround)
                 {
-                    var pos = picked.transform.position;
-                    IssueAttackGround(pos.x, pos.z, Queueing());
+                    if (picked.TryGetSelectionPosition(out var pos))
+                        IssueAttackGround(pos.x, pos.z, queue);
                     return;
                 }
                 pending = PendingOrder.None;
@@ -493,10 +473,7 @@ namespace OCP
                 {
                     if (Controllable(selection[i]))
                     {
-                        if (queue)
-                            driver.Sim.QueuePointOrder(selection[i].unitId, UnitOrder.AttackMove, point.x, point.z);
-                        else
-                            driver.Sim.SetAttackMove(selection[i].unitId, point.x, point.z);
+                        driver.Match.IssueOrder(selection[i].unitId, UnitOrder.AttackMove, point.x, point.z, queue: queue);
                     }
                 }
                 pending = PendingOrder.None;
@@ -517,18 +494,14 @@ namespace OCP
             holdFireTapAt = float.NegativeInfinity;
             var queue = Queueing();
             var picked = PickUnit();
-            if (picked != null && picked.side != driver.playerSide && Usable(picked)
-                && driver.Sim.IsAlive(picked.unitId))
+            if (picked != null && picked.side != driver.playerSide && Usable(picked))
             {
                 var n = SelectedUnits();
                 for (var i = 0; i < n; i++)
                 {
                     if (Controllable(selection[i]))
                     {
-                        if (queue)
-                            driver.Sim.QueueChase(selection[i].unitId, picked.unitId);
-                        else
-                            driver.Sim.SetChase(selection[i].unitId, picked.unitId);
+                        driver.Match.IssueOrder(selection[i].unitId, UnitOrder.Chase, target: picked.unitId, queue: queue);
                     }
                 }
                 return;
@@ -539,16 +512,17 @@ namespace OCP
                 var n = SelectedUnits();
                 for (var i = 0; i < n; i++)
                 {
-                    if (Controllable(selection[i]))
-                        boarding |= driver.Sim.SetBoard(selection[i].unitId, picked.unitId, queue);
+                    if (Controllable(selection[i]) && driver.Match.Orders.CanBoard(selection[i].unitId, picked.unitId))
+                    {
+                        driver.Match.IssueOrder(selection[i].unitId, UnitOrder.Board, target: picked.unitId, queue: queue);
+                        boarding = true;
+                    }
                 }
                 if (boarding)
                     return;
             }
             Vector3 point;
-            if (picked != null)
-                point = picked.transform.position;
-            else if (!PickGround(out point))
+            if ((picked == null || !picked.TryGetSelectionPosition(out point)) && !PickGround(out point))
                 return;
             IssueMove(point, queue, priority: true);
         }
@@ -561,12 +535,8 @@ namespace OCP
                 var unit = selection[i];
                 if (!Controllable(unit))
                     continue;
-                if (queue)
-                    driver.Sim.QueuePointOrder(unit.unitId, priority ? UnitOrder.PriorityMove : UnitOrder.Move, point.x, point.z);
-                else if (priority)
-                    driver.Sim.SetPriorityMove(unit.unitId, point.x, point.z);
-                else
-                    driver.Sim.SetMove(unit.unitId, point.x, point.z);
+                driver.Match.IssueOrder(unit.unitId, priority ? UnitOrder.PriorityMove : UnitOrder.Move,
+                    point.x, point.z, queue: queue);
             }
         }
 
@@ -577,10 +547,7 @@ namespace OCP
             {
                 if (Controllable(selection[i]))
                 {
-                    if (queue)
-                        driver.Sim.QueueAttackGround(selection[i].unitId, x, z);
-                    else
-                        driver.Sim.SetAttackGround(selection[i].unitId, x, z);
+                    driver.Match.IssueOrder(selection[i].unitId, UnitOrder.AttackGround, x, z, queue: queue);
                 }
             }
             pending = PendingOrder.None;
@@ -592,7 +559,7 @@ namespace OCP
             for (var i = 0; i < n; i++)
             {
                 if (Controllable(selection[i]))
-                    driver.Sim.Unload(selection[i].unitId);
+                    driver.Match.IssueUnload(selection[i].unitId);
             }
         }
 
@@ -602,7 +569,7 @@ namespace OCP
             for (var i = 0; i < n; i++)
             {
                 if (Controllable(selection[i]))
-                    driver.Sim.Stop(selection[i].unitId);
+                    driver.Match.IssueOrder(selection[i].unitId, UnitOrder.Idle);
             }
         }
 
@@ -616,10 +583,10 @@ namespace OCP
             for (var i = 0; i < n; i++)
             {
                 var unit = selection[i];
-                if (!Usable(unit))
+                if (!Usable(unit) || !unit.TryGetSelectionPosition(out var position))
                     continue;
-                cx += unit.transform.position.x;
-                cz += unit.transform.position.z;
+                cx += position.x;
+                cz += position.z;
                 count++;
             }
             if (count == 0 || cam == null)
@@ -636,7 +603,7 @@ namespace OCP
             {
                 var unit = selection[i];
                 if (Controllable(unit))
-                    driver.Sim.SetHide(unit.unitId);
+                    driver.Match.IssueOrder(unit.unitId, UnitOrder.Hide);
             }
         }
 
@@ -645,7 +612,7 @@ namespace OCP
             foreach (var unit in holdFireSelection)
             {
                 if (Controllable(unit))
-                    driver.Sim.SetHoldFire(unit.unitId);
+                    driver.Match.IssueOrder(unit.unitId, UnitOrder.HoldFire);
             }
             holdFireSelection.Clear();
         }

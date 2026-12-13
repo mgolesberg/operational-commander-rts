@@ -1,0 +1,234 @@
+using System;
+using System.IO;
+using OCP;
+
+namespace Sim.Core
+{
+    public sealed partial class Simulation
+    {
+        private const uint GameplayCheckpointSchema = 0x47504C01;
+
+        private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
+        {
+            writer.Write(map.Width);
+            writer.Write(map.Height);
+            writer.Write(map.HasAuthoredPaint);
+            writer.Write(gameplayOrders.HasTerrainSpeedTable);
+            gameplayOrders.WriteGameplayState(writer);
+            writer.Write(indirectWeapons != null);
+            indirectWeapons?.WriteState(writer);
+        }
+
+        private void ReadGameplayCheckpoint(BinaryReader reader, ITerrainQueries paint, TerrainSpeedTable speeds)
+        {
+            int width = reader.ReadInt32(), height = reader.ReadInt32();
+            bool usesPaint = reader.ReadBoolean(), usesSpeeds = reader.ReadBoolean();
+            if (width <= 0 || height <= 0 || width > WidthCm / 100 || height > HeightCm / 100 ||
+                usesPaint != (paint != null) || usesSpeeds != (speeds != null) ||
+                (paint != null && (paint.Width != width || paint.Height != height)))
+                throw new InvalidDataException("Gameplay checkpoint does not match the supplied terrain content.");
+            BindGameplay(new SimTerrainQueries(this, width, height, paint), speeds);
+            gameplayOrders.ReadGameplayState(reader);
+            if (reader.ReadBoolean())
+            {
+                indirectWeapons = new IndirectWeaponState(this);
+                indirectWeapons.ReadState(reader);
+            }
+            if (reader.BaseStream.ReadByte() != -1)
+                throw new InvalidDataException("Unexpected data after gameplay checkpoint.");
+        }
+
+        public partial class GameplayUnits
+        {
+            internal bool HasTerrainSpeedTable => terrainSpeeds != null;
+
+            internal void WriteGameplayState(BinaryWriter writer)
+            {
+                writer.Write(simRng.State);
+                writer.Write(simTransport.State);
+                for (int id = 0; id < maxUnits; id++)
+                {
+                    writer.Write(spawned[id]);
+                    if (spawned[id]) WriteGameplayUnit(writer, id);
+                }
+            }
+
+            internal void ReadGameplayState(BinaryReader reader)
+            {
+                simRng = new SimXorShift(reader.ReadUInt32());
+                simTransport = new SimXorShift(reader.ReadUInt32());
+                for (int id = 0; id < maxUnits; id++)
+                {
+                    spawned[id] = reader.ReadBoolean();
+                    if (spawned[id]) ReadGameplayUnit(reader, id);
+                    else if (tracker.SlotOf(id) >= 0)
+                        throw new InvalidDataException("Missing gameplay unit state.");
+                }
+            }
+
+            private void WriteGameplayUnit(BinaryWriter writer, int id)
+            {
+                writer.Write(nativePositions.Heading(id));
+                writer.Write(hp[id]);
+                writer.Write(maxHp[id]);
+                writer.Write(side[id]);
+                writer.Write(armorDirect[id]);
+                writer.Write(armorBlast[id]);
+                writer.Write(resistedWeaponIds[id]);
+                writer.Write(damageReductions[id]);
+                writer.Write(radius[id]);
+                writer.Write(hitboxHalfWidthMm[id]);
+                writer.Write(hitboxHalfLengthMm[id]);
+                writer.Write(heightUm[id]);
+                writer.Write(indirectRange[id]);
+                writer.Write(topSpeed[id]);
+                writer.Write(reverseSpeed[id]);
+                writer.Write(reverseMoveDistance[id]);
+                writer.Write(rotRad[id]);
+                writer.Write(turnRadius[id]);
+                writer.Write(armorMinQ[id]);
+                writer.Write(armorMaxQ[id]);
+                writer.Write(movementFractionQ[id]);
+                writer.Write(speedMmPerSec[id] / 1000f);
+                writer.Write(forwardAcceleration[id]);
+                writer.Write(reverseAcceleration[id]);
+                writer.Write(braking[id]);
+                writer.Write(lastX[id]);
+                writer.Write(lastZ[id]);
+                writer.Write(lastMovedAt[id]);
+                writer.Write(stoodAt[id]);
+                writer.Write(sprintUntil[id]);
+                writer.Write(sprintReadyAt[id]);
+                writer.Write(lastDamageAt[id]);
+                writer.Write(hasArmor[id]);
+                writer.Write(kneeling[id]);
+                writer.Write(onFire[id]);
+                writer.Write(brokenSlot1[id]);
+                writer.Write(lucky[id]);
+                writer.Write(critRolled[id]);
+                writer.Write((byte)locomotion[id]);
+                writer.Write((byte)domain[id]);
+                combatMemory.WriteUnit(writer, id);
+                WriteOrder(writer, orders[id]);
+                writer.Write(queued[id].Count);
+                foreach (var order in queued[id]) WriteOrder(writer, order);
+                writer.Write(internalSpots[id]);
+                writer.Write(carrier[id]);
+                writer.Write(seat[id]);
+                var seats = passengers[id];
+                writer.Write(seats?.Length ?? -1);
+                if (seats != null)
+                    foreach (int passenger in seats) writer.Write(passenger);
+
+                for (int i = id * MaxSlots; i < (id + 1) * MaxSlots; i++)
+                {
+                    writer.Write(dmg[i]);
+                    writer.Write(slotWeaponIds[i]);
+                    writer.Write(avoidInf[i]);
+                    directMounts[i].WriteState(writer);
+                }
+            }
+
+            private void ReadGameplayUnit(BinaryReader reader, int id)
+            {
+                float heading = reader.ReadSingle();
+                hp[id] = reader.ReadInt32();
+                maxHp[id] = reader.ReadInt32();
+                side[id] = reader.ReadInt32();
+                armorDirect[id] = reader.ReadInt32();
+                armorBlast[id] = reader.ReadInt32();
+                resistedWeaponIds[id] = reader.ReadInt32();
+                damageReductions[id] = reader.ReadInt32();
+                radius[id] = reader.ReadSingle();
+                hitboxHalfWidthMm[id] = reader.ReadInt64();
+                hitboxHalfLengthMm[id] = reader.ReadInt64();
+                heightUm[id] = reader.ReadInt64();
+                indirectRange[id] = reader.ReadSingle();
+                topSpeed[id] = reader.ReadSingle();
+                reverseSpeed[id] = reader.ReadSingle();
+                reverseMoveDistance[id] = reader.ReadSingle();
+                rotRad[id] = reader.ReadSingle();
+                turnRadius[id] = reader.ReadSingle();
+                armorMinQ[id] = reader.ReadInt64();
+                armorMaxQ[id] = reader.ReadInt64();
+                movementFractionQ[id] = reader.ReadInt64();
+                speedMmPerSec[id] = checked((int)Math.Round(reader.ReadSingle() * 1000d));
+                forwardAcceleration[id] = reader.ReadSingle();
+                reverseAcceleration[id] = reader.ReadSingle();
+                braking[id] = reader.ReadSingle();
+                lastX[id] = reader.ReadSingle();
+                lastZ[id] = reader.ReadSingle();
+                lastMovedAt[id] = reader.ReadSingle();
+                stoodAt[id] = reader.ReadSingle();
+                sprintUntil[id] = reader.ReadSingle();
+                sprintReadyAt[id] = reader.ReadSingle();
+                lastDamageAt[id] = reader.ReadSingle();
+                hasArmor[id] = reader.ReadBoolean();
+                kneeling[id] = reader.ReadBoolean();
+                onFire[id] = reader.ReadBoolean();
+                brokenSlot1[id] = reader.ReadBoolean();
+                lucky[id] = reader.ReadBoolean();
+                critRolled[id] = reader.ReadBoolean();
+                if (tracker.SlotOf(id) < 0 && hp[id] > 0)
+                    throw new InvalidDataException("Live gameplay unit has no position.");
+                nativePositions.RestoreCollider(id, heading, radius[id]);
+                locomotion[id] = (LocomotionClass)reader.ReadByte();
+                domain[id] = (DirectFireDomain)reader.ReadByte();
+                combatMemory.ReadUnit(reader, id);
+                orders[id] = ReadOrder(reader);
+                int orderCount = ReadGameplayCount(reader);
+                for (int i = 0; i < orderCount; i++)
+                    queued[id].Enqueue(ReadOrder(reader));
+                internalSpots[id] = reader.ReadInt32();
+                carrier[id] = reader.ReadInt32();
+                seat[id] = reader.ReadInt32();
+                int seatCount = reader.ReadInt32();
+                if (seatCount < -1 || seatCount > 65536)
+                    throw new InvalidDataException("Invalid transport seat count.");
+                if (seatCount >= 0)
+                {
+                    var seats = new int[seatCount];
+                    for (int i = 0; i < seats.Length; i++) seats[i] = reader.ReadInt32();
+                    passengers[id] = seats;
+                }
+
+                for (int i = id * MaxSlots; i < (id + 1) * MaxSlots; i++)
+                {
+                    dmg[i] = reader.ReadInt32();
+                    slotWeaponIds[i] = reader.ReadInt32();
+                    avoidInf[i] = reader.ReadBoolean();
+                    directMounts[i] = new DirectMount(reader);
+                }
+            }
+
+            private static void WriteOrder(BinaryWriter writer, OrderState order)
+            {
+                writer.Write((byte)order.order);
+                writer.Write(order.destX);
+                writer.Write(order.destZ);
+                writer.Write(order.targetId);
+                writer.Write(order.attackX);
+                writer.Write(order.attackZ);
+                writer.Write(order.holding);
+            }
+
+            private static OrderState ReadOrder(BinaryReader reader) => new OrderState
+            {
+                order = (UnitOrder)reader.ReadByte(),
+                destX = reader.ReadSingle(),
+                destZ = reader.ReadSingle(),
+                targetId = reader.ReadInt32(),
+                attackX = reader.ReadSingle(),
+                attackZ = reader.ReadSingle(),
+                holding = reader.ReadBoolean()
+            };
+        }
+
+        private static int ReadGameplayCount(BinaryReader reader)
+        {
+            int count = reader.ReadInt32();
+            if (count < 0) throw new InvalidDataException("Invalid gameplay checkpoint count.");
+            return count;
+        }
+    }
+}

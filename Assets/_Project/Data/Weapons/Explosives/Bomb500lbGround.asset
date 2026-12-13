@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 500lb Bomb (Ground)
   flavorText: GP bomb Mk82, impact.
   maximumRangeM: 0
-  damagePerHit: 3720
+  damagePerHit: 3720000
   secondsPerShot: 10
   avoidInfantry: 0
   effectiveRangeM: 0
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 93
   lethalRadiusM: 14
   casualtyRadiusM: 58
-  casualtyDamage: 4.285714
-  maxDamage: 3720
+  casualtyDamage: 4286
+  maxDamage: 3720000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

@@ -3,7 +3,6 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace OCP.Editor
 {
@@ -22,15 +21,23 @@ namespace OCP.Editor
         }
 
         [MenuItem("OCP/Validate Terrain Speed Scenes")]
-        public static void Run()
+        public static void Run() => RunChecks(true);
+
+        [MenuItem("OCP/Validate Terrain Speed Gameplay")]
+        public static void RunGameplay() => RunChecks(false);
+
+        private static void RunChecks(bool verifyAssets)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
             if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             lastScene = EditorSceneManager.GetActiveScene().path;
             SessionState.SetString(Key + ".Scene", lastScene);
-            TestSceneBuilder.BuildAllTestScenes();
-            VerifyAssetsAndSavedViews();
-            EditorSceneManager.OpenScene(SceneRoot + "Test_Map.unity");
+            if (!System.IO.File.Exists(SceneRoot + "Test_FiringRange.unity"))
+                TestSceneBuilder.BuildFiringRange();
+            TestSceneBuilder.BuildMapTestScene();
+            TestSceneBuilder.BuildTerrainSpeedTestScene();
+            if (verifyAssets) VerifyAssetsAndSavedViews();
+            EditorSceneManager.OpenScene(SceneRoot + "Test_TerrainSpeed.unity");
             SessionState.SetInt(Key, 1);
             EditorApplication.playModeStateChanged += OnPlayMode;
             EditorApplication.isPlaying = true;
@@ -135,24 +142,39 @@ namespace OCP.Editor
             try
             {
                 if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException("Scene course did not initialize.");
-                if (SessionState.GetInt(Key, 0) == 1)
+                if (SessionState.GetInt(Key, 0) == 2)
                 {
-                    var map = UnityEngine.Object.FindAnyObjectByType<MapTestDriver>();
-                    if (map == null || !map.SpeedCourseReady) return;
-                    map.CompleteSpeedValidation();
-                    Near(map.LaneArrivalSeconds(0), 111f / 30f, 0.15f);
-                    Near(map.LaneArrivalSeconds(1), 137f / 30f, 0.15f);
-                    Debug.Log($"OCP: Sim Map lanes road {map.LaneArrivalSeconds(0):F2}s, rough {map.LaneArrivalSeconds(1):F2}s.");
-                    SessionState.SetInt(Key, 2);
-                    EditorSceneManager.LoadSceneInPlayMode(SceneRoot + "Test_TerrainSpeed.unity",
-                        new LoadSceneParameters(LoadSceneMode.Single));
+                    var range = UnityEngine.Object.FindAnyObjectByType<FiringRangeDriver>();
+                    if (range == null || range.LaneCount == 0) return;
+                    if (range.LaneCount != 4) throw new InvalidOperationException("Expected four firing lanes.");
+                    for (int i = 0; i < range.LaneCount; i++)
+                    {
+                        if (range.Shots(i) == 0) return;
+                        var shooter = range.shooters[i].GetComponent<Unit>();
+                        var target = range.targets[i].GetComponent<Unit>();
+                        if (shooter.unitId < 0 || target.unitId < 0 || shooter.side == target.side ||
+                            target.CurrentMaxHealth <= 0 || shooter.CurrentHealth <= 0)
+                            throw new InvalidOperationException($"Missing gameplay snapshot in lane {i}, ids {shooter.unitId}/{target.unitId}, teams {shooter.side}/{target.side}, HP {shooter.CurrentHealth}/{target.CurrentMaxHealth}.");
+                    }
+                    if (range.targets.All(t => t.GetComponent<Unit>().HealthFraction >= 1f)) return;
+                    Debug.Log("OCP: all four Sim firing lanes emitted shots and target health changed.");
+                    Finish(true);
                     return;
                 }
-
                 var terrain = UnityEngine.Object.FindAnyObjectByType<TerrainSpeedTestDriver>();
                 if (terrain == null || !terrain.SpeedCourseReady) return;
                 if (terrain.LaneUnitCount != 32) throw new InvalidOperationException("Expected 32 Sim terrain lanes.");
                 terrain.CompleteSpeedValidation();
+                var sample = UnityEngine.Object.FindObjectsByType<Unit>().First(u => u.unitId == 0);
+                var saved = sample.transform.position;
+                sample.transform.position += Vector3.right * 20f;
+                try
+                {
+                    var ray = new Ray(saved + Vector3.up * 10f, Vector3.down);
+                    if (UnitSelection.PickLocal(ray, 20f) != sample)
+                        throw new InvalidOperationException("Selection followed a displaced view instead of the Sim hitbox.");
+                }
+                finally { sample.transform.position = saved; }
                 float[] results = Enumerable.Range(0, 32).Select(terrain.LaneArrivalSeconds).ToArray();
                 if (results.Any(t => t <= 0f)) throw new InvalidOperationException("A Sim terrain lane did not finish.");
                 Near(results[5], 30.9f, 0.001f);
@@ -162,7 +184,10 @@ namespace OCP.Editor
                 terrain.CompleteSpeedValidation();
                 for (int i = 0; i < results.Length; i++) Near(terrain.LaneArrivalSeconds(i), results[i], 0f);
                 Debug.Log($"OCP: all 32 Sim terrain lanes and restart passed. Buggy road {results[5]:F2}s, rough {results[9]:F2}s, water {results[29]:F2}s.");
-                Finish(true);
+                SessionState.SetInt(Key, 2);
+                deadline = EditorApplication.timeSinceStartup + 30;
+                EditorSceneManager.LoadSceneInPlayMode(SceneRoot + "Test_FiringRange.unity",
+                    new UnityEngine.SceneManagement.LoadSceneParameters(UnityEngine.SceneManagement.LoadSceneMode.Single));
             }
             catch (Exception ex)
             {

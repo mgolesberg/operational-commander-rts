@@ -27,6 +27,14 @@ namespace OCP
 
         void Start()
         {
+            // Centre the display in positive Sim coordinates, preserving the camera framing.
+            var center = new Vector3(50f, 0f, 50f);
+            transform.position = center;
+            rtsCamera.focus += center;
+            rtsCamera.minX += center.x;
+            rtsCamera.maxX += center.x;
+            rtsCamera.minZ += center.z;
+            rtsCamera.maxZ += center.z;
             billboards = BuildGroup(false);
             blocks = BuildGroup(true);
             ShowComparison();
@@ -65,16 +73,35 @@ namespace OCP
                     view.faceCamera = false;
                     view.subjectYaw = yaw;
                 }
-                unit.GetComponent<Unit>().side = friendly ? 0 : 1;
                 TeamMarker.Attach(unit.transform, def, friendly);
             }
             return group;
+        }
+
+        // These are stationary, unarmed displays. Rebind at layout changes so
+        // both timed passes can use the same camera and the same positions.
+        void BindGroup(GameObject group)
+        {
+            var world = SimTerrainQueries.CreateFlatTerrainWorld(100, 100, 1234, UnitsPerMode, null);
+            world.InitializeGameplay(new SimTerrainQueries(world, 100, 100), TerrainSpeedData.Load());
+            var terrain = new TerrainSnapshots(world, 100, 100);
+            rtsCamera.Terrain = terrain;
+            for (int i = 0; i < UnitsPerMode; i++)
+            {
+                var view = group.transform.GetChild(i).GetComponent<Unit>();
+                var position = view.transform.position;
+                var args = ScenarioBootstrap.MovementArgs(view.def, i < 8 ? 0 : 1,
+                    position.x, position.z, view.transform.eulerAngles.y * Mathf.Deg2Rad);
+                view.BindSimulation(world, world.SpawnGameplayUnit(args), terrain);
+            }
         }
 
         void ShowComparison()
         {
             billboards.transform.localPosition = new Vector3(-16f, 0f, 0f);
             blocks.transform.localPosition = new Vector3(16f, 0f, 0f);
+            BindGroup(billboards);
+            BindGroup(blocks);
             billboards.SetActive(true);
             blocks.SetActive(true);
         }
@@ -88,6 +115,8 @@ namespace OCP
             rtsCamera.enabled = false;
             billboards.transform.localPosition = Vector3.zero;
             blocks.transform.localPosition = Vector3.zero;
+            BindGroup(billboards);
+            BindGroup(blocks);
             billboards.SetActive(true);
             blocks.SetActive(false);
             phase = 1;

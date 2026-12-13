@@ -1,5 +1,5 @@
-﻿using System;
-using Sim.Content;
+using System;
+using OCP;
 using Sim.Core;
 using Sim.Protocol;
 
@@ -7,114 +7,68 @@ namespace Sim.Runner
 {
     public readonly struct SpeedLane
     {
-        public readonly int StartX, EndX, Y, Elevation, Speed, Acceleration, Braking;
-        public readonly UnitType Type;
+        public readonly SpawnArgs Spawn;
+        public readonly int EndX;
 
-        // Coordinates in centimeters. Speeds and accelerations use millimeters.
-        public SpeedLane(int startX, int endX, int y, int elevation, int speed, int acceleration, int braking,
-            byte terrainPercent, UnitType type)
+        public SpeedLane(SpawnArgs spawn, int endX)
         {
-            if (endX <= startX + 200L || speed <= 0 || acceleration < 0 || braking < 0 ||
-                terrainPercent == 0 || terrainPercent > 100)
-                throw new ArgumentException("The course requires a passable eastbound lane and valid movement values.");
-            StartX = startX;
+            if (endX <= spawn.x * 100 + 200 || spawn.topSpeed <= 0)
+                throw new ArgumentException("Expected an eastbound lane longer than the arrival radius.");
+            Spawn = spawn;
             EndX = endX;
-            Y = y;
-            Elevation = elevation;
-            Speed = (int)((long)speed * terrainPercent / 100);
-            Acceleration = (int)((long)acceleration * terrainPercent / 100);
-            Braking = braking;
-            Type = type;
-            if (Speed == 0) throw new ArgumentException("Scaled lane speed must be positive.");
         }
     }
 
     public sealed class SpeedLaneCourse
     {
-        private const int ArrivalRadius = 200;
-        private const int TickRate = SimMath.TickRate;
-        private readonly SpeedLane[] lanes;
-        private readonly int[] speeds;
         private readonly ulong[] arrivals;
-        private readonly Command[] batch;
+        private readonly Command[] moves;
         private readonly Action<Command[]> advance;
 
         public Simulation World { get; }
         public int Remaining { get; private set; }
-        public ulong Ticks => World.Tick - 1;
+        public ulong Ticks => World.Tick;
 
-        public SpeedLaneCourse(ReadOnlySpan<SpeedLane> definitions, int widthCm, int heightCm,
+        public SpeedLaneCourse(ReadOnlySpan<SpeedLane> lanes, MapData paint, TerrainSpeedTable speeds,
             Func<Simulation, Action<Command[]>> client = null)
         {
-            lanes = definitions.ToArray();
             Remaining = lanes.Length;
-            speeds = new int[lanes.Length];
             arrivals = new ulong[lanes.Length];
-            batch = new Command[lanes.Length];
-            var types = new UnitType[lanes.Length];
+            moves = new Command[lanes.Length];
+            World = SimTerrainQueries.CreateFlatTerrainWorld(paint.Width, paint.Height, 1234, lanes.Length, null);
+            World.InitializeGameplay(new SimTerrainQueries(World, paint.Width, paint.Height, paint), speeds);
             for (int i = 0; i < lanes.Length; i++)
             {
-                SpeedLane lane = lanes[i];
-                if (lane.StartX < 0 || lane.EndX >= widthCm || lane.Y < 0 || lane.Y >= heightCm)
-                    throw new ArgumentException("A lane lies outside the course.", nameof(definitions));
-                types[i] = lane.Type;
-                batch[i] = new Command(0, (uint)i, CommandKind.Spawn, x: lane.StartX, y: lane.Y,
-                    z: lane.Elevation, type: checked((ushort)i), yaw: 16384);
+                var lane = lanes[i];
+                var spawn = lane.Spawn;
+                if (spawn.x < 0 || lane.EndX >= paint.Width * 100 || spawn.z < 0 || spawn.z >= paint.Height)
+                    throw new ArgumentException("A lane lies outside the course.", nameof(lanes));
+                int id = World.SpawnGameplayUnit(spawn);
+                moves[i] = new Command((byte)spawn.side, (uint)i, CommandKind.GameplayOrder, (uint)id,
+                    lane.EndX, (int)Math.Round(spawn.z * 100), type: (ushort)UnitOrder.Move);
             }
-            World = new Simulation(lanes.Length, widthCm, heightCm, 1234, types);
-            World.Step(batch);
             advance = client == null ? StepHeadless : client(World);
         }
 
         private void StepHeadless(Command[] commands) => World.Step(commands);
 
+        public uint UnitId(int lane) => moves[lane].Unit;
         public ulong ArrivalTick(int lane) => arrivals[lane];
 
         public void Step()
         {
             if (Remaining == 0) return;
-            for (int i = 0; i < lanes.Length; i++)
+            advance(Ticks == 0 ? moves : Array.Empty<Command>());
+            for (int i = 0; i < moves.Length; i++)
             {
-                SpeedLane lane = lanes[i];
-                int distance = Math.Max(0, lane.EndX - World.GetUnit(i).X);
-                int target = distance <= ArrivalRadius ? 0 : ApproachSpeed(lane, distance - 150);
-                int start = speeds[i];
-                int rate = target > start ? lane.Acceleration : lane.Braking;
-                int delta = target - start;
-                int allowed = rate / TickRate;
-                int end = rate == 0 ? target : start + Math.Max(-allowed, Math.Min(allowed, delta));
-                int average = end;
-                if (rate > 0)
-                {
-                    long ramp = Math.Min(rate, Math.Abs((long)delta) * TickRate);
-                    average = (int)(end + ((long)start - end) * ramp / (2L * rate));
-                }
-                speeds[i] = end;
-                batch[i] = new Command(0, (uint)i, CommandKind.SetVelocity, (uint)i + 1, x: average);
-                if (arrivals[i] == 0 && distance <= ArrivalRadius && end == 0)
-                {
-                    arrivals[i] = Ticks + 1;
-                    Remaining--;
-                }
+                if (arrivals[i] != 0 || World.Gameplay.GetOrder((int)UnitId(i)) != UnitOrder.Idle) continue;
+                var unit = World.GetUnit(i);
+                long dx = unit.X - moves[i].X, dy = unit.Y - moves[i].Y;
+                if (dx * dx + dy * dy > 200L * 200)
+                    throw new InvalidOperationException($"Lane {i} became idle outside the arrival radius.");
+                arrivals[i] = Ticks;
+                Remaining--;
             }
-            advance(batch);
-        }
-
-        private static int ApproachSpeed(SpeedLane lane, int remainingCm)
-        {
-            if (lane.Braking == 0) return lane.Speed;
-            ulong cap = (ulong)lane.Speed * (ulong)lane.Speed;
-            ulong distance = (ulong)remainingCm * 20;
-            if (distance > cap / (uint)lane.Braking) return lane.Speed;
-            ulong square = distance * (uint)lane.Braking;
-            uint low = 0, high = (uint)lane.Speed;
-            while (low < high)
-            {
-                uint mid = low + (high - low + 1) / 2;
-                if ((ulong)mid * mid <= square) low = mid;
-                else high = mid - 1;
-            }
-            return (int)low;
         }
     }
 }

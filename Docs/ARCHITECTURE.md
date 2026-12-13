@@ -1,4 +1,4 @@
-# Operational Commander: Planetfall — Architecture & Folder Logic
+# Operational Commander: Planetfall â€” Architecture & Folder Logic
 
 Unity RTS: mil-sim meets SupCom/Total Annihilation. Units on a 3D map damage
 each other, buildings extract resources and build units, techs/doctrines
@@ -10,9 +10,11 @@ The v0.2.0 simulation code lives in `Assets/_Project/Scripts/Sim/`. The
 pure C# core advances in 100 ms steps. Unit positions use integer centimeters,
 heightfield imports use signed decimeters, and Unity maps simulation X/Y/Z to
 Unity x/z/y. The Unity presenter reads snapshots and interpolates between steps.
-The prototype battle scenes still drive their orders and combat through
-`OCP.Runtime`. The [feature ledger](../../docs-rts/Agent/FEATURES.md)
-tracks their migration.
+Gameplay scenes submit orders to Simulation.Step. UnitSnapshot supplies
+positions, facing, team, health and transport state. TerrainSnapshots exposes
+surface samples, revisioned features and bounded Sim rays to Unity. MapData
+supplies authored paint during setup. The [feature ledger](../../docs-rts/Agent/FEATURES.md)
+tracks verification.
 
 Run the shared fixtures and reference workload from this repository root.
 
@@ -35,7 +37,7 @@ Its `Agent/` folder contains the active project plans and decision records. See
 
 - `Data/` holds the DESIGN as Unity ScriptableObjects (stats, costs, techs).
   Code in `Scripts/Runtime/` only OPERATES on that data. Balance tweaks never
-  touch code — same split BAR uses with `gamedata/` + `units/` + `weapons/`.
+  touch code â€” same split BAR uses with `gamedata/` + `units/` + `weapons/`.
 - `Scripts/Runtime/` is grouped by SIMULATION DOMAIN, not by layer. Each
   domain owns one question: Units (what is it), Combat (what hits what),
   Buildings (what makes what), Resources (what it costs), Tech (what modifies
@@ -138,7 +140,7 @@ ProjectSettings/  Unity project settings (created by Unity)
   observability, detection (+ hidden: acceleration, rotation, terrain
   modifiers, size).
 - Resources follow `Resources.md`: energy + crystals, plus upkeep/pop-cap
-  decision still open — `Scripts/Runtime/Resources/` owns that call.
+  decision still open â€” `Scripts/Runtime/Resources/` owns that call.
 - No AI-generated art assets (per project README). Code may modify
   animations/textures.
 - All art in `Art/Textures/` is stand-in (see its README) and must be
@@ -150,13 +152,13 @@ ProjectSettings/  Unity project settings (created by Unity)
   wheel zoom, middle-drag pan). The test scene uses the original `Marine_sc2.png`
   (dirt backdrop intact); the experimental Clean Marine Background tool
   stays in the OCP menu but its output was rejected.
-- Direct Weapons resolve in `DirectFire` (pure C#, zero allocs, brute/grid
-  auto-select; measured on this machine: 25-shot frame 0.2ms, 3000-volley
-  1.9ms vs 69ms brute). Cover/elevation multipliers exist as 1.0 hooks.
-  Aim dispersion is angular Gaussian in `DirectAim`, calibrated so the
-  1m^2 center-box probability matches the template accuracy exactly at
-  effective range (Monte Carlo verified); big/close targets are easier
-  purely from geometry. ~80ns/shot.
+- Direct weapons use fixed-point Gaussian dispersion in `SimDirectAim`,
+  ray traversal in `SimDirectResolve`, and integer milli-HP damage in
+  `SimDirectFire`. The authored accuracy calibration uses a 1 mÂ² target
+  at 500 m. Traversal selects brute force or a grid by batch size.
+- Simulation advances gameplay unit movement with authored acceleration,
+  braking, turning, reverse speed, and terrain modifiers. Unity submits
+  orders and reads the simulated positions and facing.
 - Firing-range test scene (`OCP/Build Firing Range Scene`) pits marines
   against targets at 300/100/500/50m with fire-rate tickers, blue tracers,
   and an on-screen HIT/MISS + damage log with running accuracy. Seed field
@@ -178,11 +180,11 @@ ProjectSettings/  Unity project settings (created by Unity)
   terrain, ~286MB, verified 152ms alloc+fill). Rendered as chunk meshes
   with cliff skirts, one submesh per terrain (open tan, impassable black,
   vegetation green, rough brown). Demo in `OCP/Build Map Test Scene`.
-- Units track by center-bottom + yaw + radius (cheaper than corner pin:
-  no per-query rotation). `UnitTracker` grid at 16m cells: 2.5ms rebuild
-  / 10000 units, sub-2us queries. Pathing is coarse flow fields:
-  full-map Dijkstra 352ms per destination (run async or go 20m coarse),
-  O(1) steering per unit, 200/200 arrival in test.
+- Gameplay orders use Sim steering and fixed-tick horizontal integration.
+  Clear segments steer directly. Blocked segments use regional 10 m fields
+  and portal routes. Construction invalidates the derived navigation cache.
+  Gameplay retains the active order and queue, including arrival and braking.
+  No independent overlap push runs after movement.
 - Vehicles keep 10s `FlankMemory`: +25% damage per distinct firing
   direction in the 60-120 L-band (cap +100%); 180 crossfire earns
   nothing. Infantry skip flanking. High ground (2m+, tunable): higher

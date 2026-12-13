@@ -2,7 +2,8 @@
     "name": "OCP.Editor",
     "rootNamespace": "OCP.Editor",
     "references": [
-        "OCP.Runtime"
+        "OCP.Runtime",
+        "Sim.Core"
     ],
     "includePlatforms": [
         "Editor"

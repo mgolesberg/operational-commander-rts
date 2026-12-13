@@ -34,7 +34,7 @@ namespace Sim.Tests
             Console.WriteLine("155 authored terrain cost cases passed.");
             CheckTerrainPortal(speeds);
             CheckRegionalReuse(speeds);
-            SpeedLaneChecks.Run(speeds);
+            SpeedLaneChecks.Run(speeds, new OCP.TerrainSpeedTable(authoredCsv));
         }
 
         private static void CheckTerrainPortal(TerrainCosts costs)

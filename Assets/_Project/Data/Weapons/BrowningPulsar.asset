@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: Browning Pulsar
   flavorText: Some things never change.
   maximumRangeM: 3000
-  damagePerHit: 13.333333
+  damagePerHit: 13333
   secondsPerShot: 0.75
   avoidInfantry: 0
   accuracy1m2At500M: 0.24

@@ -9,10 +9,10 @@ namespace OCP
     // green for Move, blue for PriorityMove, red for AttackMove / Chase /
     // AttackGround, a numbered flag at each stop, and a red X for
     // attack-ground points. Chase endpoints track the live target unit.
-    // Pure view: reads OrderBook, never writes it.
+    // Pure view: reads IGameplayOrderView, never writes it.
     public sealed class WaypointView : MonoBehaviour
     {
-        public OrdersDriver driver;
+        public ScenarioBootstrap driver;
 
         const int MaxUnits = 12;
         const int MaxLegs = 6; // current order + 5 queued
@@ -170,12 +170,12 @@ namespace OCP
                 case UnitOrder.Chase:
                 case UnitOrder.Board:
                     var target = FindUnit(st.targetId);
-                    if (target == null)
+                    if (target == null || !target.TryGetSelectionPosition(out var targetPosition))
                     {
                         to = from;
                         return false;
                     }
-                    to = target.transform.position + Vector3.up * 0.5f;
+                    to = targetPosition + Vector3.up * 0.5f;
                     return true;
                 case UnitOrder.AttackGround:
                     to = new Vector3(st.attackX, from.y, st.attackZ);
@@ -190,7 +190,7 @@ namespace OCP
         void LateUpdate()
         {
             legs.Clear();
-            if (driver == null || driver.Sim == null || cam == null)
+            if (driver == null || driver.Match == null || cam == null)
             {
                 HideAll();
                 return;
@@ -200,15 +200,15 @@ namespace OCP
             for (var u = 0; u < count && shown < MaxUnits; u++)
             {
                 var unit = pool[u];
-                if (unit == null || unit.unitId < 0 || !driver.Sim.IsAlive(unit.unitId))
+                if (unit == null || !unit.TryGetSelectionPosition(out var position))
                     continue;
                 shown++;
-                var from = unit.transform.position + Vector3.up * 0.5f;
+                var from = position + Vector3.up * 0.5f;
                 var number = 1;
                 var drawn = 0;
                 Vector3 to;
                 bool cross;
-                var current = driver.Sim.GetOrderState(unit.unitId);
+                var current = driver.Match.Orders.GetOrderState(unit.unitId);
                 if (drawn < MaxLegs && LegEnd(current, from, out to, out cross))
                 {
                     legs.Add(new Leg
@@ -223,7 +223,7 @@ namespace OCP
                     number++;
                     drawn++;
                 }
-                var queued = driver.Sim.CopyQueue(unit.unitId, scratch);
+                var queued = driver.Match.Orders.CopyQueue(unit.unitId, scratch);
                 for (var i = 0; i < queued && drawn < MaxLegs; i++)
                 {
                     if (!LegEnd(scratch[i], from, out to, out cross))

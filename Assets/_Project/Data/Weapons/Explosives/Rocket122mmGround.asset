@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 122mm Rocket (Ground)
   flavorText: Grad.
   maximumRangeM: 40000
-  damagePerHit: 240
+  damagePerHit: 240000
   secondsPerShot: 15
   avoidInfantry: 0
   effectiveRangeM: 40000
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 6
   lethalRadiusM: 6
   casualtyRadiusM: 20
-  casualtyDamage: 4.285714
-  maxDamage: 240
+  casualtyDamage: 4286
+  maxDamage: 240000
   groundBurstProfile: 2
   burstHeightM: 0
   purePressure: 0

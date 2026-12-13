@@ -18,7 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: infantry
   specializedClass: assault
-  health: 10
+  health: 10000
   directArmor: 0
   blastArmor: 0
   lengthM: 1
@@ -82,7 +82,7 @@ MonoBehaviour:
     displayName: You Dare Use My Own Weapon Against Me?
     description: Takes 9 HP less damage from Pulse Rifle hits, with a minimum of 1 HP per hit.
     resistedWeapon: {fileID: 11400000, guid: db8f0ff136de5e848af99f5bf3757b12, type: 2}
-    damageReduction: 9
+    damageReduction: 9000
   vision:
   - facingDeg: 0
     widthDeg: 360

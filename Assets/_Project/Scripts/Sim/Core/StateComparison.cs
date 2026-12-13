@@ -9,6 +9,11 @@ namespace Sim.Core
         public string FindFirstDifference(Simulation other)
         {
             if (other == null) throw new ArgumentNullException(nameof(other));
+            if (gameplayOrders != null || other.gameplayOrders != null)
+            {
+                if ((gameplayOrders == null) != (other.gameplayOrders == null)) return "simulation mode";
+                return ComputeStateHash().AsSpan().SequenceEqual(other.ComputeStateHash()) ? null : "gameplay state";
+            }
             if (Tick != other.Tick) return "tick";
             if (Seed != other.Seed || WidthCm != other.WidthCm || HeightCm != other.HeightCm ||
                 Capacity != other.Capacity || !types.AsSpan().SequenceEqual(other.types))
@@ -46,7 +51,7 @@ namespace Sim.Core
             }
             string groups = CompareGroups(other);
             if (groups != null) return groups;
-            return null;
+            return CompareTacticalOrders(other) ?? CompareMixedOrderQueues(other);
         }
     }
 }

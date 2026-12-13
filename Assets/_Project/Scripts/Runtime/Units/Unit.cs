@@ -1,27 +1,54 @@
 using System.Collections.Generic;
+using Sim.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace OCP
 {
-    // Runtime unit: links a UnitDef to its billboard, health, selection,
-    // and hover state, and owns the world-space health bar floating above
-    // it. Click selects (shift-click toggles); bar visibility follows the
-    // HealthBarMode setting. No death handling yet: damage clamps at 0.
+    // Selection and health use the registered gameplay unit snapshot.
     public sealed class Unit : MonoBehaviour
     {
         public UnitDef def;
-        public float maxHealth = 100f;
         public bool selected;
         public bool hovered;
-        [Tooltip("Team id in the sim (driver-assigned)")]
-        public int side;
-        [Tooltip("UnitTracker/OrderBook id, -1 when unregistered (driver-assigned)")]
-        public int unitId = -1;
+        public int unitId { get; private set; } = -1;
+        Simulation simulation;
+        UnitSnapshot spawn; // Team and maximum HP survive removal from the live registry.
+        internal TerrainSnapshots LocalTerrain { get; private set; }
 
-        [HideInInspector]
-        public float health;
-        public float HealthFraction => HealthBars.Fraction(health, maxHealth);
+        internal bool TrySnapshot(out UnitSnapshot snapshot)
+        {
+            snapshot = default;
+            return simulation != null && simulation.TryGetUnit((uint)unitId, out snapshot);
+        }
+
+        public int side => simulation == null ? -1 : spawn.Team;
+        public float CurrentHealth => TrySnapshot(out var snapshot) ? snapshot.Health / 1000f : 0f;
+        public float CurrentMaxHealth => spawn.MaxHealth / 1000f;
+        public float HealthFraction => HealthBars.Fraction(CurrentHealth, CurrentMaxHealth);
+
+        internal void BindSimulation(Simulation world, int id, TerrainSnapshots localTerrain = null)
+        {
+            if (world?.Gameplay == null || !world.TryGetUnit((uint)id, out spawn))
+                throw new System.ArgumentException("Unit views require a registered gameplay unit.");
+            simulation = world;
+            unitId = id;
+            LocalTerrain = localTerrain;
+        }
+
+        internal bool TryGetSelectionPosition(out Vector3 position)
+        {
+            if (!isActiveAndEnabled || !TrySnapshot(out var snapshot) || snapshot.IsInside || snapshot.Health == 0)
+            {
+                position = default;
+                return false;
+            }
+            position = Position(snapshot);
+            return true;
+        }
+
+        static Vector3 Position(UnitSnapshot snapshot) =>
+            new Vector3(snapshot.X * 0.01f, snapshot.Z * 0.01f, snapshot.Y * 0.01f);
 
         const float BarWidth = 1f;
         const float BarHeight = 0.12f;
@@ -29,7 +56,6 @@ namespace OCP
         GameObject barRoot;
         Transform barFill;
         MeshRenderer barRenderer;
-        Collider bodyCollider;
         Camera barCamera;
         float lastFraction = -1f;
         static Mesh barQuad;
@@ -46,9 +72,7 @@ namespace OCP
         // and the health bar is sized from it.
         void Start()
         {
-            health = maxHealth;
             UnitSelection.Register(this);
-            bodyCollider = GetComponent<Collider>();
             BuildBar();
             BuildRing();
         }
@@ -68,12 +92,8 @@ namespace OCP
             hovered = false;
         }
 
-        void OnMouseDown()
+        internal void SelectFromClick()
         {
-            if (CommandHud.PointerOver || OrderInput.Targeting)
-                return; // targeting click: selection stays, OrderInput assigns
-            if (Input.GetMouseButton(1) || Input.GetMouseButton(2))
-                return; // selection is left-button only (OnMouseDown fires for any button)
             if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
                 selected = !selected;
             else if (UnitSelection.IsDoubleClick(this, Time.time))
@@ -82,24 +102,30 @@ namespace OCP
                 UnitSelection.SelectExclusive(this);
         }
 
-        public void TakeDamage(float amount)
-        {
-            health = Mathf.Max(0f, health - amount);
-        }
-
         void LateUpdate()
         {
+            if (simulation == null)
+            {
+                enabled = false;
+                throw new System.InvalidOperationException("Unit view started without a Sim world.");
+            }
             if (ring != null && ring.activeSelf != selected)
                 ring.SetActive(selected);
+            if (!TrySnapshot(out var snapshot) || snapshot.Health == 0 || snapshot.IsInside)
+            {
+                barRoot.SetActive(false);
+                return;
+            }
+            float currentHealth = snapshot.Health / 1000f;
+            float maximumHealth = snapshot.MaxHealth / 1000f;
             var show = HealthBars.Visible(GameSettings.healthBarMode,
-                health < maxHealth, hovered, selected);
+                currentHealth < maximumHealth, hovered, selected);
             if (barRoot.activeSelf != show)
                 barRoot.SetActive(show);
             if (!show)
                 return;
-            var anchor = transform.position;
-            anchor.y = bodyCollider != null && bodyCollider.enabled
-                ? bodyCollider.bounds.max.y : anchor.y + (def != null ? def.heightM : 1f);
+            var anchor = Position(snapshot);
+            anchor.y += def.heightM;
             anchor.y += 0.3f;
             if (barCamera == null || !barCamera.isActiveAndEnabled)
                 barCamera = Camera.main;
@@ -116,7 +142,7 @@ namespace OCP
             }
             barRoot.transform.position = anchor;
 
-            var fraction = HealthFraction;
+            var fraction = HealthBars.Fraction(currentHealth, maximumHealth);
             if (fraction == lastFraction)
                 return;
             lastFraction = fraction;
@@ -253,6 +279,33 @@ namespace OCP
             units.Remove(unit);
         }
 
+        // Standalone scenes can host several isolated Sim worlds with overlapping ids.
+        static readonly HashSet<TerrainSnapshots> queried = new HashSet<TerrainSnapshots>();
+        public static Unit PickLocal(Ray ray, float limit)
+        {
+            queried.Clear();
+            Unit closest = null;
+            float best = float.PositiveInfinity;
+            foreach (var unit in units)
+            {
+                var source = unit.LocalTerrain;
+                if (source == null || !queried.Add(source)) continue;
+                if (!source.Rays.TryPickUnit(ray.origin.x, ray.origin.y, ray.origin.z,
+                    ray.direction.x, ray.direction.y, ray.direction.z, limit, source.Width, source.Height, out uint id))
+                    continue;
+                foreach (var candidate in units)
+                {
+                    if (candidate.LocalTerrain != source || candidate.unitId != id ||
+                        !candidate.TryGetSelectionPosition(out var position)) continue;
+                    float distance = (position - ray.origin).sqrMagnitude;
+                    if (distance < best) { best = distance; closest = candidate; }
+                    break;
+                }
+            }
+            queried.Clear();
+            return closest;
+        }
+
         public static void SelectExclusive(Unit unit)
         {
             foreach (var other in units)
@@ -266,7 +319,8 @@ namespace OCP
             var cam = Camera.main;
             foreach (var other in units)
             {
-                if (other.def != model.def || other.side != model.side)
+                if (other.def != model.def || other.side != model.side ||
+                    !other.TryGetSelectionPosition(out var position))
                 {
                     other.selected = false;
                     continue;
@@ -276,7 +330,7 @@ namespace OCP
                     other.selected = true;
                     continue;
                 }
-                var sp = cam.WorldToScreenPoint(other.transform.position);
+                var sp = cam.WorldToScreenPoint(position);
                 other.selected = sp.z >= 0f && sp.x >= 0f && sp.y >= 0f
                     && sp.x <= Screen.width && sp.y <= Screen.height;
             }
@@ -317,7 +371,7 @@ namespace OCP
             buffer.Clear();
             foreach (var unit in units)
             {
-                if (unit != null && unit.selected)
+                if (unit != null && unit.selected && unit.TryGetSelectionPosition(out _))
                     buffer.Add(unit);
             }
             return buffer.Count;

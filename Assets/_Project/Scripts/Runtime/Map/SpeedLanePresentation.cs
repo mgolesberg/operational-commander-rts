@@ -1,5 +1,3 @@
-using System;
-using Sim.Content;
 using Sim.Core;
 using Sim.Runner;
 using Sim.Unity;
@@ -14,19 +12,26 @@ namespace OCP
         private readonly Transform[] views;
         private double pending;
 
-        internal SpeedLanePresentation(SpeedLane[] lanes, int widthCm, int heightCm, Transform[] views)
+        internal SpeedLanePresentation(SpeedLane[] lanes, MapData paint, Transform[] views)
         {
             this.views = views;
             SnapshotPresenter presenter = null;
-            course = new SpeedLaneCourse(lanes, widthCm, heightCm, world =>
+            course = new SpeedLaneCourse(lanes, paint, TerrainSpeedData.Load(), world =>
             {
                 presenter = new SnapshotPresenter(world);
                 return commands => presenter.Step(commands);
             });
             snapshots = presenter;
+            Terrain = new TerrainSnapshots(course.World, paint.Width, paint.Height, paint);
+            for (int i = 0; i < views.Length; i++)
+            {
+                var unit = views[i].GetComponent<Unit>();
+                unit.BindSimulation(course.World, (int)course.UnitId(i), Terrain);
+            }
             Present(1f);
         }
 
+        internal TerrainSnapshots Terrain { get; }
         internal int Remaining => course.Remaining;
         internal float Elapsed => course.Ticks / (float)SimMath.TickRate;
         internal float Arrival(int lane) => course.ArrivalTick(lane) / (float)SimMath.TickRate;
@@ -49,43 +54,20 @@ namespace OCP
         {
             for (int i = 0; i < 12000 && Remaining > 0; i++) course.Step();
             Present(1f);
+            for (int i = 0; i < views.Length; i++)
+            {
+                var unit = views[i].GetComponent<Unit>();
+                if (unit.unitId != (int)course.UnitId(i) || !unit.TryGetSelectionPosition(out var expected) ||
+                    Vector3.Distance(views[i].position, expected) > 0.001f)
+                    throw new System.InvalidOperationException($"Lane {i} view diverged from its Sim unit.");
+            }
         }
 
         private void Present(float blend)
         {
             for (int i = 0; i < views.Length; i++)
-                if (snapshots.TryGetPosition((uint)i + 1, blend, Vector3Int.zero, out Vector3 position))
+                if (snapshots.TryGetPosition(course.UnitId(i), blend, Vector3Int.zero, out Vector3 position))
                     views[i].SetPositionAndRotation(position, Quaternion.Euler(0f, 90f, 0f));
         }
-
-        internal static TerrainCosts LoadCosts()
-        {
-            var asset = Resources.Load<TextAsset>("TerrainSpeed");
-            if (asset == null) throw new InvalidOperationException("The authored terrain speed chart is missing.");
-            return new TerrainCosts(asset.text);
-        }
-
-        internal static SpeedLane Lane(UnitDef def, Vector3 start, float finishX, TerrainCosts costs,
-            TerrainProfile terrain)
-        {
-            Locomotion movement = def.Locomotion switch
-            {
-                LocomotionClass.Leg => Locomotion.Leg,
-                LocomotionClass.Track => Locomotion.Track,
-                LocomotionClass.Wheeled => Locomotion.Wheeled,
-                LocomotionClass.Walker => Locomotion.Walker,
-                LocomotionClass.Hover => Locomotion.Hover,
-                _ => throw new ArgumentException("Unit uses an unsupported locomotion class.", nameof(def))
-            };
-            var type = new UnitType(SpanCm(def.widthM), SpanCm(def.lengthM), SpanCm(def.heightM),
-                (uint)Mathf.Max(1, Mathf.RoundToInt(def.health)));
-            return new SpeedLane(Mathf.RoundToInt(start.x * 100f), Mathf.RoundToInt(finishX * 100f),
-                Mathf.RoundToInt(start.z * 100f), Mathf.RoundToInt(start.y * 100f),
-                Mathf.RoundToInt(def.topSpeedForwardMS * 1000f),
-                Mathf.RoundToInt(def.accelerationForwardMS2 * 1000f),
-                Mathf.RoundToInt(def.brakingMS2 * 1000f), costs.SpeedPercent(terrain, movement), type);
-        }
-
-        private static ushort SpanCm(float size) => checked((ushort)Mathf.RoundToInt(size * 100f));
     }
 }

@@ -216,8 +216,6 @@ namespace OCP
             collider.center = new Vector3(0f, size.y / 2f, 0f);
             var unit = root.AddComponent<Unit>();
             unit.def = def;
-            if (def.health > 0f)
-                unit.maxHealth = def.health;
             return root;
         }
 

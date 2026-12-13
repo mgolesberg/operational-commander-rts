@@ -1,112 +1,15 @@
 using System;
-using System.Collections.Generic;
+using Sim.Core;
 
 // Headless flat-armor checks: AoE-style integer subtraction with a
-// 1-chip floor, tanks-only frontal percentage stacking on top.
-// Same CodeDom pattern as Tools/UnitCommands. C# 5 only.
+// zero floor, tanks-only frontal percentage stacking on top.
+// Every order runs through Simulation.Step; reads go through
+// IGameplayOrderView. C# 5 only.
 namespace OCP
 {
-    internal sealed class ArmorSim
-    {
-        public MapData map;
-        public UnitTracker tracker;
-        public FlowField flow;
-        public OrderBook book;
-        public float clock;
-        public int firedTotal;
-
-        public ArmorSim(uint seed, IDirectRayResolver directRays = null)
-        {
-            map = new MapData(400, 400);
-            map.FillRect(0, 0, 399, 399, TerrainType.Open, 0);
-            int cells = (400 + 7) / 8;
-            tracker = new UnitTracker(64, 0f, 0f, 8f, cells, cells);
-            int coarse = (400 + 9) / 10;
-            flow = new FlowField(0f, 0f, 10f, coarse, coarse);
-            book = new OrderBook(64, map, tracker, flow, seed, null, directRays: directRays);
-            clock = 0f;
-            firedTotal = 0;
-        }
-
-        public void Tick(float dt)
-        {
-            clock += dt;
-            book.Tick(dt, clock);
-            firedTotal += book.FiredShots.Count;
-        }
-
-        public int SpawnShooter(float x, float z)
-        {
-            int id = tracker.Add(x, z, 1.5707963f, 0.5f);
-            var a = new SpawnArgs();
-            a.x = x;
-            a.z = z;
-            a.yaw = 1.5707963f;
-            a.side = 0;
-            a.domain = DirectFireDomain.Infantry;
-            a.hp = 10000f;
-            a.radius = 0.5f;
-            a.topY = 2f;
-            a.topSpeed = 1.67f;
-            a.rotRadS = 2.0943951f;
-            a.turnRadius = 0f;
-            a.armorMin = 0f;
-            a.armorMax = 0f;
-            a.armorDirect = 0;
-            a.armorBlast = 0;
-            SlotArgs[] slots = new SlotArgs[1];
-            var sl = new SlotArgs();
-            sl.damage = 8.33f;
-            sl.period = 2f;
-            sl.maxRange = 500f;
-            sl.sigma = DirectAim.SigmaFromAccuracy(0.6f, 300f);
-            sl.traverseHalfRad = 0.3926991f;
-            sl.traverseRadS = 2.0943951f;
-            sl.mountDirRad = 0f;
-            sl.avoidInfantry = false;
-            slots[0] = sl;
-            a.slots = slots;
-            book.Spawn(id, a);
-            return id;
-        }
-
-        // Unarmed target: never shoots back, so the shooter's stream is
-        // identical across sims with the same seed. Faced at the shooter
-        // (tracker yaw -90deg) so frontal-arc checks read frontal.
-        public int SpawnTarget(float x, float z, int directArmor, float minRed, float maxRed)
-        {
-            int id = tracker.Add(x, z, -1.5707963f, 0.5f);
-            var a = new SpawnArgs();
-            a.x = x;
-            a.z = z;
-            a.yaw = -1.5707963f;
-            a.side = 1;
-            a.domain = DirectFireDomain.Infantry;
-            a.hp = 10f;
-            a.radius = 0.5f;
-            a.topY = 2f;
-            a.topSpeed = 1.67f;
-            a.rotRadS = 2.0943951f;
-            a.turnRadius = 0f;
-            a.armorMin = minRed;
-            a.armorMax = maxRed;
-            a.armorDirect = directArmor;
-            a.armorBlast = 0;
-            a.slots = new SlotArgs[0];
-            book.Spawn(id, a);
-            book.SetHP(id, 10000f);
-            return id;
-        }
-
-        public float Loss(int id)
-        {
-            return 10000f - book.HP(id);
-        }
-    }
-
     public static class ArmorVerify
     {
-        const float Dt = 1f / 30f;
+        const float Dt = 1f / 10f;
         static int failures;
 
         public static int Run()
@@ -121,20 +24,86 @@ namespace OCP
             return failures;
         }
 
+        static SlotArgs ShooterSlot(bool useDispersion)
+        {
+            var sl = new SlotArgs();
+            sl.damage = 8330;
+            sl.period = 2f;
+            sl.maxRange = 500f;
+            sl.sigma = useDispersion ? DirectAim.SigmaFromAccuracy(0.6f, 300f) : 0f;
+            sl.traverseHalfRad = 0.3926991f;
+            sl.traverseRadS = 2.0943951f;
+            sl.mountDirRad = 0f;
+            sl.avoidInfantry = false;
+            return sl;
+        }
+
+        static int SpawnShooter(GameplaySim sim, float x, float z, bool useDispersion = true)
+        {
+            var a = new SpawnArgs();
+            a.x = x;
+            a.z = z;
+            a.yaw = 1.5707963f;
+            a.side = 0;
+            a.domain = DirectFireDomain.Infantry;
+            a.hp = 10000000;
+            a.radius = 0.5f;
+            a.topY = 2f;
+            a.topSpeed = 1.67f;
+            a.rotRadS = 2.0943951f;
+            a.turnRadius = 0f;
+            a.armorMin = 0f;
+            a.armorMax = 0f;
+            a.armorDirect = 0;
+            a.armorBlast = 0;
+            a.slots = new[] { ShooterSlot(useDispersion) };
+            return sim.Spawn(a);
+        }
+
+        // Unarmed target: never shoots back, so the shooter's stream is
+        // identical across sims with the same seed. Faced at the shooter
+        // (tracker yaw -90deg) so frontal-arc checks read frontal.
+        static int SpawnTarget(GameplaySim sim, float x, float z, int directArmor, float minRed, float maxRed)
+        {
+            var a = new SpawnArgs();
+            a.x = x;
+            a.z = z;
+            a.yaw = -1.5707963f;
+            a.side = 1;
+            a.domain = DirectFireDomain.Infantry;
+            a.hp = 10000000;
+            a.radius = 0.5f;
+            a.topY = 2f;
+            a.topSpeed = 1.67f;
+            a.rotRadS = 2.0943951f;
+            a.turnRadius = 0f;
+            a.armorMin = minRed;
+            a.armorMax = maxRed;
+            a.armorDirect = directArmor;
+            a.armorBlast = 0;
+            a.slots = new SlotArgs[0];
+            return sim.Spawn(a);
+        }
+
+        static int Loss(GameplaySim sim, int id)
+        {
+            return 10000000 - sim.View.HP(id);
+        }
+
         static void ScenarioBoxGeometry()
         {
             var shots = new[]
             {
                 new DirectShot { ox = 0.9f, oy = 4f, oz = 1.9f, dy = -1f, maxDistance = 10f,
-                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                    baseDamage = 10000, excludeIndex = -1 },
                 new DirectShot { ox = 1.1f, oy = 4f, oz = 0f, dy = -1f, maxDistance = 10f,
-                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                    baseDamage = 10000, excludeIndex = -1 },
                 new DirectShot { ox = -6f, oy = 2f, oz = 2f, dx = 1f, maxDistance = 20f,
-                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                    baseDamage = 10000, excludeIndex = -1 },
                 new DirectShot { ox = -6f, oy = 2f, oz = 2.1f, dx = 1f, maxDistance = 20f,
-                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f },
+                    baseDamage = 10000, excludeIndex = -1 },
                 new DirectShot { ox = 9f, oy = 1f, oz = -6f, dz = 1f, maxDistance = 20f,
-                    baseDamage = 10f, excludeIndex = -1, coverMultiplier = 1f }
+                    baseDamage = 10000, excludeIndex = -1 }
             };
             var bodies = new[] {
                 new CombatBody { halfWidth = 1f, halfLength = 2f, topY = 2f },
@@ -150,11 +119,12 @@ namespace OCP
                 cellStart = new int[5], cellCursor = new int[4],
                 cellEntries = new int[8], overflow = new int[2]
             };
-            LegacyDirectRayResolver.Instance.Resolve(shots, shots.Length, bodies, bodies.Length,
-                null, null, 0f, heights, null, ref grid, ref rng, hits, float.PositiveInfinity);
+            var terrain = new SimTerrainAuthority.CenteredRange();
+            DirectFire.Resolve(shots, shots.Length, bodies, bodies.Length,
+                null, null, 0f, heights, null, ref grid, ref rng, hits, float.PositiveInfinity, occlusion: terrain);
             DirectFire.BuildGrid(bodies, bodies.Length, ref grid);
             DirectFire.ResolveGrid(shots, shots.Length, bodies, bodies.Length, null, null, 0f,
-                heights, null, ref grid, ref gridRng, indexed);
+                heights, null, ref grid, ref gridRng, indexed, occlusion: terrain);
             Check("corner ray hits raised box", hits[0].bodyIndex == 0 &&
                 Math.Abs(hits[0].distance - 1f) < 0.0001f, "impact distance 1 m");
             Check("width and length are independent", hits[1].bodyIndex == -1 &&
@@ -168,8 +138,14 @@ namespace OCP
 
         static void ScenarioTerrainOcclusion()
         {
-            var map = new MapData(16, 8);
-            map.SetCell(5, 2, TerrainType.Even, 3);
+            var world = SimTerrainQueries.CreateFlatTerrainWorld(16, 8, 1234);
+            var map = new SimTerrainQueries(world, 16, 8);
+            // The ramp reaches the ray height at x=5 m.
+            var ridge = new SurfacePatch(1, FeatureKind.Berm, 0, 0,
+                SurfaceFlags.BlocksVision | SurfaceFlags.BlocksRays,
+                400, 100, 700, 400, 100, new[] { 0, 0, 0, 0, 0, 200, 300, 0, 0, 200, 300, 0, 0, 0, 0, 0 });
+            world.Step(Array.Empty<Sim.Protocol.Command>(), new[] { ridge }, out bool accepted);
+            if (!accepted) throw new InvalidOperationException("Ridge rejected.");
             var ray = new DirectShot { ox = 2.5f, oy = 2f, oz = 2.5f, dx = 1f, maxDistance = 12f };
             Check("ridge stops direct ray at its face",
                 Math.Abs(map.FirstBlocker(ray, 12f) - 2.5f) < 0.0001f, "expected 2.5 m");
@@ -200,28 +176,49 @@ namespace OCP
             Check("top grazing stays clear for both queries",
                 float.IsPositiveInfinity(map.FirstBlocker(ray, 12f)) &&
                 Vision.HasLineOfSight(map, 2.5f, 3f, 2.5f, 12.5f, 3f, 2.5f), "height exactly 3 m");
-            map.SetCell(5, 2, TerrainType.Even, 0);
+            var paint = new MapData(16, 8);
+            map = SimTerrainAuthority.Mirror(paint);
             ray.oy = 2f;
             Check("terrain edit clears the same ray",
                 float.IsPositiveInfinity(map.FirstBlocker(ray, 12f)), "ridge lowered to datum");
-            map.SetCell(2, 2, TerrainType.Even, -3);
+            paint.SetCell(2, 2, TerrainType.Even, -3);
+            map = SimTerrainAuthority.Mirror(paint);
             ray.oy = -1f;
             ray.dx = 0f;
             ray.dy = -1f;
             Check("vertical ray in depression reaches local ground",
                 Math.Abs(map.FirstBlocker(ray, 10f) - 2f) < 0.0001f, "starts below datum with 2 m clearance");
 
-            var sim = new ArmorSim(1234u);
-            sim.SpawnShooter(100.5f, 100.5f);
-            int target = sim.SpawnTarget(150.5f, 100.5f, 0, 0f, 0f);
-            sim.map.FillRect(125, 95, 125, 105, TerrainType.Even, 12);
-            Drive(sim, 10f);
-            Check("live orders fire and ridge absorbs damage",
-                sim.firedTotal == 5 && sim.Loss(target) == 0f, "seed 1234, five requested shots");
-            sim.map.FillRect(125, 95, 125, 105, TerrainType.Even, 0);
-            Drive(sim, 10f);
+            var sim = GameplaySim.Flat(400, 400, 1234u, 64);
+            SpawnShooter(sim, 100.5f, 100.5f);
+            int target = SpawnTarget(sim, 150.5f, 100.5f, 0, 0f, 0f);
+            sim.Step(100);
+            Check("live orders fire on flat ground",
+                sim.firedTotal > 0 && Loss(sim, target) > 0, "seed 1234, shots damage the target");
+            int loss = Loss(sim, target);
+            int fired = sim.firedTotal;
+            Check("ridge construction accepted", sim.Construct(RidgePatch()), "same units and order state");
+            sim.Step(100);
             Check("live orders see terrain edit without rebuilding",
-                sim.firedTotal == 10 && sim.Loss(target) > 0f, "same units and order state");
+                sim.firedTotal > fired && Loss(sim, target) == loss, "shots continue, absorbed by the ridge");
+        }
+
+        // 3 m wide, 11 m long, 12 m tall ray-blocking ridge between the
+        // shooter and the target lanes above. Edges match the flat datum so
+        // the patch stitches; construction is add-only (D-068), so the
+        // lowering half of the old check now needs a fresh world.
+        static SurfacePatch RidgePatch()
+        {
+            const int left = 12400, bottom = 9500, right = 12700, top = 10600, spacing = 100;
+            int cols = (right - left) / spacing + 1;
+            int rows = (top - bottom) / spacing + 1;
+            var heights = new int[cols * rows];
+            for (int r = 1; r < rows - 1; r++)
+                for (int c = 1; c < cols - 1; c++)
+                    heights[r * cols + c] = 1200;
+            return new SurfacePatch(1, FeatureKind.Berm, 0, 0,
+                SurfaceFlags.BlocksRays | SurfaceFlags.BlocksVision,
+                left, bottom, right, top, spacing, heights);
         }
 
         static void Check(string name, bool pass, string detail)
@@ -231,64 +228,103 @@ namespace OCP
                 failures++;
         }
 
-        static void Drive(ArmorSim sim, float seconds)
+        static void Drive(GameplaySim sim, float seconds)
         {
-            float t = 0f;
-            while (t < seconds)
-            {
-                sim.Tick(Dt);
-                t += Dt;
-            }
+            sim.Step((int)(seconds * 10f));
         }
 
         static void ScenarioFlatSubtracts()
         {
             Console.WriteLine("A: flat armor subtracts per hit");
-            ArmorSim bare = new ArmorSim(1234u);
-            bare.SpawnShooter(100.5f, 100.5f);
-            int t0 = bare.SpawnTarget(150.5f, 100.5f, 0, 0f, 0f);
+            GameplaySim bare = GameplaySim.Flat(400, 400, 1234u, 64);
+            bare.Spawn(ShooterArgs(100.5f, 100.5f, false));
+            int t0 = bare.Spawn(TargetArgs(150.5f, 100.5f, 0, 0f, 0f));
             Drive(bare, 10f);
-            ArmorSim armored = new ArmorSim(1234u);
-            armored.SpawnShooter(100.5f, 100.5f);
-            int t3 = armored.SpawnTarget(150.5f, 100.5f, 3, 0f, 0f);
+            GameplaySim armored = GameplaySim.Flat(400, 400, 1234u, 64);
+            armored.Spawn(ShooterArgs(100.5f, 100.5f, false));
+            int t3 = armored.Spawn(TargetArgs(150.5f, 100.5f, 3000, 0f, 0f));
             Drive(armored, 10f);
             Check("same shot count", bare.firedTotal == armored.firedTotal && bare.firedTotal > 0,
                 bare.firedTotal + " vs " + armored.firedTotal);
-            float saved = bare.Loss(t0) - armored.Loss(t3);
-            float expect = 3f * bare.firedTotal;
-            Check("saves 3 per shot", Math.Abs(saved - expect) < 0.05f,
-                "saved=" + saved.ToString("F2") + " expect=" + expect.ToString("F2"));
+            long saved = Loss(bare, t0) - Loss(armored, t3);
+            long expect = 3000L * bare.firedTotal;
+            Check("saves 3 per shot", Math.Abs(saved - expect) <= 50L,
+                "saved=" + saved + " expect=" + expect);
+        }
+
+        static SpawnArgs ShooterArgs(float x, float z, bool useDispersion)
+        {
+            var a = new SpawnArgs();
+            a.x = x;
+            a.z = z;
+            a.yaw = 1.5707963f;
+            a.side = 0;
+            a.domain = DirectFireDomain.Infantry;
+            a.hp = 10000000;
+            a.radius = 0.5f;
+            a.topY = 2f;
+            a.topSpeed = 1.67f;
+            a.rotRadS = 2.0943951f;
+            a.turnRadius = 0f;
+            a.armorMin = 0f;
+            a.armorMax = 0f;
+            a.armorDirect = 0;
+            a.armorBlast = 0;
+            a.slots = new[] { ShooterSlot(useDispersion) };
+            return a;
+        }
+
+        static SpawnArgs TargetArgs(float x, float z, int directArmor, float minRed, float maxRed)
+        {
+            var a = new SpawnArgs();
+            a.x = x;
+            a.z = z;
+            a.yaw = -1.5707963f;
+            a.side = 1;
+            a.domain = DirectFireDomain.Infantry;
+            a.hp = 10000000;
+            a.radius = 0.5f;
+            a.topY = 2f;
+            a.topSpeed = 1.67f;
+            a.rotRadS = 2.0943951f;
+            a.turnRadius = 0f;
+            a.armorMin = minRed;
+            a.armorMax = maxRed;
+            a.armorDirect = directArmor;
+            a.armorBlast = 0;
+            a.slots = new SlotArgs[0];
+            return a;
         }
 
         static void ScenarioChipFloor()
         {
-            Console.WriteLine("B: armor past max roll still chips 1");
-            ArmorSim sim = new ArmorSim(1234u);
-            sim.SpawnShooter(100.5f, 100.5f);
-            int t = sim.SpawnTarget(150.5f, 100.5f, 100, 0f, 0f);
+            Console.WriteLine("B: armor past max roll stops all damage");
+            GameplaySim sim = GameplaySim.Flat(400, 400, 1234u, 64);
+            sim.Spawn(ShooterArgs(100.5f, 100.5f, true));
+            int t = sim.Spawn(TargetArgs(150.5f, 100.5f, 100000, 0f, 0f));
             Drive(sim, 10f);
             Check("fired", sim.firedTotal > 0, sim.firedTotal + " shots");
-            Check("every hit chips exactly 1", Math.Abs(sim.Loss(t) - sim.firedTotal) < 0.001f,
-                "loss=" + sim.Loss(t).ToString("F2"));
+            Check("every hit deals zero", Loss(sim, t) == 0L && sim.firedTotal > 0,
+                "loss=" + Loss(sim, t));
         }
 
         static void ScenarioFrontalStacks()
         {
             Console.WriteLine("C: tank frontal rolls on top of flat, front arc only");
-            ArmorSim flat = new ArmorSim(1234u);
-            flat.SpawnShooter(100.5f, 100.5f);
-            int tf = flat.SpawnTarget(150.5f, 100.5f, 2, 0f, 0f);
+            GameplaySim flat = GameplaySim.Flat(400, 400, 1234u, 64);
+            flat.Spawn(ShooterArgs(100.5f, 100.5f, true));
+            int tf = flat.Spawn(TargetArgs(150.5f, 100.5f, 2000, 0f, 0f));
             Drive(flat, 10f);
-            ArmorSim tank = new ArmorSim(1234u);
-            tank.SpawnShooter(100.5f, 100.5f);
-            int tt = tank.SpawnTarget(150.5f, 100.5f, 2, 0.5f, 0.9f);
+            GameplaySim tank = GameplaySim.Flat(400, 400, 1234u, 64);
+            tank.Spawn(ShooterArgs(100.5f, 100.5f, true));
+            int tt = tank.Spawn(TargetArgs(150.5f, 100.5f, 2000, 0.5f, 0.9f));
             Drive(tank, 10f);
             Check("same shot count", flat.firedTotal == tank.firedTotal && flat.firedTotal > 0,
                 flat.firedTotal + " vs " + tank.firedTotal);
-            Check("frontal takes less", tank.Loss(tt) < flat.Loss(tf),
-                "tank=" + tank.Loss(tt).ToString("F2") + " flat=" + flat.Loss(tf).ToString("F2"));
-            Check("frontal still chips", tank.Loss(tt) > 0f,
-                "tank=" + tank.Loss(tt).ToString("F2"));
+            Check("frontal takes less", Loss(tank, tt) < Loss(flat, tf),
+                "tank=" + Loss(tank, tt).ToString("F2") + " flat=" + Loss(flat, tf).ToString("F2"));
+            Check("frontal can still take damage", Loss(tank, tt) > 0f,
+                "tank=" + Loss(tank, tt).ToString("F2"));
         }
     }
 }

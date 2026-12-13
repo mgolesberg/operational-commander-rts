@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: Misc warhead, pure pressure per the chart.
   maximumRangeM: 0
   effectiveRangeM: 0
-  damagePerHit: 2140
+  damagePerHit: 2140000
   secondsPerShot: 30
   avoidInfantry: 0
   mountSpot: 
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 53.5
   lethalRadiusM: 4
   casualtyRadiusM: 18
-  casualtyDamage: 5
-  maxDamage: 2140
+  casualtyDamage: 5000
+  maxDamage: 2140000
   groundBurstProfile: 3
   burstHeightM: 0
   purePressure: 1

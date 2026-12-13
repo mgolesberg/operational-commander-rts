@@ -67,6 +67,11 @@ namespace Sim.Core
                 }
             }
 
+            internal void CollectCell(int x, int y, List<uint> output)
+            {
+                if (cells.TryGetValue(Key(x, y), out var occupants)) output.AddRange(occupants);
+            }
+
             internal void Collect(BoundsCm bounds, HashSet<uint> output)
             {
                 BoundsCm area = CellBounds(bounds);
@@ -160,6 +165,17 @@ namespace Sim.Core
             if (entry.UsesLocal) local.Update(id, entry.Local, false);
             else largeObjects.Remove(id);
             return true;
+        }
+
+        internal bool HasRegionalOnly => largeObjects.Count != 0;
+
+        internal bool IsRegionalOnly(uint id) => largeObjects.Contains(id);
+
+        internal void CollectRayCell(bool useRegional, int x, int y, List<uint> output)
+        {
+            output.Clear();
+            (useRegional ? regional : local).CollectCell(x, y, output);
+
         }
 
         public void Query(BoundsCm bounds, List<uint> results)

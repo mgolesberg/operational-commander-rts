@@ -35,6 +35,27 @@ namespace Sim.Core
             if (world.BaseTerrain == null) throw new ArgumentException("A ray query requires terrain.", nameof(world));
         }
 
+        public int ObstructionCm(PointCm start, PointCm end, int limit)
+        {
+            if (limit <= 0 || !TryFirstContact(start, end, SurfaceFlags.BlocksRays, out _))
+                return 0;
+
+            // The smallest vertical lift that clears terrain is the obstruction
+            // depth rounded up to centimeters, capped at the supplied limit.
+            int low = 1, high = limit;
+            while (low < high)
+            {
+                int mid = low + (high - low) / 2;
+                var liftedStart = new PointCm(start.X, start.Y, checked(start.Z + mid));
+                var liftedEnd = new PointCm(end.X, end.Y, checked(end.Z + mid));
+                if (TryFirstContact(liftedStart, liftedEnd, SurfaceFlags.BlocksRays, out _))
+                    low = mid + 1;
+                else
+                    high = mid;
+            }
+            return low;
+        }
+
         // BigInteger keeps comparisons exact even for int32 endpoints and patch elevations.
         // Fractions are never converted to floating point in authoritative queries.
         private readonly struct Fraction : IComparable<Fraction>
@@ -76,19 +97,31 @@ namespace Sim.Core
 
         public bool TryFirstContact(PointCm start, PointCm end, SurfaceFlags mask, out TerrainContact contact)
         {
+            return TryFirstContact(start, end, mask, BigInteger.One, BigInteger.One, out contact);
+        }
+
+        internal bool TryFirstContact(PointCm start, PointCm directionPoint, SurfaceFlags mask,
+            BigInteger limitN, BigInteger limitD, out TerrainContact contact,
+            int playableWidthCm = int.MaxValue, int playableHeightCm = int.MaxValue)
+        {
             contact = default;
             if ((mask & (SurfaceFlags.BlocksMovement | SurfaceFlags.BlocksVision | SurfaceFlags.BlocksRays)) == 0)
                 return false;
-            if (Math.Min(start.Z, end.Z) >= world.MaximumTerrainElevationCm) return false;
-            var ray = new Segment(start, end);
+            var ray = new Segment(start, directionPoint);
+            int maximum = world.MaximumTerrainElevationCm;
+            if (start.Z >= maximum && ((long)start.Z - maximum) * limitD + ray.Z * limitN >= 0)
+                return false;
             var enter = new Fraction(0, 1);
-            var exit = new Fraction(1, 1);
-            if (!ClipAxis(start.X, ray.X, 0, world.WidthCm, ref enter, ref exit) ||
-                !ClipAxis(start.Y, ray.Y, 0, world.HeightCm, ref enter, ref exit))
+            var exit = new Fraction(limitN, limitD);
+            if (!ClipAxis(start.X, ray.X, 0, Math.Min(world.WidthCm, playableWidthCm), ref enter, ref exit) ||
+                !ClipAxis(start.Y, ray.Y, 0, Math.Min(world.HeightCm, playableHeightCm), ref enter, ref exit))
                 return false;
 
-            world.ReadTerrainFeatures(new BoundsCm(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y),
-                Math.Max(start.X, end.X), Math.Max(start.Y, end.Y)), features);
+            world.ReadTerrainFeatures(new BoundsCm(
+                Math.Min(start.X, CoordinateFloor(start.X, ray.X, exit)),
+                Math.Min(start.Y, CoordinateFloor(start.Y, ray.Y, exit)),
+                Math.Max(start.X, CoordinateCeiling(start.X, ray.X, exit)),
+                Math.Max(start.Y, CoordinateCeiling(start.Y, ray.Y, exit))), features);
             intervals.Clear();
             foreach (SurfacePatch patch in features)
             {
@@ -108,6 +141,20 @@ namespace Sim.Core
                 cursor = part.Exit;
             }
             return TraceLattice(ray, cursor, exit, null, out contact);
+        }
+
+        private static int CoordinateFloor(int start, long delta, Fraction time)
+        {
+            BigInteger value = start * time.D + delta * time.N;
+            BigInteger quotient = BigInteger.DivRem(value, time.D, out BigInteger remainder);
+            return (int)(remainder.Sign < 0 ? quotient - 1 : quotient);
+        }
+
+        private static int CoordinateCeiling(int start, long delta, Fraction time)
+        {
+            BigInteger value = start * time.D + delta * time.N;
+            BigInteger quotient = BigInteger.DivRem(value, time.D, out BigInteger remainder);
+            return (int)(remainder.Sign > 0 ? quotient + 1 : quotient);
         }
 
         private static int CompareIntervals(PatchInterval a, PatchInterval b)

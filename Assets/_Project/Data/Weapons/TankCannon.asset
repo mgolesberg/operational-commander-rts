@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: Tank Cannon
   flavorText: Hits more than you'd think against tank sized targets
   maximumRangeM: 4000
-  damagePerHit: 132
+  damagePerHit: 132000
   secondsPerShot: 8
   avoidInfantry: 1
   accuracy1m2At500M: 0.5

@@ -1,0 +1,1060 @@
+using System;
+using System.Collections.Generic;
+using OCP;
+
+namespace Sim.Core
+{
+    public sealed partial class Simulation
+    {
+        public partial class GameplayUnits
+        {
+            public const int MaxSlots = 3;
+            public const float ArrivalM = 2f;
+            public const float RiderSizeM = 1f;
+            public const float DestroyedHullExitDamageFraction = 0.25f;
+            public const float AimEpsilonRad = 0.035f; // ~2deg turret-on-target gate
+            public const float FaceEpsilonRad = 0.09f; // ~5deg aligned-enough-to-hold
+            public const float ResumeMargin = 1.1f; // attack-move hysteresis
+            public const float ChaseHoldFraction = 0.9f;
+            public const float CreepFraction = 0.2f; // held vehicles creep to turn
+            public const float KneelStillS = 2f; // Take Cover: stationary time
+            public const float KneelHeightM = 1f; // Take Cover: kneeling height
+            public const float StoodSlowS = 1f; // half pace after standing
+            public const float SprintDurS = 5f; // Sprint: faster, cannot fire
+            public const float SprintCooldownS = 60f; // Sprint: once per this
+            public const float SprintMemoryS = 5f; // Sprint: "under fire" window
+            public const float DmgMidFrac = 0.5f; // damaged: debuffs start
+            public const float DmgCritFrac = 0.25f; // critical: debuffs + roll
+            public const float OnFireKillS = 180f; // On fire: kills in ~3min
+
+            internal readonly int maxUnits;
+            internal readonly ITerrainQueries terrain;
+            readonly IShotOcclusion shotOcclusion;
+            internal readonly IUnitPositionRegistry tracker;
+            readonly GameplayPositionRegistry nativePositions;
+            readonly GameplayNavigation navigation;
+            internal void InvalidateMovementTerrain() => navigation.Invalidate();
+            readonly ObservedFn observed;
+            readonly GameplayOrderState orderState;
+            readonly GameplayPhaseState phase;
+            OrderState[] orders { get { return orderState.Active; } }
+            Queue<OrderState>[] queued { get { return orderState.Queues; } }
+            internal readonly bool[] spawned;
+            internal int[][] passengers { get { return orderState.Passengers; } }
+            internal int[] internalSpots { get { return orderState.InternalSpots; } }
+            internal int[] carrier { get { return orderState.Carrier; } }
+            internal int[] seat { get { return orderState.Seat; } }
+            // Hit points in milli-HP (1 hp = 1000), matching SimDamage and
+            // FinishShotMhp. Integer from here down; views convert back.
+            internal readonly int[] hp;
+            internal readonly int[] maxHp;
+            internal readonly float[] radius;
+            internal readonly long[] hitboxHalfWidthMm;
+            internal readonly long[] hitboxHalfLengthMm;
+            internal readonly long[] heightUm;
+            readonly float[] indirectRange;
+            readonly float[] topSpeed;
+            readonly float[] reverseSpeed;
+            readonly float[] reverseMoveDistance;
+            readonly float[] rotRad;
+            readonly float[] turnRadius;
+            readonly LocomotionClass[] locomotion;
+            readonly TerrainSpeedTable terrainSpeeds;
+            internal readonly float[] groundY;
+            readonly int[] side;
+            readonly DirectFireDomain[] domain;
+            internal readonly bool[] hasArmor;
+            internal readonly long[] armorMinQ;
+            internal readonly long[] armorMaxQ;
+            internal readonly int[] armorDirect;
+            internal readonly int[] armorBlast;
+            readonly GameplayCombatMemory combatMemory;
+            readonly int[] dmg; // milli-HP per hit
+            readonly DirectMount[] directMounts;
+            readonly long[] movementFractionQ;
+            readonly int[] speedMmPerSec;
+            readonly float[] forwardAcceleration;
+            readonly float[] reverseAcceleration;
+            readonly float[] braking;
+            readonly int[] slotWeaponIds;
+            internal readonly int[] resistedWeaponIds;
+            internal readonly int[] damageReductions; // milli-HP subtracted per resisted hit
+            readonly bool[] avoidInf;
+            readonly int[] queryBuf;
+            readonly bool[] kneeling;
+            readonly float[] lastX;
+            readonly float[] lastZ;
+            readonly float[] lastMovedAt;
+            readonly float[] stoodAt;
+            readonly float[] sprintUntil;
+            readonly float[] sprintReadyAt;
+            internal readonly float[] lastDamageAt;
+            internal readonly bool[] onFire;
+            internal readonly bool[] brokenSlot1;
+            internal readonly bool[] lucky;
+            internal readonly bool[] critRolled;
+
+            // Gameplay units only exist inside a Simulation: the world allocates
+            // order state and drives every order through Simulation.Step.
+            // The old direct-construction path (unbound map plus tracker and
+            // variable-dt Tick) is deleted; harnesses use GameplaySim.
+            internal GameplayUnits(GameplayOrderState orderState, GameplayPhaseState phase, GameplayCombatMemory combatMemory,
+                ITerrainQueries map, IUnitPositionRegistry tracker,
+                uint seed, ObservedFn observed, TerrainSpeedTable terrainSpeeds = null,
+                IShotOcclusion shotOcclusion = null, ITerrainQueries terrain = null)
+            {
+                this.orderState = orderState;
+                this.phase = phase;
+                this.combatMemory = combatMemory;
+                int maxUnits = orderState.Active.Length;
+                this.maxUnits = maxUnits;
+                this.terrain = terrain ?? map;
+                this.shotOcclusion = shotOcclusion ?? this.terrain as IShotOcclusion;
+                InitializeFire(seed);
+                this.tracker = tracker;
+                nativePositions = tracker as GameplayPositionRegistry;
+                this.observed = observed;
+                this.terrainSpeeds = terrainSpeeds;
+                spawned = new bool[maxUnits];
+                hp = new int[maxUnits];
+                maxHp = new int[maxUnits];
+                radius = new float[maxUnits];
+                hitboxHalfWidthMm = new long[maxUnits];
+                hitboxHalfLengthMm = new long[maxUnits];
+                heightUm = new long[maxUnits];
+                indirectRange = new float[maxUnits];
+                topSpeed = new float[maxUnits];
+                reverseSpeed = new float[maxUnits];
+                reverseMoveDistance = new float[maxUnits];
+                rotRad = new float[maxUnits];
+                turnRadius = new float[maxUnits];
+                locomotion = new LocomotionClass[maxUnits];
+                groundY = nativePositions == null ? new float[maxUnits] : null;
+                side = new int[maxUnits];
+                domain = new DirectFireDomain[maxUnits];
+                hasArmor = new bool[maxUnits];
+                armorMinQ = new long[maxUnits];
+                armorMaxQ = new long[maxUnits];
+                armorDirect = new int[maxUnits];
+                armorBlast = new int[maxUnits];
+                dmg = new int[maxUnits * MaxSlots];
+                directMounts = new DirectMount[maxUnits * MaxSlots];
+                movementFractionQ = new long[maxUnits];
+                speedMmPerSec = new int[maxUnits];
+                forwardAcceleration = new float[maxUnits];
+                reverseAcceleration = new float[maxUnits];
+                braking = new float[maxUnits];
+                slotWeaponIds = new int[maxUnits * MaxSlots];
+                resistedWeaponIds = new int[maxUnits];
+                damageReductions = new int[maxUnits];
+                avoidInf = new bool[maxUnits * MaxSlots];
+                queryBuf = new int[maxUnits];
+                navigation = new GameplayNavigation(this.terrain);
+                kneeling = new bool[maxUnits];
+                lastX = new float[maxUnits];
+                lastZ = new float[maxUnits];
+                lastMovedAt = new float[maxUnits];
+                stoodAt = new float[maxUnits];
+                sprintUntil = new float[maxUnits];
+                sprintReadyAt = new float[maxUnits];
+                lastDamageAt = new float[maxUnits];
+                onFire = new bool[maxUnits];
+                brokenSlot1 = new bool[maxUnits];
+                lucky = new bool[maxUnits];
+                critRolled = new bool[maxUnits];
+            }
+
+            internal void Spawn(int id, SpawnArgs a)
+            {
+                indirectRange[id] = a.indirectRange;
+                carrier[id] = 0;
+                internalSpots[id] = Math.Max(0, a.internalSpots);
+                var capacity = internalSpots[id] + Math.Max(0, a.externalSpots);
+                passengers[id] = a.domain == DirectFireDomain.Vehicle && capacity > 0 ? new int[capacity] : null;
+                spawned[id] = true;
+                OrderState st;
+                st.order = UnitOrder.Idle;
+                st.destX = a.x;
+                st.destZ = a.z;
+                st.targetId = -1;
+                st.attackX = a.x;
+                st.attackZ = a.z;
+                st.holding = false;
+                orders[id] = st;
+                queued[id].Clear();
+                hp[id] = maxHp[id] = Math.Max(0, a.hp);
+                radius[id] = a.radius;
+                hitboxHalfWidthMm[id] = MmRound(a.hitboxWidth > 0f ? a.hitboxWidth * 0.5f : radius[id]);
+                hitboxHalfLengthMm[id] = MmRound(a.hitboxLength > 0f ? a.hitboxLength * 0.5f : radius[id]);
+                heightUm[id] = UmRound(a.topY);
+                topSpeed[id] = a.topSpeed;
+                rotRad[id] = a.rotRadS;
+                turnRadius[id] = a.turnRadius;
+                reverseSpeed[id] = a.reverseSpeed;
+                speedMmPerSec[id] = 0;
+                forwardAcceleration[id] = a.forwardAcceleration;
+                reverseAcceleration[id] = a.reverseAcceleration;
+                braking[id] = a.braking;
+                reverseMoveDistance[id] = a.reverseMoveDistance;
+                SetBaseY(id, terrain.HeightAt((int)a.x, (int)a.z));
+                side[id] = a.side;
+                domain[id] = a.domain;
+                locomotion[id] = a.locomotion;
+                if (locomotion[id] == LocomotionClass.Unspecified && a.domain == DirectFireDomain.Infantry)
+                    locomotion[id] = LocomotionClass.Leg;
+                hasArmor[id] = a.armorMin > 0f || a.armorMax > 0f;
+                armorMinQ[id] = Q30(a.armorMin);
+                resistedWeaponIds[id] = a.resistedWeaponId;
+                damageReductions[id] = Math.Max(0, a.damageReduction);
+                armorMaxQ[id] = Q30(a.armorMax);
+                armorDirect[id] = a.armorDirect;
+                armorBlast[id] = a.armorBlast;
+                combatMemory.ResetUnit(id, a.domain);
+                for (var s = 0; s < MaxSlots; s++)
+                {
+                    var i = id * MaxSlots + s;
+                    if (a.slots != null && s < a.slots.Length)
+                    {
+                        var sl = a.slots[s];
+                        dmg[i] = sl.damage;
+                        directMounts[i] = new DirectMount(sl, Angle(a.yaw));
+                        slotWeaponIds[i] = sl.weaponId;
+                        avoidInf[i] = sl.avoidInfantry;
+                    }
+                    else
+                    {
+                        dmg[i] = 0;
+                        directMounts[i] = new DirectMount(default, Angle(a.yaw));
+                        slotWeaponIds[i] = 0;
+                        avoidInf[i] = false;
+                    }
+                }
+                kneeling[id] = false;
+                lastX[id] = a.x;
+                lastZ[id] = a.z;
+                lastMovedAt[id] = 0f;
+                stoodAt[id] = -StoodSlowS - 1f;
+                sprintUntil[id] = 0f;
+                sprintReadyAt[id] = 0f;
+                lastDamageAt[id] = -SprintMemoryS - 1f;
+                onFire[id] = false;
+                brokenSlot1[id] = false;
+                lucky[id] = false;
+                critRolled[id] = false;
+            }
+
+            public int HP(int id)
+            {
+                return hp[id];
+            }
+
+            // Spawn-time HP only, via Simulation.SpawnGameplayUnit: sets current
+            // HP directly, bypassing damage. maxHp is untouched.
+            internal void SetHP(int id, int valueMhp)
+            {
+                hp[id] = Math.Max(0, valueMhp);
+            }
+
+            public int MaxHP(int id)
+            {
+                return maxHp[id];
+            }
+
+            internal void ApplyExplosionDamage(int id, int damageMhp, float now)
+            {
+                if (damageMhp <= 0 || !IsAlive(id) || IsInside(id))
+                    return;
+                ApplyDamage(id, damageMhp, now);
+            }
+
+            void ApplyDamage(int id, int damageMhp, float now)
+            {
+                if (!IsAlive(id))
+                    return;
+                var remaining = hp[id] - damageMhp;
+                hp[id] = Math.Max(0, remaining);
+                lastDamageAt[id] = now;
+                if (remaining <= 0)
+                    OnKilled(id, -remaining);
+            }
+
+            public bool IsAlive(int id)
+            {
+                return id >= 0 && id < maxUnits && spawned[id] && hp[id] > 0;
+            }
+
+            public bool IsRiding(int id)
+            {
+                return carrier[id] != 0;
+            }
+
+            public bool IsExteriorRider(int id)
+            {
+                return IsRiding(id) && !IsInside(id);
+            }
+
+            public bool IsInside(int id)
+            {
+                return IsRiding(id) && seat[id] < internalSpots[carrier[id] - 1];
+            }
+
+            public bool HasTransportSeats(int id)
+            {
+                return IsAlive(id) && passengers[id] != null;
+            }
+
+            public bool CanBoard(int id, int vehicle)
+            {
+                return IsAlive(id) && IsAlive(vehicle) && !IsRiding(id)
+                    && domain[id] == DirectFireDomain.Infantry && side[id] == side[vehicle]
+                    && passengers[vehicle] != null;
+            }
+
+            internal bool SetBoard(int id, int vehicle, bool queue = false)
+            {
+                if (!CanBoard(id, vehicle))
+                    return false;
+                orderState.SetBoard(id, vehicle, queue);
+                return true;
+            }
+
+            internal void BoardAct(int id, ref TrackedUnit u, int vehicle, float dt, float now)
+            {
+                TrackedUnit hull;
+                if (!CanBoard(id, vehicle) || !tracker.TryGet(vehicle, out hull))
+                {
+                    FinishOrder(id);
+                    return;
+                }
+                var seats = passengers[vehicle];
+                var index = Array.IndexOf(seats, 0);
+                if (index < 0)
+                {
+                    FinishOrder(id);
+                    return;
+                }
+                var dx = hull.x - u.x;
+                var dz = hull.z - u.z;
+                var reach = radius[vehicle] + radius[id] + ArrivalM;
+                if (dx * dx + dz * dz > reach * reach)
+                {
+                    Steer(id, ref u, hull.x, hull.z, dt, now, stoppingRadius: reach);
+                    return;
+                }
+                seats[index] = id + 1;
+                carrier[id] = vehicle + 1;
+                seat[id] = index;
+                speedMmPerSec[id] = 0;
+                SetOrder(id, UnitOrder.HoldFire);
+            }
+
+            internal bool Unload(int vehicle)
+            {
+                return IsAlive(vehicle) && UnloadPassengers(vehicle, false);
+            }
+
+            internal bool UnloadPassengers(int vehicle, bool destroyed, float now = 0f)
+            {
+                Action<int> onDestroyedExit = null;
+                if (destroyed)
+                    onDestroyedExit = id => ApplyDamage(id, (int)(maxHp[id] * (double)DestroyedHullExitDamageFraction + 0.5), now);
+                return orderState.UnloadPassengers(vehicle, tracker, IsAlive, RadiusOf, PlaceRider, onDestroyedExit);
+            }
+
+            internal float RadiusOf(int id)
+            {
+                return radius[id];
+            }
+
+            internal bool IsGameplayInfantry(int id) => domain[id] == DirectFireDomain.Infantry;
+
+            internal void PlaceRider(int id, float x, float z, float yaw, float y)
+            {
+                tracker.Place(id, x, z, yaw);
+                SetBaseY(id, y);
+                kneeling[id] = false;
+            }
+
+            public UnitOrder GetOrder(int id)
+            {
+                return orders[id].order;
+            }
+
+            // Views only: full copy of the current order (dest, target,
+            // attack point) for overlays. Sim logic never reads this.
+            public OrderState GetOrderState(int id)
+            {
+                return orders[id];
+            }
+
+            public bool TryGetIndirectFireOrder(int id, out float x, out float z, out int target)
+            {
+                var order = orders[id];
+                x = order.attackX;
+                z = order.attackZ;
+                target = order.order == UnitOrder.Chase ? order.targetId : -1;
+                return order.order == UnitOrder.AttackGround || target >= 0;
+            }
+
+            public int CopyQueue(int id, OrderState[] buffer)
+            {
+                return orderState.CopyQueue(id, buffer);
+            }
+
+            public List<FiredShot> FiredShots
+            {
+                get { return phase.fired; }
+            }
+
+            // Order mutation is Simulation-only: Unity and harnesses issue orders
+            // as Commands through Simulation.Step, never by direct call.
+            internal void SetIdle(int id)
+            {
+                SetOrder(id, UnitOrder.Idle);
+            }
+
+            internal void Stop(int id)
+            {
+                SetOrder(id, UnitOrder.Idle);
+            }
+
+            internal void SetHoldFire(int id)
+            {
+                SetOrder(id, UnitOrder.HoldFire);
+            }
+
+            internal void SetHide(int id)
+            {
+                orderState.SetHide(id, tracker);
+            }
+
+            internal void SetMove(int id, float x, float z)
+            {
+                SetPointOrder(id, UnitOrder.Move, x, z);
+            }
+
+            internal void SetPriorityMove(int id, float x, float z)
+            {
+                SetPointOrder(id, UnitOrder.PriorityMove, x, z);
+            }
+
+            internal void SetAttackMove(int id, float x, float z)
+            {
+                SetPointOrder(id, UnitOrder.AttackMove, x, z);
+            }
+
+            internal void SetAttackGround(int id, float x, float z)
+            {
+                orderState.SetAttackGround(id, x, z);
+            }
+            internal void SetChase(int id, int targetId)
+            {
+                orderState.SetChase(id, targetId);
+            }
+            void SetOrder(int id, UnitOrder order)
+            {
+                orderState.SetOrder(id, order);
+            }
+            void FinishOrder(int id)
+            {
+                orderState.FinishOrder(id);
+            }
+
+            internal bool IsOnSide(int id, int player)
+            {
+                return side[id] == player;
+            }
+
+            void SetPointOrder(int id, UnitOrder order, float x, float z)
+            {
+                orderState.SetPointOrder(id, order, x, z);
+            }
+
+            internal void QueuePointOrder(int id, UnitOrder order, float x, float z)
+            {
+                orderState.QueuePointOrder(id, order, x, z);
+            }
+
+            internal void QueueAttackGround(int id, float x, float z)
+            {
+                orderState.QueueAttackGround(id, x, z);
+            }
+            internal void QueueChase(int id, int targetId)
+            {
+                orderState.QueueChase(id, targetId);
+            }
+
+            public int QueuedCount(int id)
+            {
+                return queued[id].Count;
+            }
+
+            internal void ApplyDirectDamage(int id, int damageMhp, float now)
+            {
+                if (damageMhp > 0)
+                    ApplyDamage(id, damageMhp, now);
+            }
+
+            // Fresh kill: vehicles may leave a wreck. P(hull) scales with
+            // victim size (tanks often, buggies rarely) and falls to zero at
+            // 100% overkill (excess == maxHp). Exact kills keep a small
+            // nothing-left chance. The hull is just raised ground.
+            internal void OnKilled(int id, int excessMhp)
+            {
+                if (domain[id] == DirectFireDomain.Infantry)
+                    return;
+                long remaining = SimFixed.RatioQ30(maxHp[id] - Math.Clamp(excessMhp, 0, maxHp[id]), maxHp[id]);
+                long size = Math.Clamp(SimFixed.RatioQ30(maxHp[id], 250000),
+                    SimFixed.OneQ30 / 10, SimFixed.OneQ30 * 4 / 5);
+                TrackedUnit u;
+                if (!tracker.TryGet(id, out u))
+                    return;
+                if (simRng.NextQ30() < size * remaining / SimFixed.OneQ30)
+                    terrain.AddHull(u.x, u.z, radius[id]);
+            }
+
+            // Critical roll on dropping below 25%: on fire / smoking (empty:
+            // no signatures yet) / weapon spot 1 broken / blind / mute (both
+            // skipped: those systems don't exist) / lucky (immune, persists).
+            internal void RollCritical(int id)
+            {
+                long roll = simRng.NextQ30() * 6 / SimFixed.OneQ30;
+                if (roll == 0)
+                    onFire[id] = true;
+                else if (roll == 2)
+                    brokenSlot1[id] = true;
+                else if (roll == 5)
+                    lucky[id] = true;
+            }
+
+            void LogShot(GameplayShot shot, long distanceMm)
+            {
+                FiredShot f;
+                var s = shot.ToLegacyRay();
+                f.ox = s.ox;
+                f.oy = s.oy;
+                f.oz = s.oz;
+                f.dx = s.dx;
+                f.dy = s.dy;
+                f.dz = s.dz;
+                f.dist = distanceMm / 1000f;
+                f.damage = shot.Damage;
+                f.domain = shot.Domain;
+                f.weaponId = shot.WeaponId;
+                phase.fired.Add(f);
+            }
+
+            internal void Act(int id, ref TrackedUnit u, float dt, float now)
+            {
+                movementFractionQ[id] = 0;
+                var g = terrain.HeightAt((int)u.x, (int)u.z);
+                if (locomotion[id] == LocomotionClass.Leg)
+                {
+                    // Trench Rat: infantry climb at most 1 m/s vertically.
+                    // Idle or holding fire in a trench: sit a block up (legs
+                    // in, head out). Idle fires from there; HoldFire just watches.
+                    var target = (float)g;
+                    if (orders[id].order == UnitOrder.Idle || orders[id].order == UnitOrder.HoldFire)
+                    {
+                        var rim = RimHeight(u.x, u.z);
+                        if (rim - g >= 2)
+                            target = rim - 1;
+                    }
+                    var baseY = BaseY(id);
+                    var dy = target - baseY;
+                    var step = dt;
+                    if (dy > step)
+                        dy = step;
+                    else if (dy < -step)
+                        dy = -step;
+                    SetBaseY(id, baseY + dy);
+                }
+                else
+                {
+                    SetBaseY(id, g);
+                }
+                combatMemory.NoteGround(id, g * 100, phase.nowUs);
+                TrackStance(id, ref u, now);
+                MaybeSprint(id, now);
+                tracker.Stop(id);
+                orderState.AdvanceOrder(this, id, ref u, dt, now);
+            }
+
+            internal void IdleAct(int id, ref TrackedUnit u, float dt, float now)
+            {
+                Decelerate(id, ref u, dt);
+                var target = Acquire(id, u.x, u.z, 0, now);
+                if (target >= 0)
+                    FaceTarget(id, ref u, target, dt);
+                FireAll(id, ref u, dt, now);
+            }
+
+            internal void HoldFireAct(int id, ref TrackedUnit u, float dt, float now)
+            {
+                Decelerate(id, ref u, dt);
+                var target = Acquire(id, u.x, u.z, 0, now);
+                if (target >= 0)
+                    FaceTarget(id, ref u, target, dt);
+            }
+
+            internal void AttackMoveAct(int id, ref TrackedUnit u, float dt, float now)
+            {
+                var st = orders[id];
+                var maxRange = MaxRangeOf(id);
+                if (st.holding)
+                {
+                    if (!AnyEnemyInRange(id, u.x, u.z, maxRange * ResumeMargin))
+                    {
+                        st.holding = false;
+                        orders[id] = st;
+                    }
+                    else
+                    {
+                        Decelerate(id, ref u, dt);
+                        var target = Acquire(id, u.x, u.z, 0, now);
+                        if (target >= 0)
+                            FaceTarget(id, ref u, target, dt);
+                        FireAll(id, ref u, dt, now);
+                        return;
+                    }
+                }
+                if (!st.holding)
+                {
+                    if (AnyEnemyInRange(id, u.x, u.z, maxRange))
+                    {
+                        st.holding = true;
+                        orders[id] = st;
+                        Decelerate(id, ref u, dt);
+                        var target = Acquire(id, u.x, u.z, 0, now);
+                        if (target >= 0)
+                            FaceTarget(id, ref u, target, dt);
+                        FireAll(id, ref u, dt, now);
+                        return;
+                    }
+                    Travel(id, ref u, st.destX, st.destZ, dt, now);
+                }
+            }
+
+            internal void ChaseAct(int id, ref TrackedUnit u, float dt, float now)
+            {
+                var st = orders[id];
+                var tid = st.targetId;
+                TrackedUnit t;
+                if (tid < 0 || !IsAlive(tid) || IsInside(tid) || !tracker.TryGet(tid, out t))
+                {
+                    Decelerate(id, ref u, dt);
+                    FinishOrder(id);
+                    return;
+                }
+                var dx = t.x - u.x;
+                var dz = t.z - u.z;
+                var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0) * ChaseHoldFraction);
+                if (dx * dx + dz * dz > holdAt * holdAt)
+                    Steer(id, ref u, t.x, t.z, dt, now, stoppingRadius: holdAt);
+                else
+                {
+                    Decelerate(id, ref u, dt);
+                    FaceTarget(id, ref u, tid, dt);
+                }
+                if (indirectRange[id] <= 0f)
+                    FireAt(id, ref u, tid, dt, now);
+            }
+
+            internal void AttackGroundAct(int id, ref TrackedUnit u, float dt, float now)
+            {
+                var st = orders[id];
+                var dx = st.attackX - u.x;
+                var dz = st.attackZ - u.z;
+                var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0));
+                if (dx * dx + dz * dz > holdAt * holdAt)
+                {
+                    Steer(id, ref u, st.attackX, st.attackZ, dt, now, stoppingRadius: holdAt);
+                    return;
+                }
+                Decelerate(id, ref u, dt);
+                FacePoint(id, ref u, st.attackX, st.attackZ, dt);
+                if (indirectRange[id] <= 0f)
+                    FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
+            }
+
+            // Take Cover: infantry kneel after 2s stationary, except against a
+            // trench lip (2-4m step) where they stand to observe/fire over it.
+            // Next to a 1m rise they kneel only in Hide; otherwise they stand
+            // for observability. Any displacement stands them back up.
+            void TrackStance(int id, ref TrackedUnit u, float now)
+            {
+                if (locomotion[id] != LocomotionClass.Leg)
+                    return;
+                if (u.x != lastX[id] || u.z != lastZ[id])
+                {
+                    lastX[id] = u.x;
+                    lastZ[id] = u.z;
+                    lastMovedAt[id] = now;
+                    if (kneeling[id])
+                    {
+                        kneeling[id] = false;
+                        stoodAt[id] = now;
+                    }
+                    return;
+                }
+                if (now - lastMovedAt[id] < KneelStillS)
+                    return;
+                float lip;
+                float rise;
+                LipSurvey(u.x, u.z, out lip, out rise);
+                if (lip >= 2f && lip < 5f)
+                {
+                    Stand(id, now);
+                    return;
+                }
+                if (rise >= 1f && rise < 2f)
+                {
+                    if (orders[id].order == UnitOrder.Hide)
+                        kneeling[id] = true;
+                    else
+                        Stand(id, now);
+                    return;
+                }
+                kneeling[id] = true;
+            }
+
+            void Stand(int id, float now)
+            {
+                if (kneeling[id])
+                {
+                    kneeling[id] = false;
+                    stoodAt[id] = now;
+                }
+            }
+
+            // Hide seeks the nearest trench bottom this far, one scan per order.
+            public const float HideSeekM = 20f;
+
+            // Highest terrain in a 5x5 window: the local rim for sit tests.
+            int RimHeight(float x, float z)
+            {
+                var ix = (int)x;
+                var iz = (int)z;
+                var rim = terrain.HeightAt(ix, iz);
+                for (var dz = -2; dz <= 2; dz++)
+                {
+                    for (var dx = -2; dx <= 2; dx++)
+                    {
+                        var h = terrain.HeightAt(ix + dx, iz + dz);
+                        if (h > rim)
+                            rim = h;
+                    }
+                }
+                return rim;
+            }
+
+            // Hide holds once the cached trench depth is reached.
+            internal void HideAct(int id, ref TrackedUnit u, float dt, float now)
+            {
+                if (locomotion[id] != LocomotionClass.Leg)
+                {
+                    Decelerate(id, ref u, dt);
+                    return;
+                }
+                var st = orders[id];
+                // Deep enough anywhere counts: a 1m stop radius strands units
+                // on the ramp next to a 1m-wide floor, so depth rules and
+                // only exact arrival backs it up.
+                if (terrain.HeightAt((int)u.x, (int)u.z) <= terrain.HeightAt((int)st.destX, (int)st.destZ))
+                {
+                    Decelerate(id, ref u, dt);
+                    return;
+                }
+                var dx = st.destX - u.x;
+                var dz = st.destZ - u.z;
+                if (dx * dx + dz * dz <= 0.09f)
+                {
+                    Decelerate(id, ref u, dt);
+                    return;
+                }
+                Steer(id, ref u, st.destX, st.destZ, dt, now, stoppingRadius: 0.3f);
+            }
+
+            // Logical base height (terrain for vehicles; eased + sit offset
+            // for infantry). Views sync to this, not to raw terrain.
+            public float BaseY(int id)
+            {
+                return nativePositions != null ? nativePositions.BaseY(id) : groundY[id];
+            }
+
+            void SetBaseY(int id, float height)
+            {
+                if (nativePositions != null)
+                    nativePositions.SetBaseY(id, height);
+                else
+                    groundY[id] = height;
+            }
+
+            // Sprint: under fire (damaged within 5s) while closing on a
+            // displacement order. Double speed, cannot fire, 5s, 60s cooldown.
+            void MaybeSprint(int id, float now)
+            {
+                if (locomotion[id] != LocomotionClass.Leg)
+                    return;
+                if (now < sprintUntil[id])
+                    return; // already sprinting
+                if (now < sprintReadyAt[id])
+                    return;
+                if (now - lastDamageAt[id] > SprintMemoryS)
+                    return;
+                var order = orders[id].order;
+                if (order != UnitOrder.Move && order != UnitOrder.PriorityMove
+                    && order != UnitOrder.AttackMove && order != UnitOrder.Chase)
+                    return;
+                sprintUntil[id] = now + SprintDurS;
+                sprintReadyAt[id] = now + SprintCooldownS;
+            }
+
+            bool Sprinting(int id, float now)
+            {
+                return locomotion[id] == LocomotionClass.Leg && now < sprintUntil[id];
+            }
+
+            float TerrainSpeedFactor(int id, float x, float z)
+            {
+                var profile = terrain.SpeedProfileAt((int)x, (int)z);
+                if (profile == MapData.ImpassableProfile || profile == MapData.DeepWaterProfile)
+                    return 0f;
+                return terrainSpeeds != null ? terrainSpeeds.Multiplier(profile, locomotion[id]) : 1f;
+            }
+
+            float EffSpeed(int id, float now, float terrainFactor)
+            {
+                var speed = topSpeed[id] * DmgSpeedMult(id);
+                var order = orders[id].order;
+                if ((order == UnitOrder.PriorityMove || order == UnitOrder.Chase) && !Sprinting(id, now))
+                {
+                    var reduction = 0f;
+                    for (var slot = 0; slot < MaxSlots; slot++)
+                    {
+                        var i = id * MaxSlots + slot;
+                        if (phase.nowUs < directMounts[i].NextFireUs && SlotLive(id, slot))
+                            reduction = Math.Max(reduction, directMounts[i].SpeedReductionQ / (float)SimFixed.OneQ30);
+                    }
+                    speed = Math.Max(0f, speed - reduction);
+                }
+                if (locomotion[id] == LocomotionClass.Leg)
+                {
+                    if (Sprinting(id, now))
+                        speed *= 2f;
+                    // No acceleration model: half pace for 1s after standing.
+                    if (now - stoodAt[id] < StoodSlowS)
+                        speed *= 0.5f;
+                }
+                return speed * terrainFactor;
+            }
+
+            internal float HpFrac(int id)
+            {
+                if (maxHp[id] <= 0)
+                    return 1f;
+                return (float)hp[id] / maxHp[id];
+            }
+
+            // Damaged: below 50% speed x0.75 and sigma x1.25; below 25%
+            // speed x0.5 and sigma x1.5. Lucky units ignore all of it.
+            float DmgSpeedMult(int id)
+            {
+                if (lucky[id])
+                    return 1f;
+                var f = HpFrac(id);
+                if (f < DmgCritFrac)
+                    return 0.5f;
+                if (f < DmgMidFrac)
+                    return 0.75f;
+                return 1f;
+            }
+
+            int DmgSigmaPercent(int id)
+            {
+                if (lucky[id]) return 100;
+                if (4L * hp[id] < maxHp[id]) return 150;
+                return 2L * hp[id] < maxHp[id] ? 125 : 100;
+            }
+
+            internal long EffTopUm(int id) => IsExteriorRider(id) || kneeling[id] ? 1000000L : heightUm[id];
+
+            public bool IsKneeling(int id)
+            {
+                return IsExteriorRider(id) || kneeling[id];
+            }
+
+            // Lip survey: largest surface-normal-projected step and largest
+            // signed rise to the 4 neighbors. Each direction takes its slope
+            // reference from the two cells BEHIND (opposite side), so the
+            // tested edge never tilts its own reference: on flat ground this
+            // reduces to raw height differences, while a steady slope
+            // projects near zero. Infantry call 2-4m steps trenches ("lips"
+            // here since small ones are just lips).
+            void LipSurvey(float x, float z, out float lip, out float rise)
+            {
+                var ix = (int)x;
+                var iz = (int)z;
+                lip = 0f;
+                rise = 0f;
+                SurveyDir(ix, iz, 1, 0, ref lip, ref rise);
+                SurveyDir(ix, iz, -1, 0, ref lip, ref rise);
+                SurveyDir(ix, iz, 0, 1, ref lip, ref rise);
+                SurveyDir(ix, iz, 0, -1, ref lip, ref rise);
+            }
+
+            void SurveyDir(int ix, int iz, int dx, int dz, ref float lip, ref float rise)
+            {
+                var h = terrain.HeightAt(ix, iz);
+                var dh = terrain.HeightAt(ix + dx, iz + dz) - h;
+                var g = (h - terrain.HeightAt(ix - 2 * dx, iz - 2 * dz)) * 0.5f;
+                var s = (dh - g) / MathF.Sqrt(g * g + 1f);
+                var a = s < 0f ? -s : s;
+                if (a > lip)
+                    lip = a;
+                if (s > rise)
+                    rise = s;
+            }
+
+            void FaceTarget(int id, ref TrackedUnit u, int target, float dt)
+            {
+                TrackedUnit t;
+                if (!tracker.TryGet(target, out t))
+                    return;
+                FaceBearing(id, ref u, MathF.Atan2(t.x - u.x, t.z - u.z), dt);
+            }
+
+            void FacePoint(int id, ref TrackedUnit u, float px, float pz, float dt)
+            {
+                FaceBearing(id, ref u, MathF.Atan2(px - u.x, pz - u.z), dt);
+            }
+
+            void FaceBearing(int id, ref TrackedUnit u, float desired, float dt)
+            {
+                var remaining = TurnToward(ref u.yaw, desired, rotRad[id] * dt);
+                if (remaining > FaceEpsilonRad && turnRadius[id] > 0f && movementFractionQ[id] == 0)
+                {
+                    float creep = topSpeed[id] * TerrainSpeedFactor(id, u.x, u.z) * CreepFraction;
+                    AdvanceAlongHeading(ref u, creep * 1000d, dt);
+                }
+                tracker.CommitPose(u);
+            }
+
+            static float TurnToward(ref float yaw, float desired, float maxStep)
+            {
+                var d = WrapPi(desired - yaw);
+                if (d > maxStep)
+                    yaw += maxStep;
+                else if (d < -maxStep)
+                    yaw -= maxStep;
+                else
+                    yaw = desired;
+                var left = WrapPi(desired - yaw);
+                return left < 0f ? -left : left;
+            }
+
+            static float WrapPi(float a)
+            {
+                while (a > MathF.PI)
+                    a -= MathF.PI * 2f;
+                while (a <= -MathF.PI)
+                    a += MathF.PI * 2f;
+                return a;
+            }
+
+            float MaxRangeOf(int id)
+            {
+                var best = 0f;
+                for (var s = 0; s < MaxSlots; s++)
+                {
+                    var r = SlotRange(id, s);
+                    if (r > best)
+                        best = r;
+                }
+                return best;
+            }
+
+            float SlotRange(int id, int slot)
+            {
+                return directMounts[id * MaxSlots + slot].RangeMm / 1000f;
+            }
+
+            bool SlotLive(int id, int slot)
+            {
+                if (slot == 0 && brokenSlot1[id])
+                    return false;
+                var i = id * MaxSlots + slot;
+                return directMounts[i].RangeMm > 0 && dmg[i] > 0 && directMounts[i].PeriodUs > 0;
+            }
+
+            internal void FireAll(int id, ref TrackedUnit u, float dt, float now)
+            {
+                if (Sprinting(id, now))
+                    return;
+                var exclude = tracker.SlotOf(id);
+                for (var s = 0; s < MaxSlots; s++)
+                {
+                    if (!SlotLive(id, s))
+                        continue;
+                    var target = Acquire(id, u.x, u.z, s, now);
+                    if (target < 0)
+                        continue;
+                    TrackedUnit t;
+                    if (!tracker.TryGet(target, out t))
+                        continue;
+                    var i = id * MaxSlots + s;
+                    TryFireDirect(id, i, exclude, u, UnitAim(target, t), false);
+                }
+            }
+
+            // Explicit target (chase): every live slot engages it, bypassing
+            // auto-acquisition filters entirely (user override wins).
+            void FireAt(int id, ref TrackedUnit u, int target, float dt, float now)
+            {
+                if (Sprinting(id, now))
+                    return;
+                TrackedUnit t;
+                if (!tracker.TryGet(target, out t))
+                    return;
+                var exclude = tracker.SlotOf(id);
+                for (var s = 0; s < MaxSlots; s++)
+                {
+                    if (!SlotLive(id, s))
+                        continue;
+                    var i = id * MaxSlots + s;
+                    TryFireDirect(id, i, exclude, u, UnitAim(target, t), true);
+                }
+            }
+
+            void FireAtPoint(int id, ref TrackedUnit u, float px, float pz, float dt, float now)
+            {
+                if (Sprinting(id, now))
+                    return;
+                var exclude = tracker.SlotOf(id);
+                var gy = terrain.HeightAt((int)px, (int)pz);
+                for (var s = 0; s < MaxSlots; s++)
+                {
+                    if (!SlotLive(id, s))
+                        continue;
+                    var i = id * MaxSlots + s;
+                    TryFireDirect(id, i, exclude, u, new WeaponPoint(UmRound(px), gy * 1000000L + 500000L, UmRound(pz)), true);
+                }
+            }
+
+            public float VisualMountPitch(int id, int slot)
+            {
+                var mount = directMounts[id * MaxSlots + slot];
+                return Radians(mount.HasPitchLimit ? Math.Clamp(mount.Pitch, mount.MinPitch, mount.MaxPitch) : mount.Pitch);
+            }
+
+            public float VisualMountYaw(int id, int slot, float hullYaw)
+            {
+                var mount = directMounts[id * MaxSlots + slot];
+                long center = Angle(hullYaw) + mount.Offset;
+                if (mount.HalfArc <= 0 || mount.YawRate <= 0)
+                    return Radians(center);
+                return Radians(center + Math.Clamp(WrapAngle(mount.Yaw - center), -mount.HalfArc, mount.HalfArc));
+            }
+        }
+    }
+}

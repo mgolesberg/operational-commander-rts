@@ -6,13 +6,12 @@ using Sim.Core;
 using Sim.Protocol;
 
 // Builds authoritative Sim terrain mirrors of legacy height fixtures so the
-// F-022 harnesses resolve rays and exposures against Sim.Core/Sim.Content
-// instead of the compatibility MapData sampling. Compiled into Sim.exe only;
-// the Verify harnesses reference only Runtime interfaces, so their
-// standalone Run.ps1 baseline still compiles under CodeDom.
+// F-022 harnesses resolve exposures against Sim.Core/Sim.Content instead of
+// the compatibility MapData sampling. Compiled into Sim.exe only; every
+// order harness now drives gameplay through Simulation.Step.
 internal static class SimTerrainAuthority
 {
-    internal static IExplosionTerrain Mirror(ITerrainQueries map)
+    internal static SimTerrainQueries Mirror(ITerrainQueries map)
     {
         if (map == null) throw new ArgumentNullException("map");
         var ground = new Heightfield(1, 1, new short[201 * 201]);
@@ -21,12 +20,26 @@ internal static class SimTerrainAuthority
         List<SurfacePatch> patches = MirrorPatches(map);
         world.Step(Array.Empty<Command>(), patches.ToArray(), out bool accepted);
         if (!accepted) throw new InvalidOperationException("Sim terrain mirror rejected.");
-        return new SimTerrainShotOcclusion(world);
+        return new SimTerrainQueries(world, map.Width, map.Height);
     }
 
-    internal static IDirectRayResolver OrderBookResolver(ITerrainQueries map)
+    // The fixture measures volleys around the origin; the Sim map is half-open
+    // from zero. Only the terrain query needs the translated range coordinates.
+    internal sealed class CenteredRange : IShotOcclusion
     {
-        return new OccludedDirectRayResolver((IShotOcclusion)Mirror(map));
+        private readonly IShotOcclusion terrain;
+        internal CenteredRange(bool clipToMap = false)
+        {
+            var world = SimTerrainQueries.CreateFlatTerrainWorld(1000, 1000, 1234);
+            terrain = clipToMap ? new SimTerrainQueries(world, 1000, 1000) : new SimTerrainShotOcclusion(world);
+        }
+        public float MaximumElevationM => terrain.MaximumElevationM;
+        public float FirstBlocker(DirectShot shot, float limit)
+        {
+            shot.ox += 500f;
+            shot.oz += 500f;
+            return terrain.FirstBlocker(shot, limit);
+        }
     }
 
     private static List<SurfacePatch> MirrorPatches(ITerrainQueries map)

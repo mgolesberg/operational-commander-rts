@@ -3,10 +3,10 @@ using UnityEngine;
 namespace OCP
 {
     // Kill tracker: corner readout of destroyed friendlies/foes split by
-    // infantry and vehicles. Counts come from the driver's destroy pass.
+    // infantry and vehicles. Counts come from the scenario's Sim tick reads.
     public sealed class KillTracker : MonoBehaviour
     {
-        public OrdersDriver driver;
+        public ScenarioBootstrap driver;
 
         Rect windowRect;
         bool placed;
@@ -33,16 +33,17 @@ namespace OCP
 
         void DrawKills(int id)
         {
-            if (driver == null)
+            var script = driver != null ? driver.Script : null;
+            if (script == null)
             {
-                GUILayout.Label("No driver assigned.");
+                GUILayout.Label("No match running.");
             }
             else
             {
-                GUILayout.Label("Us: inf " + driver.killedFriendInf
-                    + " / veh " + driver.killedFriendVeh);
-                GUILayout.Label("Them: inf " + driver.killedFoeInf
-                    + " / veh " + driver.killedFoeVeh);
+                GUILayout.Label("Us: inf " + script.KilledFriendlyInfantry
+                    + " / veh " + script.KilledFriendlyVehicles);
+                GUILayout.Label("Them: inf " + script.KilledEnemyInfantry
+                    + " / veh " + script.KilledEnemyVehicles);
             }
             GUI.DragWindow();
         }

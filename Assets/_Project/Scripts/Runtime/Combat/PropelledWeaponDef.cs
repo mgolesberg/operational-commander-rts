@@ -26,10 +26,10 @@ namespace OCP
         public float lethalRadiusM;
         [Tooltip("At this range, a standing infantryman takes ~50% incapacitation")]
         public float casualtyRadiusM = 15f;
-        [Tooltip("Expected blast damage at the casualty radius (default 5 = median roll wounds 10HP infantry)")]
-        public float casualtyDamage = 5f;
-        [Tooltip("Epicenter cap (default max(40 x tnt, 40))")]
-        public float maxDamage = 40f;
+        [Tooltip("Expected blast damage at the casualty radius in milli-HP (default 5000 = median roll wounds 10HP infantry)")]
+        public int casualtyDamage = 5000;
+        [Tooltip("Epicenter cap in milli-HP (default max(40 x tnt, 40))")]
+        public int maxDamage = 40000;
 
         [Header("Burst")]
         public GroundBurstProfile groundBurstProfile;

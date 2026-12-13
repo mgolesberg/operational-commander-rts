@@ -3,28 +3,29 @@
 // Rerun + report EVERY time weapon or unit stats change.
 //
 //   UPDATE THIS STAT BLOCK WHEN STATS CHANGE (mirror the weapons DB +
-//   unit healths). Everything below derives from it.
+//   unit healths). Damage and HP are milli-HP longs, like the defs.
+//   Everything below derives from it.
 //
 // Deterministic: fixed seeds, hashed per trial, invariant formatting.
-// Same stats = byte-identical table. C# 5 only (harness compiler).
+// Same stats = byte-identical table.
 namespace OCP
 {
     public static class BalanceMatrix
     {
         // ---- stat block (mirror ocp-rts-notes) ----
-        const float RifleDamage = 19f;
+        const int RifleDamage = 19000;
         const float RiflePeriod = 2f;
         const float RifleAcc = 0.34f;
-        const float PulsarDamage = 13.333333f;
+        const int PulsarDamage = 13333;
         const float PulsarPeriod = 0.75f;
         const float PulsarAcc = 0.24f;
-        const float ACDamage = 24f;
+        const int ACDamage = 24000;
         const float ACPeriod = 1f;
         const float ACAcc = 0.30f;
-        const float MidDamage = 56f;
+        const int MidDamage = 56000;
         const float MidPeriod = 3f;
         const float MidAcc = 0.40f;
-        const float CannonDamage = 132f;
+        const int CannonDamage = 132000;
         const float CannonPeriod = 8f;
         const float CannonAcc = 0.50f;
         const float CannonTraverseDeg = 360f;
@@ -32,16 +33,16 @@ namespace OCP
         const int BuggyExteriorSpots = 4;
         const int MortarExteriorSpots = 8;
         const int TankExteriorSpots = 12;
-        const float BuggyHP = 48f;
-        const float TankHP = 180f;
+        const int BuggyHP = 48000;
+        const int TankHP = 180000;
         const float BuggyLengthM = 6f;
         const float BuggyWidthM = 3f;
         const float BuggyHeightM = 2.5f;
         const float TankLengthM = 6.86f;
         const float TankWidthM = 3.6f;
         const float TankHeightM = 2.26f;
-        const int BuggyDirectArmor = 4;
-        const int TankDirectArmor = 14;
+        const int BuggyDirectArmor = 4000;
+        const int TankDirectArmor = 14000;
         const float ArmorMin = 0.5f;
         const float ArmorMax = 0.9f;
         // The direct matrix does not model propelled deliveries. Record the scenario
@@ -77,21 +78,20 @@ namespace OCP
         }
 
         static DirectShot MakeShot(float ox, float oy, float oz, float ax, float ay, float az,
-            float baseDamage)
+            int baseDamage)
         {
             float dx, dy, dz;
             DirectFire.AimDirection(ox, oy, oz, ax, ay, az, out dx, out dy, out dz);
-            DirectShot s;
+            DirectShot s = default(DirectShot);
             s.ox = ox; s.oy = oy; s.oz = oz;
             s.dx = dx; s.dy = dy; s.dz = dz;
             s.maxDistance = 5000f; s.baseDamage = baseDamage; s.excludeIndex = -1;
-            s.coverMultiplier = 1f;
             s.domain = DirectFireDomain.Vehicle;
             return s;
         }
 
         static float Fire(ref XorShift rng, float ox, float oy, float oz,
-            float tx, float ty, float tz, float sigma, float baseDamage,
+            float tx, float ty, float tz, float sigma, int baseDamage,
             CombatBody[] bodies, BodyArmor[] armor, FlankMemory[] mem, float now,
             DirectShot[] shots, DirectHit[] hits, IShotOcclusion terrain)
         {
@@ -101,7 +101,7 @@ namespace OCP
             shots[0] = MakeShot(ox, oy, oz, ax, ay, az, baseDamage);
             DirectFire.ResolveBrute(shots, 1, bodies, bodies.Length, armor, mem, now,
                 null, null, ref rng, hits, occlusion: terrain);
-            return hits[0].damage;
+            return hits[0].damage / 1000f;
         }
 
         // N riflemen volley-firing from an arc (full circle when span is 360).
@@ -110,7 +110,7 @@ namespace OCP
         // seconds to kill (timestamp of the killing volley) and mean shots
         // fired (volleys stop at the killing shot: no overkill padding).
         static void InfCell(int count, float arcCenterDeg, float arcSpanDeg,
-            CombatBody body, BodyArmor[] armor, float hp, bool preseed, float preseedDeg,
+            CombatBody body, BodyArmor[] armor, int hp, bool preseed, float preseedDeg,
             float sigma, uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
         {
             var bodies = new CombatBody[] { body };
@@ -127,7 +127,7 @@ namespace OCP
                 var dealt = 0f;
                 var volleys = 0;
                 var trialShots = 0;
-                while (dealt < hp && volleys < 200)
+                while (dealt < hp / 1000f && volleys < 200)
                 {
                     for (var k = 0; k < count; k++)
                     {
@@ -143,7 +143,7 @@ namespace OCP
                             sigma, RifleDamage, bodies, armor, mem,
                             volleys * RiflePeriod, shots, hits, terrain);
                         trialShots++;
-                        if (dealt >= hp)
+                        if (dealt >= hp / 1000f)
                             break;
                     }
                     volleys++;
@@ -156,8 +156,8 @@ namespace OCP
         }
 
         // One gun firing from a fixed bearing until the target dies.
-        static void GunCell(float damage, float period, float sigma, float shooterDeg,
-            CombatBody body, BodyArmor[] armor, float hp, bool preseed, float preseedDeg,
+        static void GunCell(int damage, float period, float sigma, float shooterDeg,
+            CombatBody body, BodyArmor[] armor, int hp, bool preseed, float preseedDeg,
             uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
         {
             var bodies = new CombatBody[] { body };
@@ -176,7 +176,7 @@ namespace OCP
                     mem[0].RecordAndBonus(-1f, preseedDeg * System.MathF.PI / 180f);
                 var dealt = 0f;
                 var n = 0;
-                while (dealt < hp && n < 2000)
+                while (dealt < hp / 1000f && n < 2000)
                 {
                     dealt += Fire(ref rng, mx, 2f, mz, 0f, 1.5f, 0f,
                         sigma, damage, bodies, armor, mem, n * period, shots, hits, terrain);
@@ -189,20 +189,15 @@ namespace OCP
             meanShots = (float)(fired / GunTrials);
         }
 
-        public static string Run()
+        public static string Run(bool clipToMap = false)
         {
-            return Run(null);
-        }
-
-        public static string Run(IShotOcclusion terrain)
-        {
+            var terrain = new SimTerrainAuthority.CenteredRange(clipToMap);
             var failures = 0;
             var text = new System.Text.StringBuilder();
             text.AppendLine("Exterior transport seats (buggy / mortar / tank): "
                 + BuggyExteriorSpots + " / " + MortarExteriorSpots + " / " + TankExteriorSpots
                 + ". Duel cells use unloaded units.");
-            text.AppendLine("Transport combat: 1m seated profile, 25% interior hit chance on penetration, "
-                + "25% hull damage transferred on an interior hit, 25% max HP emergency exit damage.");
+            text.AppendLine("Transport combat: 1m exterior seated profile, 25% max HP emergency exit damage.");
             text.AppendLine("81mm mortar scenario: " + MortarCapacity + " rounds, "
                 + MortarRapidPeriod + "s rapid, " + MortarSustainedPeriod + "s sustained (checked in Unity).");
             var sigRifle = DirectAim.SigmaFromAccuracy(RifleAcc);
@@ -230,12 +225,12 @@ namespace OCP
             text.AppendLine("Tank cannon traverse: " + CannonTraverseDeg + " deg at " + CannonTraverseDegS
                 + " deg/s; timing starts with aim aligned.");
             text.AppendLine("Accuracy profiles use a 1 x 1 m target at " + DirectAim.ReferenceRangeM + " m.");
-            text.AppendLine("Stats: rifle " + RifleDamage + "/" + RiflePeriod + "s"
-                + " pulsar " + PulsarDamage + "/" + PulsarPeriod + "s"
-                + " AC " + ACDamage + "/" + ACPeriod + "s"
-                + " mid " + MidDamage + "/" + MidPeriod + "s"
-                + " cannon " + CannonDamage + "/" + CannonPeriod + "s"
-                + " buggyHP " + BuggyHP + " tankHP " + TankHP
+            text.AppendLine("Stats: rifle " + (RifleDamage / 1000f) + "/" + RiflePeriod + "s"
+                + " pulsar " + (PulsarDamage / 1000f) + "/" + PulsarPeriod + "s"
+                + " AC " + (ACDamage / 1000f) + "/" + ACPeriod + "s"
+                + " mid " + (MidDamage / 1000f) + "/" + MidPeriod + "s"
+                + " cannon " + (CannonDamage / 1000f) + "/" + CannonPeriod + "s"
+                + " buggyHP " + (BuggyHP / 1000f) + " tankHP " + (TankHP / 1000f)
                 + " armor " + ArmorMin + "-" + ArmorMax + ".");
             text.AppendLine(string.Format("shooter  | {0,14} | {1,14} | {2,14} | {3,14} | {4,14} |",
                 "buggy", "buggyFlanked", "tankFrontal", "tankSide", "tankSideFl"));
@@ -293,7 +288,7 @@ namespace OCP
             return baseSeed + 10000u;
         }
 
-        static uint EmitGunRow(System.Text.StringBuilder text, string label, float damage,
+        static uint EmitGunRow(System.Text.StringBuilder text, string label, int damage,
             float period, float sigma, CombatBody buggy, CombatBody tank,
             BodyArmor[] buggyArmor, BodyArmor[] tankArmor, uint baseSeed, ref int failures, IShotOcclusion terrain)
         {

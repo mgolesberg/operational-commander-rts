@@ -8,7 +8,8 @@ namespace OCP
         public string weaponName;
         [TextArea] public string flavorText;
         [Tooltip("Meters")] public float maximumRangeM;
-        public float damagePerHit;
+        [Tooltip("Milli-HP per hit (1000 = 1 HP)")]
+        public int damagePerHit;
         [Tooltip("Note key: 'seconds per shot'")]
         public float secondsPerShot;
         [Tooltip("Auto-targeting skips infantry unless nothing else is in range (explicit orders override)")]

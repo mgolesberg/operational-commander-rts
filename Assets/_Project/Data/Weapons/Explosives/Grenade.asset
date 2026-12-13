@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: M67 numbers; the belt-fed 40mm shares the stat line.
   maximumRangeM: 35
   effectiveRangeM: 35
-  damagePerHit: 1
+  damagePerHit: 1000
   secondsPerShot: 3
   avoidInfantry: 0
   mountSpot: 
@@ -24,8 +24,8 @@ MonoBehaviour:
   tntEquivalentKg: 0.25
   lethalRadiusM: 4
   casualtyRadiusM: 12
-  casualtyDamage: 0.25
-  maxDamage: 1
+  casualtyDamage: 250
+  maxDamage: 1000
   groundBurstProfile: 1
   burstHeightM: 0
   purePressure: 0

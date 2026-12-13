@@ -6,6 +6,8 @@
 // for both briefs and the Gettysburg uncertainty list (uncertain areas stay clear flat).
 namespace OCP
 {
+    // These maps paint most of the grid. A dense authoring raster avoids
+    // allocating a separate terrain patch for every painted meter.
     public static class LargeMapPresets
     {
         public const int CrucibleSize = 10000;
@@ -23,14 +25,14 @@ namespace OCP
         // flat and clear. No roads, no water, nothing impassable: the pain
         // comes from the bowl (short sight lines uphill, exposure downhill),
         // not from the ground itself.
-        public static CompositeTerrain CreateCrucible()
+        public static MapData CreateCrucible()
         {
-            var map = new CompositeTerrain(CrucibleSize, CrucibleSize);
+            var map = new MapData(CrucibleSize, CrucibleSize);
             PaintCrucible(map);
             return map;
         }
 
-        public static void PaintCrucible(CompositeTerrain map)
+        static void PaintCrucible(MapData map)
         {
             const float c = CrucibleSize * 0.5f;
             for (var z = 0; z < CrucibleSize; z++)
@@ -74,14 +76,14 @@ namespace OCP
         // ground, four battle times). Anything outside reliable sheet
         // coverage or otherwise unsure is left as the initial clear flat;
         // each such spot is listed in Docs/Maps.md.
-        public static CompositeTerrain CreateGettysburg()
+        public static MapData CreateGettysburg()
         {
-            var map = new CompositeTerrain(GettysburgSize, GettysburgSize);
+            var map = new MapData(GettysburgSize, GettysburgSize);
             PaintGettysburg(map);
             return map;
         }
 
-        public static void PaintGettysburg(CompositeTerrain map)
+        static void PaintGettysburg(MapData map)
         {
             map.FillRect(0, 0, GettysburgSize - 1, GettysburgSize - 1, TerrainType.Open, 0);
 
@@ -149,7 +151,7 @@ namespace OCP
 
         // Capsule with quadratic height falloff; keeps the higher of old/new
         // ground so overlapping ridges combine instead of flattening.
-        static void PaintRidge(CompositeTerrain map, int ax, int az, int bx, int bz,
+        static void PaintRidge(MapData map, int ax, int az, int bx, int bz,
             int halfWidth, int height, TerrainType ground, VegLevel veg)
         {
             var x0 = System.Math.Max(0, System.Math.Min(ax, bx) - halfWidth);
@@ -181,7 +183,7 @@ namespace OCP
             }
         }
 
-        static void PaintHill(CompositeTerrain map, int cx, int cz, int radius, int height,
+        static void PaintHill(MapData map, int cx, int cz, int radius, int height,
             TerrainType ground, VegLevel veg)
         {
             PaintRidge(map, cx, cz, cx, cz, radius, height, ground, veg);
@@ -189,7 +191,7 @@ namespace OCP
 
         // Woods overlay that keeps the existing footing: OverlayCircle would
         // force Even and pave over rocky ground (Little/Round Top).
-        static void PaintWoods(CompositeTerrain map, int cx, int cz, int radius, VegLevel veg)
+        static void PaintWoods(MapData map, int cx, int cz, int radius, VegLevel veg)
         {
             for (var z = cz - radius; z <= cz + radius; z++)
             {
@@ -207,7 +209,7 @@ namespace OCP
         }
 
         // Flat capsule stamp that keeps existing heights (fords included).
-        static void StampLine(CompositeTerrain map, int ax, int az, int bx, int bz, int halfWidth, TerrainType ground)
+        static void StampLine(MapData map, int ax, int az, int bx, int bz, int halfWidth, TerrainType ground)
         {
             var x0 = System.Math.Max(0, System.Math.Min(ax, bx) - halfWidth);
             var x1 = System.Math.Min(map.Width - 1, System.Math.Max(ax, bx) + halfWidth);
@@ -231,12 +233,12 @@ namespace OCP
             }
         }
 
-        static void PaintRoad(CompositeTerrain map, int ax, int az, int bx, int bz)
+        static void PaintRoad(MapData map, int ax, int az, int bx, int bz)
         {
             StampLine(map, ax, az, bx, bz, 2, TerrainType.Road);
         }
 
-        static void PaintStream(CompositeTerrain map, int ax, int az, int bx, int bz,
+        static void PaintStream(MapData map, int ax, int az, int bx, int bz,
             int cx, int cz, int dx, int dz, int ex, int ez, int halfWidth)
         {
             StampLine(map, ax, az, bx, bz, halfWidth, TerrainType.Water1m);
