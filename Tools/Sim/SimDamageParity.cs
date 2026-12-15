@@ -127,7 +127,8 @@ internal static class SimDamageParity
     {
         var rows = new BurstRow[]
         {
-            new BurstRow { profile = GroundBurstProfile.FragmentDominant, lethal = 4f, casualty = 12f, peak = 1f },
+            new BurstRow { profile = GroundBurstProfile.FragmentDominant, lethal = 5f, casualty = 15f, peak = 1f },
+            new BurstRow { profile = GroundBurstProfile.FragmentDominant, lethal = 5f, casualty = 20f, peak = 1f },
             new BurstRow { profile = GroundBurstProfile.Mixed, lethal = 7f, casualty = 34f, peak = 40f },
             new BurstRow { profile = GroundBurstProfile.Mixed, lethal = 14f, casualty = 58f, peak = 400f },
             new BurstRow { profile = GroundBurstProfile.Mixed, lethal = 10f, casualty = 34f, peak = 1060f },

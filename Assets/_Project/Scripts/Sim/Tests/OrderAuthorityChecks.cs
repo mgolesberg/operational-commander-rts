@@ -511,11 +511,14 @@ namespace Sim.Tests
             {
                 x = 200f, z = 100f, side = 1, hp = 100000, topY = 2f, radius = 0.5f
             });
+            // Near wall 2 m from the ordered point, center beyond the 25 m search radius.
+            world.RegisterGameplayBuilding(new Occluder(7, new PointCm(19900, 10200, 0),
+                new PointCm(20100, 17000, 300), SurfaceFlags.BlocksRays), 100000, 0, 0);
             world.InstallIndirectWeapon(shooter, 0, new IndirectWeaponSettings
             {
                 RangeMm = 200000, RapidMs = 300, ExponentQ30 = SimFixed.OneQ30, AspectQ30 = SimFixed.OneQ30,
-                LethalUm = 1000000, CasualtyUm = 5000000, CraterUm = 1000000,
-                CasualtyDamage = 5000, MaxDamage = 30000
+                LethalUm = 1000000, CasualtyUm = 5000000,
+                BlastMhp = 20000, FragMhp = 20000
             }, 2);
             world.Step(new[] { new Command(0, 0, CommandKind.GameplayOrder, (uint)shooter,
                 20000, 10000, type: (ushort)OCP.UnitOrder.AttackGround) });
@@ -534,7 +537,8 @@ namespace Sim.Tests
             Require(world.IndirectLaunchCount == 2 && world.IndirectImpactCount == 2 &&
                 world.IndirectAmmo(shooter, 0) == 0 && world.Gameplay.HP(target) < 100000,
                 "Simulation owns ammo exhaustion, in-flight timing, and damage");
-            Console.WriteLine("Gameplay indirect cadence, in-flight rounds, and damage passed.");
+            Require(world.BuildingHealthMhp(7) < 100000, "indirect order reaches a distant building center via the near wall");
+            Console.WriteLine("Gameplay indirect cadence, in-flight rounds, and unit and building damage passed.");
         }
 
         private static void GameplayWeaponReplay(OCP.TerrainSpeedTable speeds)
@@ -565,8 +569,8 @@ namespace Sim.Tests
             {
                 RangeMm = 200000, RapidMs = 500, MinCepMm = 100, MaxCepMm = 100,
                 AspectQ30 = SimFixed.OneQ30, ExponentQ30 = SimFixed.OneQ30,
-                LethalUm = 1000000, CasualtyUm = 5000000, CraterUm = 1000000,
-                CasualtyDamage = 5000, MaxDamage = 30000
+                LethalUm = 1000000, CasualtyUm = 5000000,
+                BlastMhp = 20000, FragMhp = 20000
             }, 3);
             var header = new MatchHeader(1, SimMath.TickRate, world.Seed, "weapon-checkpoint", "map", "units", "gameplay");
             using var bytes = new MemoryStream();

@@ -5,12 +5,12 @@ namespace OCP
     // Controls help: draggable panel listing the camera, selection, and
     // order controls exactly as implemented. Immediate-mode UI like the
     // other windows. Toggle with F12 (F1-F4 are camera bookmarks).
-    // Lives in the Controls demo scene.
     public sealed class ControlsHelp : MonoBehaviour
     {
-        public bool visible = true;
         public KeyCode toggleKey = KeyCode.F12;
 
+        // Keep panel state local to each scene instance, ignoring saved visibility.
+        bool isOpen;
         Rect windowRect;
         bool placed;
         Vector2 scroll;
@@ -18,12 +18,12 @@ namespace OCP
         void Update()
         {
             if (Input.GetKeyDown(toggleKey))
-                visible = !visible;
+                isOpen = !isOpen;
         }
 
         void OnGUI()
         {
-            if (!visible)
+            if (!isOpen)
                 return;
             if (!placed)
             {
@@ -83,7 +83,7 @@ namespace OCP
             GUILayout.Label("C: command cards - T: settings - F12: this panel");
             GUILayout.Label("Drags never issue orders.");
             if (GUILayout.Button("Close"))
-                visible = false;
+                isOpen = false;
             GUILayout.EndScrollView();
             GUI.DragWindow();
         }

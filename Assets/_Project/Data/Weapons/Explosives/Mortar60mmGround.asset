@@ -15,20 +15,18 @@ MonoBehaviour:
   weaponName: 60mm Mortar (Ground)
   flavorText: Light mortar, M720.
   maximumRangeM: 3490
-  damagePerHit: 1000
+  damagePerHit: 23000
   secondsPerShot: 2
   avoidInfantry: 0
   effectiveRangeM: 3490
   mountSpot: 
   mountDirectionDeg: 0
   tntEquivalentKg: 0.25
-  lethalRadiusM: 4
+  lethalRadiusM: 5
   casualtyRadiusM: 20
-  casualtyDamage: 250
-  maxDamage: 1000
-  groundBurstProfile: 1
+  maxBlastDamage: 1
+  maxFragDamage: 22
   burstHeightM: 0
-  purePressure: 0
   craterRadiusM: 0
   craterDepthM: 0
   minimumCepM: 1

@@ -15,17 +15,17 @@ MonoBehaviour:
   weaponName: Medium Cannon
   flavorText: Big enough to matter, small enough to bring along.
   maximumRangeM: 3500
-  damagePerHit: 56000
+  damagePerHit: 76000
   secondsPerShot: 3
   avoidInfantry: 1
-  accuracy1m2At500M: 0.4
+  accuracy1m2At500M: 0.3
   tracerTint: {r: 1, g: 0.45, b: 0.05, a: 1}
   mountSpot: top_center
   mountDirectionDeg: 0
   freeTraverseDeg: 360
   freeTraverseDegS: 45
   minElevationDeg: -8
-  maxElevationDeg: 25
+  maxElevationDeg: 30
   verticalDegS: 60
   topSpeedReductionWhenFiringMS: 0
   movingAccuracyReduction: 0.15

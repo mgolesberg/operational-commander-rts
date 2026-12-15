@@ -95,10 +95,11 @@ namespace OCP
 
         public static int Run()
         {
+            ExplosionEquationChecks.Run();
             failures = 0;
             var log = new StringBuilder();
             var table = Table();
-            log.AppendLine("Boxes: BLAST expectation vs exposed infantry at horizontal meters from the epicenter.");
+            log.AppendLine("Legacy comparison only. Boxes: BLAST expectation vs exposed infantry at horizontal meters from the epicenter.");
             log.AppendLine("(Frag lottery on top: ~30% hit at C for 12-armor-0. Lethal anchor 20, casualty anchor 5.)");
             log.AppendLine("r: 0 | L/2 | L | (L+C)/2 | C | 1.5C | 2C. L=lethal C=casualty.");
             foreach (var w in table)
@@ -399,8 +400,8 @@ namespace OCP
 
         static void CheckGroundBurstProfiles()
         {
-            CheckGroundBurst("Grenade", GroundBurstProfile.FragmentDominant, 4f, 12f, 1f);
-            CheckGroundBurst("Mortar60mmGround", GroundBurstProfile.FragmentDominant, 4f, 20f, 1f);
+            CheckGroundBurst("Grenade", GroundBurstProfile.FragmentDominant, 5f, 15f, 1f);
+            CheckGroundBurst("Mortar60mmGround", GroundBurstProfile.FragmentDominant, 5f, 20f, 1f);
             CheckGroundBurst("Mortar81mmGround", GroundBurstProfile.Mixed, 7f, 34f, 40f);
             CheckGroundBurst("Mortar120mmGround", GroundBurstProfile.Mixed, 10f, 46f, 84f);
             CheckGroundBurst("Shell105mmGround", GroundBurstProfile.Mixed, 9f, 42f, 110f);
@@ -425,8 +426,8 @@ namespace OCP
             }
             Check("155 mm center burst mission-kills tank", minTankDamage >= 160f,
                 "minimum " + F1(minTankDamage));
-            var stopped = ExplosiveDamage.ResolveGroundBurst(GroundBurstProfile.FragmentDominant, 4f,
-                12f, 0.25f, 1f, 0f, 0f, 1f, 1f, 1f, 2, 11, false, ref rng);
+            var stopped = ExplosiveDamage.ResolveGroundBurst(GroundBurstProfile.FragmentDominant, 5f,
+                15f, 0.25f, 1f, 0f, 0f, 1f, 1f, 1f, 2, 11, false, ref rng);
             Check("direct armor stops fragments without chip damage", stopped == 0f, F1(stopped));
         }
 

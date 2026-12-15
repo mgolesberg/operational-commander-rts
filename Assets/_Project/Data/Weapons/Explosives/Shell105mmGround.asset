@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 105mm Shell (Ground)
   flavorText: Light artillery, M1.
   maximumRangeM: 14000
-  damagePerHit: 110000
+  damagePerHit: 35000
   secondsPerShot: 7.5
   avoidInfantry: 0
   effectiveRangeM: 14000
@@ -24,11 +24,9 @@ MonoBehaviour:
   tntEquivalentKg: 2.75
   lethalRadiusM: 9
   casualtyRadiusM: 42
-  casualtyDamage: 4286
-  maxDamage: 110000
-  groundBurstProfile: 2
+  maxBlastDamage: 7
+  maxFragDamage: 28
   burstHeightM: 0
-  purePressure: 0
   craterRadiusM: 0
   craterDepthM: 0
   minimumCepM: 1

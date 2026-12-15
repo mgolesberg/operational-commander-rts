@@ -48,11 +48,8 @@ namespace OCP
             burstMaterial = new Material(shader) { color = new Color(1f, 0.45f, 0.1f) };
         }
 
-        public void Install(int id, int slot, PropelledWeaponDef weapon, int capacity)
-        {
-            if (weapon.flight != PropelledFlight.Ballistic)
-                return;
-            simulation.InstallIndirectWeapon(id, slot, new IndirectWeaponSettings
+        internal static IndirectWeaponSettings SettingsFor(PropelledWeaponDef weapon) =>
+            new IndirectWeaponSettings
             {
                 RangeMm = Millimeters(weapon.maximumRangeM),
                 MinCepMm = Millimeters(weapon.minimumCepM),
@@ -65,13 +62,30 @@ namespace OCP
                 BurstHeightMm = Millimeters(weapon.burstHeightM),
                 LethalUm = Micrometers(weapon.lethalRadiusM),
                 CasualtyUm = Micrometers(weapon.casualtyRadiusM),
-                CraterUm = Micrometers(weapon.craterRadiusM),
-                CasualtyDamage = weapon.casualtyDamage,
-                MaxDamage = weapon.maxDamage,
-                HighArc = weapon.highArc,
-                PurePressure = weapon.purePressure,
-                Profile = (SimBurstProfile)weapon.groundBurstProfile
-            }, capacity);
+                BlastMhp = checked(weapon.maxBlastDamage * 1000),
+                FragMhp = checked(weapon.maxFragDamage * 1000),
+                HighArc = weapon.highArc
+            };
+
+        public void Install(int id, int slot, PropelledWeaponDef weapon, int capacity)
+        {
+            if (weapon.flight != PropelledFlight.Ballistic)
+                return;
+            var settings = SettingsFor(weapon);
+            try
+            {
+                var eq = simulation.InstallIndirectWeapon(id, slot, settings, capacity);
+                if (eq.Warnings != ExplosionWarnings.None)
+                    Debug.LogWarning($"{weapon.name} explosive calibration {eq.Warnings}. " +
+                        $"Lethal {eq.LethalOutcomeQ30 / (double)SimFixed.OneQ30:P2}, " +
+                        $"casualty {eq.CasualtyOutcomeQ30 / (double)SimFixed.OneQ30:P2}.", weapon);
+                if (settings.FragMhp == 0 && settings.BlastMhp > 0)
+                    Debug.Log($"{weapon.name} uses blast only.", weapon);
+            }
+            catch (ArgumentException error)
+            {
+                throw new ArgumentException($"{weapon.name} invalid indirect settings. {error.Message}", error);
+            }
             mounts[id, slot] = new Mount(simulation, id, slot, weapon);
         }
 

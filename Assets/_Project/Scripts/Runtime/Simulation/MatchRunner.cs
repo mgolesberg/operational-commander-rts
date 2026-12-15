@@ -16,7 +16,7 @@ namespace OCP
 
         public IGameplayOrderView Orders => world.Gameplay;
         internal event Action BeforeTick;
-        internal event Action<float> AfterTick;
+        public event Action<float> AfterTick;
 
         public void IssueOrder(int id, UnitOrder order, float x = 0f, float z = 0f,
             int target = 0, bool queue = false)

@@ -6,7 +6,7 @@ namespace Sim.Core
 {
     public sealed partial class Simulation
     {
-        private const uint GameplayCheckpointSchema = 0x47504C01;
+        private const uint GameplayCheckpointSchema = 0x47504C02;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -15,6 +15,23 @@ namespace Sim.Core
             writer.Write(map.HasAuthoredPaint);
             writer.Write(gameplayOrders.HasTerrainSpeedTable);
             gameplayOrders.WriteGameplayState(writer);
+            writer.Write(buildingRayBoxes?.Count ?? 0);
+            if (buildingRayBoxes != null)
+            {
+                var ids = new uint[buildingRayBoxes.Count];
+                buildingRayBoxes.Keys.CopyTo(ids, 0);
+                Array.Sort(ids);
+                foreach (uint id in ids)
+                {
+                    var box = buildingRayBoxes[id];
+                    writer.Write(id);
+                    writer.Write(box.Min.X); writer.Write(box.Min.Y); writer.Write(box.Min.Z);
+                    writer.Write(box.Max.X); writer.Write(box.Max.Y); writer.Write(box.Max.Z);
+                    writer.Write((uint)box.Flags);
+                    buildingHealth.TryGetValue(id, out var state);
+                    writer.Write(state.HP); writer.Write(state.Direct); writer.Write(state.Blast);
+                }
+            }
             writer.Write(indirectWeapons != null);
             indirectWeapons?.WriteState(writer);
         }
@@ -29,6 +46,20 @@ namespace Sim.Core
                 throw new InvalidDataException("Gameplay checkpoint does not match the supplied terrain content.");
             BindGameplay(new SimTerrainQueries(this, width, height, paint), speeds);
             gameplayOrders.ReadGameplayState(reader);
+            int buildings = reader.ReadInt32();
+            if (buildings < 0) throw new InvalidDataException("Invalid building count.");
+            for (int i = 0; i < buildings; i++)
+            {
+                uint id = reader.ReadUInt32();
+                var min = new PointCm(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+                var max = new PointCm(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+                var box = new Occluder(id, min, max, (SurfaceFlags)reader.ReadUInt32());
+                int hp = reader.ReadInt32(), direct = reader.ReadInt32(), blast = reader.ReadInt32();
+                if (hp < 0 || direct < 0 || blast < 0 || buildingRayBoxes?.ContainsKey(id) == true)
+                    throw new InvalidDataException("Invalid building state.");
+                SetBuildingRayBox(box);
+                if (hp > 0) buildingHealth.Add(id, (hp, direct, blast));
+            }
             if (reader.ReadBoolean())
             {
                 indirectWeapons = new IndirectWeaponState(this);

@@ -1,9 +1,10 @@
+using Sim.Core;
 // Standing balance matrix: mean seconds-to-kill for 7 shooters x 5
 // targets, full pipeline (dispersed aim + ray resolve + armor + flank).
-// Rerun + report EVERY time weapon or unit stats change.
+// Rerun and report only when unit stats or direct weapon stats change.
 //
 //   UPDATE THIS STAT BLOCK WHEN STATS CHANGE (mirror the weapons DB +
-//   unit healths). Damage and HP are milli-HP longs, like the defs.
+//   unit healths). Damage and HP are milli-HP integers, like the defs.
 //   Everything below derives from it.
 //
 // Deterministic: fixed seeds, hashed per trial, invariant formatting.
@@ -13,21 +14,26 @@ namespace OCP
     public static class BalanceMatrix
     {
         // ---- stat block (mirror ocp-rts-notes) ----
-        const int RifleDamage = 19000;
-        const float RiflePeriod = 2f;
+        // Also checked by the groundproposal gate against the authored assets.
+        internal const int BlastScaleCm = 500;
+        internal const int GrenadeLethalCm = 500;
+        internal const int GrenadeCasualtyCm = 1500;
+        internal const int Mortar60LethalCm = 500;
+        const int RifleDamage = 29000;
+        const float RiflePeriod = 3f;
         const float RifleAcc = 0.34f;
-        const int PulsarDamage = 13333;
+        const int PulsarDamage = 12000;
         const float PulsarPeriod = 0.75f;
         const float PulsarAcc = 0.24f;
         const int ACDamage = 24000;
         const float ACPeriod = 1f;
         const float ACAcc = 0.30f;
-        const int MidDamage = 56000;
+        const int MidDamage = 76000;
         const float MidPeriod = 3f;
-        const float MidAcc = 0.40f;
+        const float MidAcc = 0.30f;
         const int CannonDamage = 132000;
         const float CannonPeriod = 8f;
-        const float CannonAcc = 0.50f;
+        const float CannonAcc = 0.20f;
         const float CannonTraverseDeg = 360f;
         const float CannonTraverseDegS = 30f;
         const int BuggyExteriorSpots = 4;
@@ -41,7 +47,8 @@ namespace OCP
         const float TankLengthM = 6.86f;
         const float TankWidthM = 3.6f;
         const float TankHeightM = 2.26f;
-        const int BuggyDirectArmor = 4000;
+        internal const int BuggyBlastArmor = 2000, TankBlastArmor = 24000;
+        const int BuggyDirectArmor = 2000;
         const int TankDirectArmor = 14000;
         const float ArmorMin = 0.5f;
         const float ArmorMax = 0.9f;
@@ -77,31 +84,32 @@ namespace OCP
             return v.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        static DirectShot MakeShot(float ox, float oy, float oz, float ax, float ay, float az,
-            int baseDamage)
-        {
-            float dx, dy, dz;
-            DirectFire.AimDirection(ox, oy, oz, ax, ay, az, out dx, out dy, out dz);
-            DirectShot s = default(DirectShot);
-            s.ox = ox; s.oy = oy; s.oz = oz;
-            s.dx = dx; s.dy = dy; s.dz = dz;
-            s.maxDistance = 5000f; s.baseDamage = baseDamage; s.excludeIndex = -1;
-            s.domain = DirectFireDomain.Vehicle;
-            return s;
-        }
+        static long Q(float value) => (long)System.Math.Round((double)value * (1L << 30));
+        static long Um(float value) => (long)System.Math.Round((double)value * 1000000);
+        static long Sigma(float accuracy) => SimDirectAim.SigmaQ30(Q(accuracy));
 
-        static float Fire(ref XorShift rng, float ox, float oy, float oz,
-            float tx, float ty, float tz, float sigma, int baseDamage,
-            CombatBody[] bodies, BodyArmor[] armor, FlankMemory[] mem, float now,
-            DirectShot[] shots, DirectHit[] hits, IShotOcclusion terrain)
+        // Flat range, both units at ground level, target at origin facing +Z.
+        static int Fire(ref SimXorShift rng, float mx, float my, float mz,
+            long sigma, int damage, SimBody[] bodies, BodyArmor armor,
+            SimDirectFire.SimFlankMemory memory, float now, IShotOcclusion terrain)
         {
-            float ax, ay, az;
-            DirectAim.DisperseAim(ref rng, ox, oy, oz, tx, ty, tz, sigma,
-                out ax, out ay, out az);
-            shots[0] = MakeShot(ox, oy, oz, ax, ay, az, baseDamage);
-            DirectFire.ResolveBrute(shots, 1, bodies, bodies.Length, armor, mem, now,
-                null, null, ref rng, hits, occlusion: terrain);
-            return hits[0].damage / 1000f;
+            long x = Um(mx), y = Um(my), z = Um(mz);
+            SimDirectAim.DisperseAimUm(ref rng, x, y, z, 0, 1500000, 0, sigma,
+                out long ax, out long ay, out long az);
+            var shot = new SimShot { ox = x / 1000, oy = y / 1000, oz = z / 1000,
+                maxDistMm = 5000000, excludeIndex = -1 };
+            SimDirectAim.AimDirectionQ30(x, y, z, ax, ay, az, out shot.dx, out shot.dy, out shot.dz);
+            var hit = SimDirectResolve.ResolveBrute(shot, bodies, 1, null, 5000000, false, ref rng);
+            if (hit.BodyIndex < 0) return 0;
+            var ray = new DirectShot { ox = shot.ox / 1000f, oy = shot.oy / 1000f, oz = shot.oz / 1000f,
+                dx = shot.dx / (float)(1L << 30), dy = shot.dy / (float)(1L << 30),
+                dz = shot.dz / (float)(1L << 30), maxDistance = 5000f, excludeIndex = -1 };
+            if (terrain.FirstBlocker(ray, hit.DistanceMm / 1000f) <= hit.DistanceMm / 1000f) return 0;
+            long sx = shot.ox * 1000, sz = shot.oz * 1000;
+            int flank = memory.RecordAndBonus((long)(now * 1000), (int)SimBallistics.Atan2Udeg(sx, sz));
+            return SimDirectFire.FinishShotMhp(0, hit.DistanceMm * 1000, damage, hit.RollQ30,
+                0, SimDirectFire.SimElevationPerMille(0, 0, false, false), armor.directArmor,
+                Q(armor.minReduction), Q(armor.maxReduction), sx, sz, 0, Q(1), flank, ref rng).DamageMhp;
         }
 
         // N riflemen volley-firing from an arc (full circle when span is 360).
@@ -110,24 +118,22 @@ namespace OCP
         // seconds to kill (timestamp of the killing volley) and mean shots
         // fired (volleys stop at the killing shot: no overkill padding).
         static void InfCell(int count, float arcCenterDeg, float arcSpanDeg,
-            CombatBody body, BodyArmor[] armor, int hp, bool preseed, float preseedDeg,
-            float sigma, uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
+            SimBody body, BodyArmor armor, int hp, bool preseed, float preseedDeg,
+            long sigma, uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
         {
-            var bodies = new CombatBody[] { body };
-            var shots = new DirectShot[1];
-            var hits = new DirectHit[1];
+            var bodies = new SimBody[] { body };
             var total = 0.0;
             var fired = 0.0;
             for (var t = 0; t < InfTrials; t++)
             {
-                var rng = new XorShift(HashSeed(seedBase + (uint)t));
-                var mem = new FlankMemory[] { new FlankMemory() };
+                var rng = new SimXorShift(HashSeed(seedBase + (uint)t));
+                var mem = new SimDirectFire.SimFlankMemory();
                 if (preseed)
-                    mem[0].RecordAndBonus(-1f, preseedDeg * System.MathF.PI / 180f);
-                var dealt = 0f;
+                    mem.RecordAndBonus(-1000, (int)(preseedDeg * 1000000));
+                var dealt = 0;
                 var volleys = 0;
                 var trialShots = 0;
-                while (dealt < hp / 1000f && volleys < 200)
+                while (dealt < hp && volleys < 200)
                 {
                     for (var k = 0; k < count; k++)
                     {
@@ -139,11 +145,11 @@ namespace OCP
                         var rad = bearing * System.MathF.PI / 180f;
                         var mx = RangeM * System.MathF.Sin(rad);
                         var mz = RangeM * System.MathF.Cos(rad);
-                        dealt += Fire(ref rng, mx, 1.2f, mz, 0f, 1.5f, 0f,
+                        dealt += Fire(ref rng, mx, 1.2f, mz,
                             sigma, RifleDamage, bodies, armor, mem,
-                            volleys * RiflePeriod, shots, hits, terrain);
+                            volleys * RiflePeriod, terrain);
                         trialShots++;
-                        if (dealt >= hp / 1000f)
+                        if (dealt >= hp)
                             break;
                     }
                     volleys++;
@@ -156,13 +162,11 @@ namespace OCP
         }
 
         // One gun firing from a fixed bearing until the target dies.
-        static void GunCell(int damage, float period, float sigma, float shooterDeg,
-            CombatBody body, BodyArmor[] armor, int hp, bool preseed, float preseedDeg,
+        static void GunCell(int damage, float period, long sigma, float shooterDeg,
+            SimBody body, BodyArmor armor, int hp, bool preseed, float preseedDeg,
             uint seedBase, out float meanSeconds, out float meanShots, IShotOcclusion terrain)
         {
-            var bodies = new CombatBody[] { body };
-            var shots = new DirectShot[1];
-            var hits = new DirectHit[1];
+            var bodies = new SimBody[] { body };
             var rad = shooterDeg * System.MathF.PI / 180f;
             var mx = RangeM * System.MathF.Sin(rad);
             var mz = RangeM * System.MathF.Cos(rad);
@@ -170,16 +174,16 @@ namespace OCP
             var fired = 0.0;
             for (var t = 0; t < GunTrials; t++)
             {
-                var rng = new XorShift(HashSeed(seedBase + (uint)t));
-                var mem = new FlankMemory[] { new FlankMemory() };
+                var rng = new SimXorShift(HashSeed(seedBase + (uint)t));
+                var mem = new SimDirectFire.SimFlankMemory();
                 if (preseed)
-                    mem[0].RecordAndBonus(-1f, preseedDeg * System.MathF.PI / 180f);
-                var dealt = 0f;
+                    mem.RecordAndBonus(-1000, (int)(preseedDeg * 1000000));
+                var dealt = 0;
                 var n = 0;
-                while (dealt < hp / 1000f && n < 2000)
+                while (dealt < hp && n < 2000)
                 {
-                    dealt += Fire(ref rng, mx, 2f, mz, 0f, 1.5f, 0f,
-                        sigma, damage, bodies, armor, mem, n * period, shots, hits, terrain);
+                    dealt += Fire(ref rng, mx, 2f, mz,
+                        sigma, damage, bodies, armor, mem, n * period, terrain);
                     n++;
                 }
                 total += (n - 1) * period;
@@ -187,6 +191,27 @@ namespace OCP
             }
             meanSeconds = (float)(total / GunTrials);
             meanShots = (float)(fired / GunTrials);
+        }
+
+        static void VerifyArmor(SimBody buggy, BodyArmor buggyArmor, SimBody tank, BodyArmor tankArmor,
+            IShotOcclusion terrain)
+        {
+            // Replay the same centered shot so only armor and facing change.
+            int Shot(SimBody body, BodyArmor armor, bool front, int damage = 40000)
+            {
+                var rng = new SimXorShift(1234);
+                return Fire(ref rng, front ? 0 : RangeM, 2, front ? RangeM : 0,
+                    0, damage, new[] { body }, armor, new SimDirectFire.SimFlankMemory(), 0, terrain);
+            }
+
+            int raw = Shot(tank, default, false);
+            int side = Shot(tank, tankArmor, false);
+            int front = Shot(tank, tankArmor, true);
+            if (raw <= TankDirectArmor || raw - side != TankDirectArmor ||
+                raw - Shot(buggy, buggyArmor, false) != BuggyDirectArmor ||
+                front < side * (1 - ArmorMax) - 1 || front > side * (1 - ArmorMin) + 1 ||
+                Shot(tank, tankArmor, false, 1000) != 0)
+                throw new System.InvalidOperationException("Matrix armor regression.");
         }
 
         public static string Run(bool clipToMap = false)
@@ -200,23 +225,21 @@ namespace OCP
             text.AppendLine("Transport combat: 1m exterior seated profile, 25% max HP emergency exit damage.");
             text.AppendLine("81mm mortar scenario: " + MortarCapacity + " rounds, "
                 + MortarRapidPeriod + "s rapid, " + MortarSustainedPeriod + "s sustained (checked in Unity).");
-            var sigRifle = DirectAim.SigmaFromAccuracy(RifleAcc);
-            var sigPulsar = DirectAim.SigmaFromAccuracy(PulsarAcc);
-            var sigAC = DirectAim.SigmaFromAccuracy(ACAcc);
-            var sigMid = DirectAim.SigmaFromAccuracy(MidAcc);
-            var sigCannon = DirectAim.SigmaFromAccuracy(CannonAcc);
+            var sigRifle = Sigma(RifleAcc);
+            var sigPulsar = Sigma(PulsarAcc);
+            var sigAC = Sigma(ACAcc);
+            var sigMid = Sigma(MidAcc);
+            var sigCannon = Sigma(CannonAcc);
 
-            CombatBody buggy;
-            buggy.x = 0f; buggy.z = 0f;
-            buggy.halfWidth = BuggyWidthM * 0.5f; buggy.halfLength = BuggyLengthM * 0.5f; buggy.topY = BuggyHeightM;
-            CombatBody tank;
-            tank.x = 0f; tank.z = 0f;
-            tank.halfWidth = TankWidthM * 0.5f; tank.halfLength = TankLengthM * 0.5f; tank.topY = TankHeightM;
-            var buggyArmor = new BodyArmor[1];
-            buggyArmor[0].directArmor = BuggyDirectArmor;
-            var tankArmor = new BodyArmor[1];
-            tankArmor[0] = BodyArmor.FromYaw(0f, ArmorMin, ArmorMax);
-            tankArmor[0].directArmor = TankDirectArmor;
+            var buggy = new SimBody { hw = Um(BuggyWidthM) / 2000, hl = Um(BuggyLengthM) / 2000,
+                topY = Um(BuggyHeightM) / 1000 };
+            var tank = new SimBody { hw = Um(TankWidthM) / 2000, hl = Um(TankLengthM) / 2000,
+                topY = Um(TankHeightM) / 1000 };
+            var buggyArmor = new BodyArmor { directArmor = BuggyDirectArmor };
+            var tankArmor = BodyArmor.FromYaw(0f, ArmorMin, ArmorMax);
+            tankArmor.directArmor = TankDirectArmor;
+            VerifyArmor(buggy, buggyArmor, tank, tankArmor, terrain);
+            text.AppendLine("Simulation armor checks passed (seed 1234, flat, frontal and zero floor).");
 
             text.AppendLine("Carrier motion: " + MortarForwardSpeed + " m/s forward, " + MortarReverseSpeed + " m/s reverse, " + MortarTurnRate + " deg/s yaw.");
             text.AppendLine("Braking (m/s^2), recorded separately from combat: infantry " + InfantryBraking
@@ -224,7 +247,7 @@ namespace OCP
             text.AppendLine("Balance matrix: mean seconds to kill @300m (deterministic).");
             text.AppendLine("Tank cannon traverse: " + CannonTraverseDeg + " deg at " + CannonTraverseDegS
                 + " deg/s; timing starts with aim aligned.");
-            text.AppendLine("Accuracy profiles use a 1 x 1 m target at " + DirectAim.ReferenceRangeM + " m.");
+            text.AppendLine("Accuracy profiles use a 1 x 1 m target at " + SimDirectAim.ReferenceRangeUm / 1000000 + " m.");
             text.AppendLine("Stats: rifle " + (RifleDamage / 1000f) + "/" + RiflePeriod + "s"
                 + " pulsar " + (PulsarDamage / 1000f) + "/" + PulsarPeriod + "s"
                 + " AC " + (ACDamage / 1000f) + "/" + ACPeriod + "s"
@@ -235,7 +258,7 @@ namespace OCP
             text.AppendLine(string.Format("shooter  | {0,14} | {1,14} | {2,14} | {3,14} | {4,14} |",
                 "buggy", "buggyFlanked", "tankFrontal", "tankSide", "tankSideFl"));
             text.AppendLine("Cells read: mean seconds (mean shots). Buggy direct armor "
-                + BuggyDirectArmor + ", tank direct armor " + TankDirectArmor + ".");
+                + BuggyDirectArmor / 1000f + " HP, tank direct armor " + TankDirectArmor / 1000f + " HP.");
 
             uint cell = 0;
             cell = EmitInfRow(text, 4, sigRifle, buggy, tank, buggyArmor, tankArmor, cell,
@@ -254,14 +277,14 @@ namespace OCP
                 buggy, tank, buggyArmor, tankArmor, cell, ref failures, terrain);
 
             if (failures == 0)
-                text.AppendLine("MATRIX OK (35 cells, all finite)");
+                text.AppendLine("MATRIX OK (35 cells below 300 s)");
             else
                 text.AppendLine("MATRIX FAILURES: " + failures);
             return text.ToString();
         }
 
-        static uint EmitInfRow(System.Text.StringBuilder text, int count, float sigma,
-            CombatBody buggy, CombatBody tank, BodyArmor[] buggyArmor, BodyArmor[] tankArmor,
+        static uint EmitInfRow(System.Text.StringBuilder text, int count, long sigma,
+            SimBody buggy, SimBody tank, BodyArmor buggyArmor, BodyArmor tankArmor,
             uint baseSeed, ref int failures, IShotOcclusion terrain)
         {
             var label = "inf" + count + (count < 10 ? "     " : "    ");
@@ -289,8 +312,8 @@ namespace OCP
         }
 
         static uint EmitGunRow(System.Text.StringBuilder text, string label, int damage,
-            float period, float sigma, CombatBody buggy, CombatBody tank,
-            BodyArmor[] buggyArmor, BodyArmor[] tankArmor, uint baseSeed, ref int failures, IShotOcclusion terrain)
+            float period, long sigma, SimBody buggy, SimBody tank,
+            BodyArmor buggyArmor, BodyArmor tankArmor, uint baseSeed, ref int failures, IShotOcclusion terrain)
         {
             text.Append(label);
             text.Append("| ");

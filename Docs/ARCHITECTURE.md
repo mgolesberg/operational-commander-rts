@@ -29,6 +29,12 @@ With Unity 6000.6.11f1, run `Sim.Tests.DeterminismChecks.Verify` through
 launch `Build/SimVerification/SimVerification.exe -batchmode -nographics`.
 The Unity editor generates the temporary verification scene.
 
+### Indirect damage
+
+The gameplay checkpoint uses schema `0x47504C02`. Saves from the previous gameplay schema are rejected because the new blast and fragment bases cannot be recovered from the former profiles. Non-gameplay checkpoints retain their existing schema. Mounted and in-flight settings store the two bases in milli-HP and rebuild the prepared equations on load.
+
+`Simulation.IndirectWeapons` delivers an impact to `ExplosionScene`. The scene gathers units and registered building boxes, evaluates all damage against the same geometry, then applies health changes in stable order. `RegisterGameplayBuilding` binds health and armor to a collision box before the first tick. Plain ray boxes remain indestructible cover. The building construction and presentation systems are separate future work. See [explosive gameplay](explosives_v0.2.0.md).
+
 ## Folder logic (why this shape)
 
 From the Unity repository root, the sibling Obsidian vault is at `../docs-rts/`.

@@ -1,4 +1,4 @@
-// Float Gaussian reference for headless comparisons and the balance matrix.
+// Float Gaussian reference for headless comparisons.
 using System;
 
 namespace OCP

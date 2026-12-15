@@ -15,6 +15,13 @@ namespace OCP
         int logCount;
         int redBuggy = -1;
         bool pingFlip;
+        CombatTestPlan combat;
+        int site;
+        bool follow = true;
+        RtsCamera testCamera;
+        float firstShot = -1;
+        static readonly string[] SiteNames = { "Grenade", "81 mm mortar", "155 mm shell", "500 lb bomb" };
+        static readonly string[] TargetNames = { "Infantry", "Buggy", "Carrier", "Tank" };
         float clock;
         int trenchTank = -1;
         bool trenchEngaged;
@@ -37,6 +44,13 @@ namespace OCP
         {
             clock = time;
             CountDeaths();
+            if (combat != null)
+            {
+                if (firstShot < 0 && Sim.FiredShots.Count > 0) firstShot = time;
+                if (follow && testCamera != null && site < 3 && time >= CombatTestPlan.ImpactSeconds(site) + 4)
+                    ShowSite(site + 1);
+                return;
+            }
             PingPongRedBuggy();
             if (scene.scenario == ScenarioBootstrap.DemoScenario.TrenchRat)
                 TickTrenchRat();
@@ -72,6 +86,23 @@ namespace OCP
 
         internal void SpawnForces()
         {
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.InfantryAmbush)
+            {
+                combat = new CombatTestPlan(scene.Match);
+                combat.StartAmbush(scene.gameObject.scene.name, (tank, x, z, yaw) => scene.SpawnUnit(tank ? scene.tankDef : scene.infantryDef,
+                    tank ? scene.playerSide : 1 - scene.playerSide, x, z, initialYaw: yaw));
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.GroundburstTest)
+            {
+                combat = new CombatTestPlan(scene.Match);
+                testCamera = Camera.main.GetComponent<RtsCamera>();
+                var defs = new[] { scene.infantryDef, scene.buggyDef, scene.mortarDef, scene.tankDef };
+                combat.StartRange(scene.World, (kind, x, z) => scene.SpawnUnit(defs[kind], scene.playerSide, x, z),
+                    index => IndirectBattery.SettingsFor(scene.testBursts[index]));
+                ShowSite(0);
+                return;
+            }
             // Large-map probe scenes are friendly-only: a small combined-arms
             // group the player can move around, no enemies, nothing scripted.
             if (scene.scenario == ScenarioBootstrap.DemoScenario.Crucible || scene.scenario == ScenarioBootstrap.DemoScenario.Gettysburg)
@@ -290,8 +321,70 @@ namespace OCP
             Debug.Log("OCP " + line);
         }
 
+        void ShowSite(int index)
+        {
+            site = index;
+            var center = CombatTestPlan.Sites[site];
+            testCamera.JumpTo(new Vector3(center.X, 0, center.Z));
+        }
+
+        void DrawCombat()
+        {
+            var previous = GUI.contentColor;
+            GUI.contentColor = Color.white;
+            bool range = scene.scenario == ScenarioBootstrap.DemoScenario.GroundburstTest;
+            var panel = new Rect(10, 10, 338, range ? 202 : 82);
+            if (Event.current.type == EventType.MouseDown && panel.Contains(Event.current.mousePosition))
+                RtsCamera.suppressEmptyClick = true;
+            GUI.Box(panel, GUIContent.none);
+            if (range)
+            {
+                float remaining = CombatTestPlan.ImpactSeconds(site) - clock;
+                string status = remaining > 0 ? $"Impact in {remaining:F1}s" : "Impact complete";
+                GUI.Label(new Rect(22, 16, 315, 22), $"{site + 1}/4   {SiteNames[site]}    |    {status}");
+                GUI.Label(new Rect(22, 41, 90, 20), "HP left");
+                for (int col = 0; col < 4; col++)
+                {
+                    int x = 112 + 58 * col;
+                    GUI.Label(new Rect(x, 41, 56, 20), CombatTestPlan.Distances[col] + " m");
+                    for (int row = 0; row < 4; row++)
+                    {
+                        int id = combat.Targets[site, 4 * row + col];
+                        int y = 64 + 22 * row;
+                        if (col == 0) GUI.Label(new Rect(22, y, 90, 20), TargetNames[row]);
+                        GUI.Label(new Rect(x, y, 56, 20), Sim.IsAlive(id) ? (Sim.HP(id) / 1000f).ToString("0.0") : "Out");
+                    }
+                }
+                for (int i = 0; i < 4; i++)
+                    if (GUI.Button(new Rect(22 + 42 * i, 164, 38, 28), (i + 1).ToString()))
+                    {
+                        follow = false;
+                        ShowSite(i);
+                    }
+                if (GUI.Button(new Rect(196, 164, 138, 28), follow ? "Following impacts" : "Follow impacts"))
+                {
+                    follow = !follow;
+                    if (follow) ShowSite(Mathf.Clamp(Mathf.FloorToInt((clock - 1) / 7), 0, 3));
+                }
+            }
+            else
+            {
+                string state = combat.Released ? "Idle" : "Quiet Move / Hold Fire";
+                string shots = firstShot < 0 ? "Waiting for fire" : $"First shot {firstShot:F1}s";
+                GUI.Label(new Rect(22, 16, 315, 22), $"Infantry ambush    |    {clock:F1}s    |    {state}");
+                GUI.Label(new Rect(22, 41, 315, 22), $"Release at x = {CombatTestPlan.TriggerX} m    |    {shots}");
+                GUI.Label(new Rect(22, 62, 315, 22), $"Tank HP   {Sim.HP(combat.Tank) / 1000f:0.0}");
+            }
+            GUI.contentColor = previous;
+        }
+
         internal void Draw()
         {
+            if (combat != null)
+            {
+                DrawCombat();
+                return;
+            }
             GUI.contentColor = Color.black;
             var y = 10f;
             var title = "Orders demo";

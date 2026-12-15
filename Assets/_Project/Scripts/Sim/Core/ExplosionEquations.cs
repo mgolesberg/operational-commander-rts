@@ -18,14 +18,17 @@ namespace Sim.Core
         const int ReferenceArea = 5000;
         const int Samples = 9;
         const int DamageBits = 16;
-        const int WeakShift = 2; // One quarter of the full base, before random variation.
+        const int WeakShift = 2;
+        const long WeakAtCasualty = 3 * One / 4;
+        const int WeakBaseLimitMhp = 6000;
+        readonly int weakSourceMhp;
         readonly int lethal, casualty, blast, frag, scale, halfDepth;
         public readonly int SearchCm, BlastSearchCm, LastBlastCm;
-        public readonly long CasualtyChanceQ30, LethalOutcomeQ30, CasualtyOutcomeQ30;
+        public readonly long CasualtyChanceQ30, LethalOutcomeQ30, CasualtyOutcomeQ30, OverNineAtCasualtyQ30;
         public readonly ExplosionWarnings Warnings;
 
         public ExplosionEquations(int lethalCm, int casualtyCm, int blastMhp, int fragMhp,
-            int scaleCm = 100, int halfDepthCm = 50)
+            int scaleCm = 500, int halfDepthCm = 50)
         {
             if (casualtyCm <= 0 || casualtyCm > int.MaxValue / 5)
                 throw new ArgumentOutOfRangeException(nameof(casualtyCm));
@@ -38,6 +41,8 @@ namespace Sim.Core
             casualty = casualtyCm;
             blast = blastMhp;
             frag = fragMhp;
+            // Keep quarter-milli-HP precision until after the damage roll.
+            weakSourceMhp = Math.Min(frag, WeakBaseLimitMhp << WeakShift);
             scale = scaleCm;
             halfDepth = halfDepthCm;
             SearchCm = casualty * 5;
@@ -59,12 +64,11 @@ namespace Sim.Core
             }
 
             Warnings = ExplosionWarnings.None;
-            LethalOutcomeQ30 = CasualtyOutcomeQ30 = CasualtyChanceQ30 = 0;
+            LethalOutcomeQ30 = CasualtyOutcomeQ30 = CasualtyChanceQ30 = OverNineAtCasualtyQ30 = 0;
             if (frag == 0) return;
             long lethalSuccess = Success(frag, 10001);
-            long full = Success(frag, 4000);
-            // Quarter-strength hits reach 4 HP when the unscaled roll reaches 16 HP.
-            long mixture = (full + Success(frag, 4000 << WeakShift)) / 2;
+            long full = Success(frag, 4001);
+            long mixture = Mixture(frag, weakSourceMhp, 4001);
             if (frag < 20000) Warnings |= ExplosionWarnings.BelowLethalMinimum;
             if (lethalSuccess * 100 <= 95 * One) Warnings |= ExplosionWarnings.LethalImpossible;
             if (full < One / 2) Warnings |= ExplosionWarnings.CasualtyImpossible;
@@ -74,7 +78,12 @@ namespace Sim.Core
                 Math.Min(LethalChance, (One * One / 2 + mixture / 2) / mixture);
             LethalOutcomeQ30 = Outcome(LethalChance, lethalSuccess);
             CasualtyOutcomeQ30 = Outcome(CasualtyChanceQ30, mixture);
+            OverNineAtCasualtyQ30 = Outcome(CasualtyChanceQ30, Mixture(frag, weakSourceMhp, 9001));
         }
+
+        static long Mixture(int full, int weak, long minimum) =>
+            Mul(One - WeakAtCasualty, Success(full, minimum)) +
+            Mul(WeakAtCasualty, Success(weak, minimum << WeakShift));
 
         // NextQ30 has 24 random bits. Count draws whose truncated result meets the threshold.
         static long Success(long damage, long minimum)
@@ -114,8 +123,8 @@ namespace Sim.Core
         public long WeakeningQ30(int cm)
         {
             if (cm <= lethal) return 0;
-            if (cm <= casualty) return (cm - lethal) * (One / 2) / (casualty - lethal);
-            return One / 2 + (Math.Min(cm, SearchCm) - casualty) * (One / 2) / (SearchCm - casualty);
+            if (cm <= casualty) return (cm - lethal) * WeakAtCasualty / (casualty - lethal);
+            return WeakAtCasualty + (Math.Min(cm, SearchCm) - casualty) * (One - WeakAtCasualty) / (SearchCm - casualty);
         }
 
         public long UnobstructedQ30(int cm, long areaCm2)
@@ -199,7 +208,7 @@ namespace Sim.Core
             {
                 bool weak = Draw(seed, 2) < WeakeningQ30(cm);
                 int shift = 30 - DamageBits + (weak ? WeakShift : 0);
-                long rolled = (long)frag * (One / 2 + Draw(seed, 3)) >> shift;
+                long rolled = (long)(weak ? weakSourceMhp : frag) * (One / 2 + Draw(seed, 3)) >> shift;
                 total = Math.Max(0, rolled - ((long)directArmorMhp << DamageBits));
                 if (aboveTop) total += total / 4;
             }

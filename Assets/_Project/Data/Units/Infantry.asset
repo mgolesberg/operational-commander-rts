@@ -21,8 +21,8 @@ MonoBehaviour:
   health: 10000
   directArmor: 0
   blastArmor: 0
-  lengthM: 1
-  widthM: 1
+  lengthM: 0.45
+  widthM: 0.5
   heightM: 2
   gunOverhangM: 0
   sizeClass: micro
@@ -57,8 +57,8 @@ MonoBehaviour:
     mountDirectionDeg: 0
     freeTraverseDeg: 45
     freeTraverseDegS: 120
-    minElevationDeg: 0
-    maxElevationDeg: 180
+    minElevationDeg: -90
+    maxElevationDeg: 90
     verticalDegS: 180
     topSpeedReductionWhenFiringMS: 0
     movingAccuracyReduction: 0.4

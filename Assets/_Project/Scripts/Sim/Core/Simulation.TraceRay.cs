@@ -93,6 +93,7 @@ namespace Sim.Core
         {
             buildingRayIndex?.Remove(id);
             buildingRayBoxes?.Remove(id);
+            buildingHealth.Remove(id);
         }
         private SpatialIndex gameplayRayIndex;
         private ulong gameplayRayTick;

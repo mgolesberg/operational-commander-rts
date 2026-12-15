@@ -44,7 +44,7 @@ namespace Sim.Core
             internal int[] internalSpots { get { return orderState.InternalSpots; } }
             internal int[] carrier { get { return orderState.Carrier; } }
             internal int[] seat { get { return orderState.Seat; } }
-            // Hit points in milli-HP (1 hp = 1000), matching SimDamage and
+            // Hit points in milli-HP (1 hp = 1000), matching ExplosionEquations and
             // FinishShotMhp. Integer from here down; views convert back.
             internal readonly int[] hp;
             internal readonly int[] maxHp;

@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: GP bomb Mk81, impact.
   maximumRangeM: 0
   effectiveRangeM: 0
-  damagePerHit: 1880000
+  damagePerHit: 282000
   secondsPerShot: 10
   avoidInfantry: 0
   mountSpot: 
@@ -24,11 +24,9 @@ MonoBehaviour:
   tntEquivalentKg: 47
   lethalRadiusM: 10
   casualtyRadiusM: 36
-  casualtyDamage: 4286
-  maxDamage: 1880000
-  groundBurstProfile: 2
+  maxBlastDamage: 250
+  maxFragDamage: 32
   burstHeightM: 0
-  purePressure: 0
   craterRadiusM: 2.5
   craterDepthM: 1.5
   flight: 2

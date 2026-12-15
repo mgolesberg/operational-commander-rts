@@ -9,10 +9,18 @@ namespace Sim.Core
     {
         public long RangeMm, MinCepMm, MaxCepMm, ExponentQ30, AspectQ30;
         public long RapidMs, SustainedMs, ReloadMs;
-        public long BurstHeightMm, LethalUm, CasualtyUm, CraterUm;
-        public int CasualtyDamage, MaxDamage;
-        public bool HighArc, PurePressure;
-        public SimBurstProfile Profile;
+        public long BurstHeightMm, LethalUm, CasualtyUm;
+        public int BlastMhp, FragMhp;
+        public bool HighArc;
+        internal ExplosionEquations Equations;
+
+        internal IndirectWeaponSettings Prepare()
+        {
+            if (LethalUm < 0 || BurstHeightMm < 0) throw new ArgumentOutOfRangeException();
+            Equations = new ExplosionEquations(checked((int)((LethalUm + 5000) / 10000)),
+                checked((int)((CasualtyUm + 5000) / 10000)), BlastMhp, FragMhp);
+            return this;
+        }
     }
 
     public readonly struct IndirectFireForecast
@@ -56,13 +64,26 @@ namespace Sim.Core
     {
         private IndirectWeaponState indirectWeapons;
 
-        public void InstallIndirectWeapon(int id, int slot, IndirectWeaponSettings settings, int capacity)
+        public ExplosionEquations InstallIndirectWeapon(int id, int slot, IndirectWeaponSettings settings, int capacity)
         {
             if (gameplayTracker == null || Tick != 0 || !gameplayOrders.IsAlive(id) ||
                 (uint)slot >= GameplayUnits.MaxSlots)
                 throw new InvalidOperationException("Indirect mounts require a registered unit before the first tick.");
+            settings = settings.Prepare();
             indirectWeapons ??= new IndirectWeaponState(this);
             indirectWeapons.Install(id, slot, settings, Math.Max(0, capacity));
+            return settings.Equations;
+        }
+
+        // Scenario setup only. Use the normal in-flight queue, checkpoint and impact path
+        // without inventing a launcher or adding a delivery mode to player orders.
+        public void ScheduleGroundImpact(IndirectWeaponSettings settings, int xCm, int yCm, int tick)
+        {
+            if (Tick != 0 || gameplayOrders == null || tick <= 0 || settings.BurstHeightMm != 0)
+                throw new InvalidOperationException("Ground fixtures require a fresh match and a positive impact tick.");
+            settings = settings.Prepare();
+            indirectWeapons ??= new IndirectWeaponState(this);
+            indirectWeapons.Schedule(new IndirectPointMm(xCm * 10L, yCm * 10L), settings, tick);
         }
 
         public int IndirectAmmo(int id, int slot) => indirectWeapons?.Ammo(id, slot) ?? 0;
@@ -121,15 +142,13 @@ namespace Sim.Core
             private readonly GameplayUnits units;
             private readonly ITerrainQueries map;
             private readonly SimTerrainQueries nativeMap;
-            private readonly IExplosionTerrain cover;
-            private readonly Func<PointCm, PointCm, int, int> obstruction;
+            private readonly ExplosionScene scene;
             private readonly Mount[,] mounts;
             private readonly IndirectPointMm[] previous, velocity;
             private readonly Dictionary<(byte Team, int Target), int> correction = new Dictionary<(byte, int), int>();
             private readonly List<Round> inFlight = new List<Round>();
             private readonly List<IndirectRoundView> launches = new List<IndirectRoundView>();
             private readonly List<IndirectRoundView> impacts = new List<IndirectRoundView>();
-            private readonly List<uint> candidates = new List<uint>();
             private SimXorShift rng;
             private bool havePrevious;
 
@@ -144,13 +163,7 @@ namespace Sim.Core
                 units = world.gameplayOrders;
                 map = units.terrain;
                 nativeMap = map as SimTerrainQueries;
-                if (nativeMap != null)
-                    obstruction = nativeMap.Rays.ObstructionCm;
-                else
-                {
-                    cover = (IExplosionTerrain)map;
-                    obstruction = LegacyObstruction;
-                }
+                scene = new ExplosionScene(world, map);
                 mounts = new Mount[world.Capacity, GameplayUnits.MaxSlots];
                 previous = new IndirectPointMm[world.Capacity];
                 velocity = new IndirectPointMm[world.Capacity];
@@ -161,6 +174,16 @@ namespace Sim.Core
 
             internal void Install(int id, int slot, IndirectWeaponSettings settings, int rounds) =>
                 mounts[id, slot] = new Mount { Settings = settings, Capacity = rounds, Rounds = rounds };
+
+            internal void Schedule(IndirectPointMm point, IndirectWeaponSettings settings, int tick)
+            {
+                if (!Inside(point)) throw new ArgumentOutOfRangeException(nameof(point));
+                long height = GroundMm(point);
+                var forecast = new IndirectFireForecast(point, point, height, height, 0);
+                var view = new IndirectRoundView((ulong)++LaunchCount, forecast, point, height, 0, 0,
+                    tick * 1000L / SimMath.TickRate, settings.LethalUm);
+                inFlight.Add(new Round(view, settings, 0, -1));
+            }
 
             private Mount ReadMount(int id, int slot) =>
                 (uint)id < (uint)world.Capacity && (uint)slot < GameplayUnits.MaxSlots ? mounts[id, slot] : null;
@@ -286,12 +309,9 @@ namespace Sim.Core
                 writer.Write(settings.BurstHeightMm);
                 writer.Write(settings.LethalUm);
                 writer.Write(settings.CasualtyUm);
-                writer.Write(settings.CraterUm);
-                writer.Write(settings.CasualtyDamage);
-                writer.Write(settings.MaxDamage);
+                writer.Write(settings.BlastMhp);
+                writer.Write(settings.FragMhp);
                 writer.Write(settings.HighArc);
-                writer.Write(settings.PurePressure);
-                writer.Write((byte)settings.Profile);
             }
 
             private static IndirectWeaponSettings ReadSettings(BinaryReader reader) => new IndirectWeaponSettings
@@ -307,13 +327,10 @@ namespace Sim.Core
                 BurstHeightMm = reader.ReadInt64(),
                 LethalUm = reader.ReadInt64(),
                 CasualtyUm = reader.ReadInt64(),
-                CraterUm = reader.ReadInt64(),
-                CasualtyDamage = reader.ReadInt32(),
-                MaxDamage = reader.ReadInt32(),
-                HighArc = reader.ReadBoolean(),
-                PurePressure = reader.ReadBoolean(),
-                Profile = (SimBurstProfile)reader.ReadByte()
-            };
+                BlastMhp = reader.ReadInt32(),
+                FragMhp = reader.ReadInt32(),
+                HighArc = reader.ReadBoolean()
+            }.Prepare();
 
             internal bool Forecast(int id, int slot, IndirectPointMm point, long heightMm,
                 int target, out IndirectFireForecast forecast)
@@ -422,43 +439,7 @@ namespace Sim.Core
                 if (!Inside(view.Impact)) return;
                 var settings = round.Settings;
                 var burst = new PointCm(CmFromMm(view.Impact.X), CmFromMm(view.Impact.Y), CmFromMm(view.ImpactHeightMm));
-                int reach = (int)((Math.Max(settings.CraterUm, settings.CasualtyUm) * 4L + 9999L) / 10000L);
-                world.QueryUnits(new BoundsCm(burst.X - reach, burst.Y - reach, burst.X + reach, burst.Y + reach),
-                    candidates, out _);
-                int maximum = nativeMap != null ? nativeMap.Rays.MaximumElevationCm : (int)Math.Ceiling(cover.MaximumElevationM * 100d);
-                foreach (uint key in candidates)
-                {
-                    int id = (int)key;
-                    if (!units.IsAlive(id) || units.IsInside(id)) continue;
-                    PointCm feet = world.gameplayTracker.Center(id);
-                    long distance = SimIndirectTrajectory.RangeMm(view.Impact, Planar(feet)) * 1000L;
-                    if (distance > reach * 10000L + (long)Math.Ceiling(units.radius[id] * 1000000d)) continue;
-                    long yawUdeg = world.yaw[id] * 360000000L / 65536L;
-                    SimDirectAim.SinCosFull(SimDirectFire.WrapUdeg(yawUdeg), out long sin, out long cos);
-                    var exposure = units.IsExteriorRider(id) || distance <= settings.CraterUm
-                        ? SimExplosionExposure.Open
-                        : SimExplosionExposure.Sample(burst, feet, CmFromMm(units.heightUm[id] / 1000L),
-                            CmFromMm(2 * units.hitboxHalfWidthMm[id]), CmFromMm(2 * units.hitboxHalfLengthMm[id]),
-                            sin, cos, units.IsGameplayInfantry(id), units.hasArmor[id], maximum, obstruction);
-                    long height = (view.ImpactHeightMm - feet.Z * 10L) * 1000L;
-                    int damage = settings.Profile == SimBurstProfile.Legacy
-                        ? SimDamage.ResolveExposedDamageMhp(settings.LethalUm, settings.CasualtyUm,
-                            settings.CasualtyDamage, settings.MaxDamage, height, settings.PurePressure,
-                            settings.CraterUm, distance, exposure.BlastQ30, exposure.FragmentsQ30,
-                            units.armorBlast[id], exposure.FrontArmor, ref rng)
-                        : SimDamage.ResolveGroundBurstMhp(settings.Profile, settings.LethalUm, settings.CasualtyUm,
-                            settings.CasualtyDamage, settings.MaxDamage, height, settings.CraterUm, distance,
-                            exposure.BlastQ30, exposure.FragmentsQ30, units.armorBlast[id], units.armorDirect[id],
-                            exposure.FrontArmor, ref rng);
-                    world.ApplyGameplayExplosionDamage(id, damage, (view.FiredAtMs + view.DurationMs) / 1000f);
-                }
-            }
-
-            private int LegacyObstruction(PointCm start, PointCm end, int limit)
-            {
-                float depth = cover.TerrainObstruction(start.X / 100f, start.Z / 100f, start.Y / 100f,
-                    end.X / 100f, end.Z / 100f, end.Y / 100f, limit / 100f);
-                return depth > 0f ? Math.Max(1, Centimeters(depth)) : 0;
+                scene.Resolve(burst, settings.Equations, view.Id, (view.FiredAtMs + view.DurationMs) / 1000f);
             }
 
             private static IndirectPointMm Planar(PointCm p) => new IndirectPointMm(p.X * 10L, p.Y * 10L);

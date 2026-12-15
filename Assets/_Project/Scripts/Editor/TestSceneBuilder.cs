@@ -21,12 +21,12 @@ namespace OCP.Editor
         [MenuItem("OCP/Build All Test Scenes")]
         public static void BuildAllTestScenes()
         {
-            SyncUnitDefs();
             BuildFiringRange();
             BuildMapTestScene();
             BuildTerrainSpeedTestScene();
             BuildOrderQueueScene();
             BuildTrenchRatScene();
+            BuildCombatTestScenes();
             AssetDatabase.SaveAssets();
         }
 
@@ -42,11 +42,11 @@ namespace OCP.Editor
             ground.transform.position = new Vector3(30f, 0f, 250f);
             ApplyDirtToGroundPlane(ground);
 
-            var weapon = EnsurePulseRifle();
+            var weapon = RequireFixtureAsset<DirectWeaponDef>("Weapons/PulseRifle");
             var infantryTexture = FindTexture(InfantryAssetName);
             if (infantryTexture == null)
                 Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryDef = EnsureInfantry();
+            var infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
 
             var shooter300 = UnitFactory.Spawn(infantryDef, new Vector3(0f, 0f, 0f), "Shooter300");
             var shooter100 = UnitFactory.Spawn(infantryDef, new Vector3(20f, 0f, 0f), "Shooter100");
@@ -69,8 +69,13 @@ namespace OCP.Editor
             var commandObject = new GameObject("CommandWindow");
             var command = commandObject.AddComponent<CommandWindow>();
             command.weapons = new DirectWeaponDef[]
-                { weapon, EnsureBrowningPulsar(), EnsureTankCannon(),
-                  EnsureAsteroidBelt(), EnsureMediumCannon() };
+                {
+                    weapon,
+                    RequireFixtureAsset<DirectWeaponDef>("Weapons/BrowningPulsar"),
+                    RequireFixtureAsset<DirectWeaponDef>("Weapons/TankCannon"),
+                    RequireFixtureAsset<DirectWeaponDef>("Weapons/AsteroidBelt"),
+                    RequireFixtureAsset<DirectWeaponDef>("Weapons/MediumCannon")
+                };
             var placeholder = EnsurePlaceholderPortrait();
             command.portraits = new Texture2D[]
                 { infantryTexture, FindTexture(BuggyPortraitName), FindTexture(TankPortraitName),
@@ -246,7 +251,6 @@ namespace OCP.Editor
         static void BuildLargeMapScene(string scenePath, ScenarioBootstrap.DemoScenario scenario,
             int size, int stride)
         {
-            SyncUnitDefs();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var paint = scenario == ScenarioBootstrap.DemoScenario.Crucible
@@ -268,10 +272,10 @@ namespace OCP.Editor
 
             driver.scenario = scenario;
             driver.mapSize = size;
-            driver.infantryDef = EnsureInfantry();
-            driver.buggyDef = EnsurePulsarBuggy();
-            driver.tankDef = EnsureIronCurtainTank();
-            driver.mortarDef = EnsureMediumMortarCarrier();
+            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
+            driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
+            driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
 
             var settingsObject = new GameObject("SettingsWindow");
             settingsObject.AddComponent<SettingsWindow>();
@@ -377,29 +381,82 @@ namespace OCP.Editor
             view.bakedRevision = terrain.Revision;
         }
 
-        static void BuildOrderScene()
-        {
-            const string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        const string GroundburstPath = "Assets/_Project/Scenes/Test_Groundbursts.unity";
+        const string AmbushPath = "Assets/_Project/Scenes/InfAmbushScene.unity";
 
-            var terrain = SimTerrainQueries.CreateFlatTerrainWorld(400, 400, 1234);
-            var map = new TerrainSnapshots(terrain, 400, 400);
+        [MenuItem("OCP/Build Combat Test Scenes")]
+        public static void BuildCombatTestScenes()
+        {
+            BuildGroundburstScene();
+            BuildAmbushScene();
+            BuildSixInfantryAmbushScene();
+        }
+
+        [MenuItem("OCP/Build Groundburst Scene")]
+        public static void BuildGroundburstScene() =>
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.GroundburstTest, GroundburstPath);
+
+        [MenuItem("OCP/Build InfAmbushScene")]
+        public static void BuildAmbushScene() =>
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.InfantryAmbush, AmbushPath);
+
+        [MenuItem("OCP/Build " + CombatTestPlan.SixInfantryScene)]
+        public static void BuildSixInfantryAmbushScene() =>
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.InfantryAmbush,
+                "Assets/_Project/Scenes/" + CombatTestPlan.SixInfantryScene + ".unity");
+
+        // Scene builds read shared assets. Only the explicit Sync Unit Defs menu should rewrite stats.
+        static T RequireFixtureAsset<T>(string path) where T : Object =>
+            AssetDatabase.LoadAssetAtPath<T>("Assets/_Project/Data/" + path + ".asset")
+                ?? throw new FileNotFoundException("Missing test fixture asset", path);
+
+        static void BuildOrderScene(ScenarioBootstrap.DemoScenario scenario = ScenarioBootstrap.DemoScenario.OrderQueue,
+            string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity")
+        {
+            bool range = scenario == ScenarioBootstrap.DemoScenario.GroundburstTest;
+            bool fixture = scenario != ScenarioBootstrap.DemoScenario.OrderQueue;
+            int size = range ? CombatTestPlan.RangeSize : 400;
+            if (fixture && !Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                return;
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PopulateOrderScene(scenario, range, fixture, size);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new IOException("Could not save " + scenePath);
+            Debug.Log("OCP: saved " + scenePath);
+        }
+
+        static void PopulateOrderScene(ScenarioBootstrap.DemoScenario scenario, bool range, bool fixture, int size)
+        {
+            var terrain = SimTerrainQueries.CreateFlatTerrainWorld(size, size, 1234);
+            var map = new TerrainSnapshots(terrain, size, size);
             var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
             var materials = MakeTerrainMaterials();
-            const int chunkCells = 100;
-            for (var cz = 0; cz < 4; cz++)
-            {
-                for (var cx = 0; cx < 4; cx++)
-                {
-                    AddSimTerrainChunk(driver, map, materials, cx, cz, chunkCells, 1);
-                }
-            }
+            // Both fixtures are flat. A coarser visual mesh leaves Sim geometry unchanged.
+            int stride = fixture ? 10 : 1;
+            int quads = fixture ? 40 : 100;
+            int chunks = size / (quads * stride);
+            for (var cz = 0; cz < chunks; cz++)
+                for (var cx = 0; cx < chunks; cx++)
+                    AddSimTerrainChunk(driver, map, materials, cx, cz, quads, stride);
             // Ground clicks query the same surface used by the scene's orders.
 
-            driver.scenario = ScenarioBootstrap.DemoScenario.OrderQueue;
-            driver.infantryDef = EnsureInfantry();
-            driver.buggyDef = EnsurePulsarBuggy();
-            driver.tankDef = EnsureIronCurtainTank();
+            driver.scenario = scenario;
+            driver.mapSize = size;
+            driver.seed = 1234;
+            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
+            driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
+            if (range)
+            {
+                driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
+                driver.testBursts = new[]
+                {
+                    RequireFixtureAsset<PropelledWeaponDef>("Weapons/Explosives/Grenade"),
+                    RequireFixtureAsset<PropelledWeaponDef>("Weapons/Explosives/Mortar81mmGround"),
+                    RequireFixtureAsset<PropelledWeaponDef>("Weapons/Explosives/Shell155mmGround"),
+                    RequireFixtureAsset<PropelledWeaponDef>("Weapons/Explosives/Bomb500lbGround")
+                };
+            }
 
             var settingsObject = new GameObject("SettingsWindow");
             settingsObject.AddComponent<SettingsWindow>();
@@ -410,20 +467,21 @@ namespace OCP.Editor
             var killObject = new GameObject("KillTracker");
             killObject.AddComponent<KillTracker>().driver = driver;
 
-            var midpoint = new Vector3(150f, 0f, 200f);
+            var midpoint = range ? new Vector3(200, 0, 600)
+                : fixture ? new Vector3(180, 0, 195) : new Vector3(150f, 0f, 200f);
             var cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
             rts.focus = midpoint;
-            rts.pitch = 50f;
-            rts.distance = 250f;
+            rts.pitch = fixture ? 72f : 50f;
+            rts.distance = range ? 180f : 250f;
             rts.minDistance = 5f;
             rts.maxDistance = 1000f;
             rts.minX = -20f;
-            rts.maxX = 420f;
+            rts.maxX = size + 20f;
             rts.minZ = -20f;
-            rts.maxZ = 420f;
+            rts.maxZ = size + 20f;
             var input = cameraObject.AddComponent<OrderInput>();
             input.driver = driver;
 
@@ -435,8 +493,7 @@ namespace OCP.Editor
             light.type = LightType.Directional;
             lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
 
-            EditorSceneManager.SaveScene(scene, scenePath);
-            Debug.Log("OCP: saved " + scenePath);
+            if (fixture) return;
             Debug.Log("OCP: verify F-001 (box-select blue west, Shift+M/A/G legs run in order, S clears;"
                 + " walk attack-move/chase/attack-ground onto the Hide tank;"
                 + " legs green/blue/red, red X marks attack-ground)"
@@ -464,9 +521,9 @@ namespace OCP.Editor
 
             driver.scenario = ScenarioBootstrap.DemoScenario.TrenchRat;
             driver.mapSize = 700;
-            driver.infantryDef = EnsureInfantry();
-            driver.buggyDef = EnsurePulsarBuggy();
-            driver.tankDef = EnsureIronCurtainTank();
+            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
+            driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
 
             var settingsObject = new GameObject("SettingsWindow");
             settingsObject.AddComponent<SettingsWindow>();
@@ -501,7 +558,7 @@ namespace OCP.Editor
 
         // Notes are the source of truth: finds or creates the asset, then
         // syncs every field from the note. Inspector tweaks get overwritten
-        // on rebuild — tune stats in the note instead.
+        // on rebuild â€” tune stats in the note instead.
         static DirectWeaponDef FindOrCreateWeapon(string assetName, string path)
         {
             var guids = AssetDatabase.FindAssets(assetName);
@@ -538,28 +595,26 @@ namespace OCP.Editor
         }
 
         // Explosive defs mirror ocp-rts-notes/Weapons, Propelled.md (stats table).
-        // Inspector tweaks get overwritten on rebuild — tune stats in the note instead.
+        // Inspector tweaks get overwritten on rebuild â€” tune stats in the note instead.
         static PropelledWeaponDef EnsureExplosive(string asset, string display, string flavor,
-            float tnt, float lethal, float casualty, int maxDmg, float burstH, bool pure,
+            float tnt, float lethal, float casualty, int blastHp, int fragHp, float burstH,
             float craterR, float craterD, PropelledFlight flight, float speed, float drag,
-            float range, float period, GroundBurstProfile profile = GroundBurstProfile.Legacy)
+            float range, float period)
         {
             var def = FindOrCreatePropelledWeapon(asset, "Assets/_Project/Data/Weapons/Explosives/" + asset + ".asset");
             def.weaponName = display;
             def.flavorText = flavor;
             def.maximumRangeM = range;
             def.effectiveRangeM = range;
-            def.damagePerHit = maxDmg;
+            def.damagePerHit = (blastHp + fragHp) * 1000;
             def.secondsPerShot = period;
             def.avoidInfantry = false;
             def.tntEquivalentKg = tnt;
             def.lethalRadiusM = lethal;
             def.casualtyRadiusM = casualty;
-            def.casualtyDamage = (int)(ExplosiveDamage.GroundCasualtyPressure(profile) * 1000f + 0.5f);
-            def.groundBurstProfile = profile;
-            def.maxDamage = maxDmg;
+            def.maxBlastDamage = blastHp;
+            def.maxFragDamage = fragHp;
             def.burstHeightM = burstH;
-            def.purePressure = pure;
             def.craterRadiusM = craterR;
             def.craterDepthM = craterD;
             def.flight = flight;
@@ -582,7 +637,6 @@ namespace OCP.Editor
             else if (name.StartsWith("Rocket122mm")) profile = (40000f, 300f, 0f, 0f, 15f);
             else if (name.StartsWith("Rocket227mm")) profile = (70000f, 240f, 0f, 0f, 50f);
             else if (name.StartsWith("Rocket300mm")) profile = (70000f, 210f, 0f, 0f, 100f);
-            else if (name == "InfantryGrenadeLauncher") profile = (350f, 12f, 3f, 3f, 0f);
             else
             {
                 profile = default;
@@ -595,7 +649,7 @@ namespace OCP.Editor
             (float range, float cep, float rapid, float sustain, float reload) profile)
         {
             weapon.maximumRangeM = profile.range;
-            weapon.effectiveRangeM = weapon.name == "InfantryGrenadeLauncher" ? 150f : profile.range;
+            weapon.effectiveRangeM = profile.range;
             weapon.maximumCepM = profile.cep;
             weapon.secondsPerShot = profile.reload > 0f ? profile.reload : 60f / profile.rapid;
             weapon.sustainedSecondsPerShot = profile.sustain > 0f ? 60f / profile.sustain : 0f;
@@ -615,99 +669,96 @@ namespace OCP.Editor
                 ApplyDelivery(weapon, profile);
                 EditorUtility.SetDirty(weapon);
             }
-            EnsureExplosive("InfantryGrenadeLauncher", "40 mm Infantry Grenade Launcher", "Squad close support upgrade.",
-                0.07f, 5f, 15f, 40000, 0f, false, 0f, 0f,
-                PropelledFlight.Ballistic, 0f, 0f, 350f, 20f, GroundBurstProfile.FragmentDominant);
         }
 
         static PropelledWeaponDef EnsureGrenade()
         {
             return EnsureExplosive("Grenade", "Frag Grenade", "M67 numbers; the belt-fed 40mm shares the stat line.",
-                0.25f, 4f, 12f, 1000, 0f, false, 0f, 0f, PropelledFlight.Thrown, 15f, 1e-4f, 35f, 3f, GroundBurstProfile.FragmentDominant);
+                0.25f, 5f, 15f, 1, 20, 0f, 0f, 0f, PropelledFlight.Thrown, 15f, 1e-4f, 35f, 3f);
         }
 
         static PropelledWeaponDef Ensure60mmGround()
         {
             return EnsureExplosive("Mortar60mmGround", "60mm Mortar (Ground)", "Light mortar, M720.",
-                0.25f, 4f, 20f, 1000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 200f, 1e-4f, 3500f, 4f, GroundBurstProfile.FragmentDominant);
+                0.25f, 5f, 20f, 1, 22, 0f, 0f, 0f, PropelledFlight.Ballistic, 200f, 1e-4f, 3500f, 4f);
         }
 
         static PropelledWeaponDef Ensure81mmGround()
         {
             return EnsureExplosive("Mortar81mmGround", "81mm Mortar (Ground)", "Medium mortar, M821.",
-                0.95f, 7f, 34f, 40000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 250f, 1e-4f, 5900f, 5f, GroundBurstProfile.Mixed);
+                0.95f, 7f, 34f, 3, 24, 0f, 0f, 0f, PropelledFlight.Ballistic, 250f, 1e-4f, 5900f, 5f);
         }
 
         static PropelledWeaponDef Ensure120mmGround()
         {
             return EnsureExplosive("Mortar120mmGround", "120mm Mortar (Ground)", "Heavy mortar, M933.",
-                2.1f, 10f, 46f, 84000, 0f, false, 1.25f, 1f, PropelledFlight.Ballistic, 300f, 1e-4f, 7200f, 8f, GroundBurstProfile.Mixed);
+                2.1f, 10f, 46f, 6, 28, 0f, 1.25f, 1f, PropelledFlight.Ballistic, 300f, 1e-4f, 7200f, 8f);
         }
 
         static PropelledWeaponDef Ensure105mmGround()
         {
             return EnsureExplosive("Shell105mmGround", "105mm Shell (Ground)", "Light artillery, M1.",
-                2.75f, 9f, 42f, 110000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 600f, 2e-5f, 14000f, 6f, GroundBurstProfile.Mixed);
+                2.75f, 9f, 42f, 7, 28, 0f, 0f, 0f, PropelledFlight.Ballistic, 600f, 2e-5f, 14000f, 6f);
         }
 
         static PropelledWeaponDef Ensure155mmGround()
         {
             return EnsureExplosive("Shell155mmGround", "155mm Shell (Ground)", "Standard artillery, M795.",
-                10f, 14f, 58f, 400000, 0f, false, 2f, 1f, PropelledFlight.Ballistic, 650f, 2e-5f, 22000f, 20f, GroundBurstProfile.Mixed);
+                10f, 14f, 58f, 165, 36, 0f, 2f, 1f, PropelledFlight.Ballistic, 650f, 2e-5f, 22000f, 20f);
         }
 
         static PropelledWeaponDef Ensure122mmGround()
         {
             return EnsureExplosive("Rocket122mmGround", "122mm Rocket (Ground)", "Grad.",
-                6f, 6f, 20f, 240000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 800f, 2e-5f, 40000f, 3f, GroundBurstProfile.Mixed);
+                6f, 6f, 20f, 15, 26, 0f, 0f, 0f, PropelledFlight.Ballistic, 800f, 2e-5f, 40000f, 3f);
         }
 
         static PropelledWeaponDef Ensure227mmGround()
         {
             return EnsureExplosive("Rocket227mmGround", "227mm Rocket (Ground)", "GMLRS unitary.",
-                26.5f, 10f, 34f, 1060000, 0f, false, 0f, 0f, PropelledFlight.Ballistic, 900f, 2e-5f, 84000f, 30f, GroundBurstProfile.Mixed);
+                26.5f, 10f, 34f, 200, 32, 0f, 0f, 0f, PropelledFlight.Ballistic, 900f, 2e-5f, 84000f, 30f);
         }
 
         static PropelledWeaponDef Ensure300mmGround()
         {
             return EnsureExplosive("Rocket300mmGround", "300mm Rocket (Ground)", "Smerch unitary.",
-                95f, 16f, 48f, 3800000, 0f, false, 3.25f, 1.5f, PropelledFlight.Ballistic, 1000f, 2e-5f, 90000f, 60f, GroundBurstProfile.Mixed);
+                95f, 16f, 48f, 500, 36, 0f, 3.25f, 1.5f, PropelledFlight.Ballistic, 1000f, 2e-5f, 90000f, 60f);
         }
 
         static PropelledWeaponDef EnsureMk81Ground()
         {
             return EnsureExplosive("Bomb250lbGround", "250lb Bomb (Ground)", "GP bomb Mk81, impact.",
-                47f, 10f, 36f, 1880000, 0f, false, 2.5f, 1.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
+                47f, 10f, 36f, 250, 32, 0f, 2.5f, 1.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
         }
 
         static PropelledWeaponDef EnsureMk82Ground()
         {
             return EnsureExplosive("Bomb500lbGround", "500lb Bomb (Ground)", "GP bomb Mk82, impact.",
-                93f, 14f, 58f, 3720000, 0f, false, 4f, 2.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
+                93f, 14f, 58f, 500, 36, 0f, 4f, 2.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
         }
 
         static PropelledWeaponDef EnsureMk83Ground()
         {
             return EnsureExplosive("Bomb1000lbGround", "1000lb Bomb (Ground)", "GP bomb Mk83, impact.",
-                216f, 20f, 78f, 8640000, 0f, false, 5f, 3.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
+                216f, 20f, 78f, 1000, 40, 0f, 5f, 3.5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
         }
 
         static PropelledWeaponDef EnsureMk84Ground()
         {
             return EnsureExplosive("Bomb2000lbGround", "2000lb Bomb (Ground)", "GP bomb Mk84, impact.",
-                459f, 26f, 100f, 18360000, 0f, false, 6.5f, 5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f, GroundBurstProfile.Mixed);
+                459f, 26f, 100f, 2000, 44, 0f, 6.5f, 5f, PropelledFlight.Dropped, 150f, 2e-5f, 0f, 10f);
         }
 
         static PropelledWeaponDef EnsureWarhead50kg()
         {
             return EnsureExplosive("Warhead50kg", "Generic 50kg Warhead", "Misc warhead, pure pressure per the chart.",
-                53.5f, 4f, 18f, 2140000, 0f, true, 2.75f, 1.5f, PropelledFlight.Static, 0f, 0f, 0f, 30f, GroundBurstProfile.PressureOnly);
+                53.5f, 4f, 18f, 250, 0, 0f, 2.75f, 1.5f, PropelledFlight.Static, 0f, 0f, 0f, 30f);
         }
 
         static PropelledWeaponDef EnsureWarhead100kg()
         {
             return EnsureExplosive("Warhead100kg", "Generic 100kg Warhead", "Misc warhead, pure pressure per the chart.",
-                107f, 6f, 24f, 4280000, 0f, true, 3.75f, 2f, PropelledFlight.Static, 0f, 0f, 0f, 30f, GroundBurstProfile.PressureOnly);
+                107f, 6f, 24f, 268, 0, 0f, 3.75f, 2f, PropelledFlight.Static, 0f, 0f, 0f, 30f);
         }
 
         static DirectWeaponDef EnsurePulseRifle()
@@ -715,10 +766,12 @@ namespace OCP.Editor
             var def = FindOrCreateWeapon("PulseRifle", "Assets/_Project/Data/Weapons/PulseRifle.asset");
             def.weaponName = "Pulse Rifle";
             def.flavorText = "Centuries ago, the grunt had to lug guns and rocket launchers if he wanted to engaged a variety of threats. The pulse rifle carries enough punch to threaten anything at close range. Don't worry, the generals found other weight for his robot back to hump.";
-            def.maximumRangeM = 500f;
+            def.maximumRangeM = 800f;
             def.accuracy1m2At500M = 0.34f;
-            def.damagePerHit = 19000;
-            def.secondsPerShot = 2f;
+            def.damagePerHit = 29000;
+            def.secondsPerShot = 3f;
+            def.minElevationDeg = -90f;
+            def.maxElevationDeg = 90f;
             EditorUtility.SetDirty(def);
             return def;
         }
@@ -731,7 +784,9 @@ namespace OCP.Editor
             def.flavorText = "Some things never change.";
             def.maximumRangeM = 3000f;
             def.accuracy1m2At500M = 0.24f;
-            def.damagePerHit = 13333;
+            def.damagePerHit = 12000;
+            def.freeTraverseDegS = 60f;
+            def.maxElevationDeg = 90f;
             def.secondsPerShot = 0.75f;
             EditorUtility.SetDirty(def);
             return def;
@@ -744,7 +799,7 @@ namespace OCP.Editor
             def.weaponName = "Tank Cannon";
             def.flavorText = "Hits more than you'd think against tank sized targets";
             def.maximumRangeM = 4000f;
-            def.accuracy1m2At500M = 0.50f;
+            def.accuracy1m2At500M = 0.20f;
             def.damagePerHit = 132000;
             def.secondsPerShot = 8f;
             def.avoidInfantry = true;
@@ -775,8 +830,8 @@ namespace OCP.Editor
             def.weaponName = "Medium Cannon";
             def.flavorText = "Big enough to matter, small enough to bring along.";
             def.maximumRangeM = 3500f;
-            def.accuracy1m2At500M = 0.40f;
-            def.damagePerHit = 56000;
+            def.accuracy1m2At500M = 0.30f;
+            def.damagePerHit = 76000;
             def.secondsPerShot = 3f;
             def.avoidInfantry = true;
             def.mountSpot = "top_center";
@@ -784,7 +839,7 @@ namespace OCP.Editor
             def.freeTraverseDeg = 360f;
             def.freeTraverseDegS = 45f;
             def.minElevationDeg = -8f;
-            def.maxElevationDeg = 25f;
+            def.maxElevationDeg = 30f;
             def.verticalDegS = 60f;
             def.topSpeedReductionWhenFiringMS = 0f;
             def.movingAccuracyReduction = 0.15f;
@@ -868,8 +923,8 @@ namespace OCP.Editor
             def.prototypeVehicleShape = PrototypeVehicleShape.Buggy;
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.health = 48000;
-            def.directArmor = 4000;
-            def.blastArmor = 4000;
+            def.directArmor = 2000;
+            def.blastArmor = 2000;
             def.lengthM = 6f;
             def.widthM = 3f;
             def.heightM = 2.5f;
@@ -938,7 +993,7 @@ namespace OCP.Editor
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
             {
                 new DirectWeaponMount(),
-                Mount("front_center", 30f, 90f, -10f, 45f, 90f, 0.05f)
+                Mount("front_center", 30f, 45f, -10f, 45f, 90f, 0.05f)
             };
             def.projectileAmmoCapacity = new System.Collections.Generic.List<int> { 114 };
             def.billboard = FindTexture("Futuristic_Tank_Hull_and_Turret_Showcase"); // Temporary silhouette for the range.
@@ -960,7 +1015,7 @@ namespace OCP.Editor
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
             def.health = 180000;
             def.directArmor = 14000;
-            def.blastArmor = 40000;
+            def.blastArmor = 24000;
             def.lengthM = 6.86f;
             def.widthM = 3.6f;
             def.heightM = 2.26f;
@@ -990,7 +1045,7 @@ namespace OCP.Editor
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
             {
                 Mount("top_center", 360f, 30f, -5f, 13f, 5f, 0.20f),
-                Mount("top_center", 360f, 120f, -45f, 135f, 140f, 0.05f)
+                Mount("top_center", 360f, 60f, -45f, 90f, 140f, 0.05f)
             };
             def.abilities = new System.Collections.Generic.List<UnitAbility>
             {
@@ -1061,8 +1116,8 @@ namespace OCP.Editor
             def.health = 10000;
             def.directArmor = 0;
             def.blastArmor = 0;
-            def.lengthM = 1f;
-            def.widthM = 1f;
+            def.lengthM = 0.45f;
+            def.widthM = 0.5f;
             def.heightM = 2f;
             def.sizeClass = "micro";
             def.locomotionClass = LocomotionClass.Leg;
@@ -1084,7 +1139,7 @@ namespace OCP.Editor
             def.carryValue = null;
             def.weapons = new System.Collections.Generic.List<WeaponDef> { EnsurePulseRifle() };
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
-                { Mount("top_right", 45f, 120f, 0f, 180f, 180f, 0.4f) };
+                { Mount("top_right", 45f, 120f, -90f, 90f, 180f, 0.4f) };
             def.abilities = new System.Collections.Generic.List<UnitAbility>
             {
                 new UnitAbility

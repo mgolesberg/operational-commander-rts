@@ -22,7 +22,7 @@ MonoBehaviour:
   specializedClass: armor
   health: 180000
   directArmor: 14000
-  blastArmor: 40000
+  blastArmor: 24000
   lengthM: 6.86
   widthM: 3.6
   heightM: 2.26
@@ -68,9 +68,9 @@ MonoBehaviour:
   - mountSpot: top_center
     mountDirectionDeg: 0
     freeTraverseDeg: 360
-    freeTraverseDegS: 120
+    freeTraverseDegS: 60
     minElevationDeg: -45
-    maxElevationDeg: 135
+    maxElevationDeg: 90
     verticalDegS: 140
     topSpeedReductionWhenFiringMS: 0
     movingAccuracyReduction: 0.05

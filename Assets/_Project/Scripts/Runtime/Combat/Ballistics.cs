@@ -3,7 +3,7 @@ using System;
 namespace OCP
 {
     // Ballistic FLIGHT equation. Deliberately separate from
-    // ExplosiveDamage.cs: this file only moves a projectile to an impact
+    // ExplosionEquations.cs: this file only moves a projectile to an impact
     // point. Point mass, gravity + quadratic drag, semi-implicit Euler at a
     // fixed step. Pure C#, deterministic, headless-capable. C# 5 only
     // (harness compiler). Guided seekers arrive later; they steer the

@@ -15,7 +15,7 @@ MonoBehaviour:
   weaponName: 155mm Shell (Ground)
   flavorText: Standard artillery, M795.
   maximumRangeM: 22000
-  damagePerHit: 400000
+  damagePerHit: 201000
   secondsPerShot: 15
   avoidInfantry: 0
   effectiveRangeM: 22000
@@ -24,11 +24,9 @@ MonoBehaviour:
   tntEquivalentKg: 10
   lethalRadiusM: 14
   casualtyRadiusM: 58
-  casualtyDamage: 4286
-  maxDamage: 400000
-  groundBurstProfile: 2
+  maxBlastDamage: 165
+  maxFragDamage: 36
   burstHeightM: 0
-  purePressure: 0
   craterRadiusM: 2
   craterDepthM: 1
   minimumCepM: 1

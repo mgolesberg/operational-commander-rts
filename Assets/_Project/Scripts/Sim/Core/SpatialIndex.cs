@@ -85,7 +85,7 @@ namespace Sim.Core
                         int x = (int)(cell.Key >> 32);
                         int y = unchecked((int)cell.Key);
                         if (x >= area.MinX && x <= area.MaxX && y >= area.MinY && y <= area.MaxY)
-                            output.UnionWith(cell.Value);
+                            foreach (uint id in cell.Value) output.Add(id);
                     }
                     return;
                 }
@@ -93,7 +93,7 @@ namespace Sim.Core
                 for (long y = area.MinY; y <= area.MaxY; y++)
                 for (long x = area.MinX; x <= area.MaxX; x++)
                     if (cells.TryGetValue(Key((int)x, (int)y), out List<uint> occupants))
-                        output.UnionWith(occupants);
+                        foreach (uint id in occupants) output.Add(id);
             }
         }
 
@@ -185,7 +185,7 @@ namespace Sim.Core
             if (UsesLocal(local.CellBounds(bounds)))
             {
                 local.Collect(bounds, candidates);
-                candidates.UnionWith(largeObjects);
+                foreach (uint id in largeObjects) candidates.Add(id);
             }
             else regional.Collect(bounds, candidates);
             CandidateCount = candidates.Count;

@@ -27,8 +27,13 @@ namespace OCP
             MortarRange,
             Transport,
             Crucible,
-            Gettysburg
+            Gettysburg,
+            GroundburstTest,
+            InfantryAmbush
         }
+
+        public PropelledWeaponDef[] testBursts;
+        internal Simulation World => terrainWorld;
 
         [Header("Presentation")]
         public float tracerLife = 0.8f;
@@ -178,9 +183,10 @@ namespace OCP
         }
 
         internal int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false,
-            int? initialHealth = null)
+            int? initialHealth = null, float? initialYaw = null)
         {
-            var a = MovementArgs(def, side, x, z, side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f, interiorFixture);
+            var yaw = initialYaw ?? (side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f);
+            var a = MovementArgs(def, side, x, z, yaw, interiorFixture);
             a.armorMin = 0f;
             a.armorMax = 0f;
             a.armorDirect = def.directArmor;

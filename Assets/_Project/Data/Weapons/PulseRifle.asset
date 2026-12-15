@@ -14,9 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: OCP.Runtime::OCP.DirectWeaponDef
   weaponName: Pulse Rifle
   flavorText: Centuries ago, the grunt had to lug guns and rocket launchers if he wanted to engaged a variety of threats. The pulse rifle carries enough punch to threaten anything at close range. Don't worry, the generals found other weight for his robot back to hump.
-  maximumRangeM: 500
-  damagePerHit: 19000
-  secondsPerShot: 2
+  maximumRangeM: 800
+  damagePerHit: 29000
+  secondsPerShot: 3
   avoidInfantry: 0
   accuracy1m2At500M: 0.34
   tracerTint: {r: 0, g: 0, b: 0, a: 0}
@@ -24,8 +24,8 @@ MonoBehaviour:
   mountDirectionDeg: 0
   freeTraverseDeg: 45
   freeTraverseDegS: 120
-  minElevationDeg: 0
-  maxElevationDeg: 180
+  minElevationDeg: -90
+  maxElevationDeg: 90
   verticalDegS: 180
   topSpeedReductionWhenFiringMS: 0
   movingAccuracyReduction: 0

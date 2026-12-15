@@ -16,16 +16,22 @@ internal static class ExplosionEquationChecks
 
     internal static void Run()
     {
+        ExplosionGameplayChecks.Run();
         var f = new ExplosionEquations(100, 200, 0, 20000);
         Check(f.Warnings == ExplosionWarnings.None && f.LastBlastCm == -1, "valid fragmentation");
         Check(f.LethalOutcomeQ30 < .96 * One && f.LethalOutcomeQ30 > .95 * One, "strict lethal boundary");
-        Near(f.CasualtyOutcomeQ30, .5, "inclusive casualty boundary");
-        Near(f.CasualtyChanceQ30, .5 / .85, "weakened mixture");
-        var inclusive = new ExplosionEquations(100, 200, 0, 32000);
-        Check(inclusive.CasualtyChanceQ30 == One / 2, "weak minimum roll of exactly 4 HP counts");
+        Near(f.CasualtyOutcomeQ30, .5, "strict casualty boundary");
+        Near(f.CasualtyChanceQ30, .5 / (.25 + .75 * (1.5 - 4001.0/5000)), "exclude exactly 4 HP");
+        for (int hp = 20; hp <= 44; hp++)
+        {
+            var profile = new ExplosionEquations(100, 200, 0, hp * 1000);
+            Near(profile.CasualtyOutcomeQ30, .5, "strict >4 anchor");
+            Near(profile.OverNineAtCasualtyQ30, .25 * profile.CasualtyChanceQ30 / One, "only full hits exceed 9");
+            Check(profile.LethalOutcomeQ30 > .95 * One && profile.OverNineAtCasualtyQ30 < One/4, "tail bounds");
+        }
         Near(f.WeakeningQ30(100), 0, "full strength at lethal radius");
-        Near(f.WeakeningQ30(200), .5, "casualty weakening");
-        Near(f.WeakeningQ30(800), .875, "outer weakening");
+        Near(f.WeakeningQ30(200), .75, "casualty weakening");
+        Near(f.WeakeningQ30(800), .9375, "outer weakening");
         int[] blocked = { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
         Check(f.ResolveMhp(0, 5000, blocked, 0, false, false, 0, 0, 1234) == 0, "complete fragment cover");
         Near(f.UnobstructedQ30(100, 5000), .96, "lethal anchor");
@@ -50,13 +56,18 @@ internal static class ExplosionEquationChecks
         Check(new ExplosionEquations(100, 200, 0, 19999).Warnings == ExplosionWarnings.BelowLethalMinimum,
             "design warning distinct from impossibility");
 
-        var b = new ExplosionEquations(0, 200, 121000, 0);
+        var standard = new ExplosionEquations(0, 200, 9000, 0);
+        Near(standard.BlastFalloffQ30(500), .25, "five metre default");
+        Check(standard.LastBlastCm == 1000 && standard.BlastFalloffQ30(1000) > 0 &&
+            standard.BlastFalloffQ30(1001) == 0, "five metre cutoff");
+
+        var b = new ExplosionEquations(0, 200, 121000, 0, scaleCm: 100);
         Check(b.LastBlastCm == 1000 && b.BlastSearchCm == 1000, "blast equals search limit");
         bool rejected = false;
-        try { _ = new ExplosionEquations(0, 200, 121001, 0); }
+        try { _ = new ExplosionEquations(0, 200, 121001, 0, scaleCm: 100); }
         catch (ArgumentException) { rejected = true; }
         Check(rejected, "fractional excess must fail");
-        var fractional = new ExplosionEquations(0, 200, 4001, 0);
+        var fractional = new ExplosionEquations(0, 200, 4001, 0, scaleCm: 100);
         Check(fractional.LastBlastCm == 100 && fractional.BlastSearchCm == 101, "rounded search bound");
         Check(!fractional.NeedsExposure(101, 5000, 1234), "no extension by favorable roll");
         Check(fractional.ResolveMhp(101, 5000, Open, 0, false, false, 0, 0, 1234) == 0, "exclude rounded excess");
@@ -69,10 +80,10 @@ internal static class ExplosionEquationChecks
         Near(b.TransmissionQ30(250), 1.0 / 32, "no old depth cap");
         Check(b.ResolveMhp(0, 5000, blocked, 511, true, true, 0, 0, 1234) ==
             b.ResolveMhp(0, 5000, blocked, 0, false, false, 0, 0, 1234), "no clear front sample");
-        var massive = new ExplosionEquations(100, 40000, int.MaxValue, int.MaxValue);
+        var massive = new ExplosionEquations(100, 150000, int.MaxValue, int.MaxValue);
         Check(massive.ResolveMhp(0, 5000, Open, 0, false, true, 0, 0, 1234) == int.MaxValue, "saturation");
 
-        var combined = new ExplosionEquations(100, 200, 121000, 20000);
+        var combined = new ExplosionEquations(100, 200, 121000, 20000, scaleCm: 100);
         int[] cover = { 0, 0, 0, 0, 0, 0, 50, 100, 150 };
         int hits = 0, lethal = 0, casualty = 0, tail = 0, skipped = 0;
         var seeds = new SimXorShift(1234);
@@ -82,7 +93,7 @@ internal static class ExplosionEquationChecks
             uint seed = (uint)seeds.NextQ30();
             int Damage(int distance) => f.ResolveMhp(distance, 5000, Open, 0, false, false, 0, 0, seed);
             if (Damage(100) > 10000) lethal++;
-            if (Damage(200) >= 4000) casualty++;
+            if (Damage(200) > 4000) casualty++;
             if (Damage(800) > 0) tail++;
             if (!f.NeedsExposure(800, 5000, seed))
             {

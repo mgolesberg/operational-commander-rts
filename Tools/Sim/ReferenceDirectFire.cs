@@ -1,4 +1,4 @@
-// Float reference for headless parity checks and the historical balance matrix.
+// Float reference for headless parity checks.
 using System;
 
 namespace OCP

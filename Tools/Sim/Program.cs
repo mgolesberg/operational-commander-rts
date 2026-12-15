@@ -10,7 +10,12 @@ if (args.Length == 0)
     GroupOrderChecks.Run(terrainCsv);
     GroupPacingChecks.Run(terrainCsv);
     OrderAuthorityChecks.Run(terrainCsv);
+    CombatSceneChecks.Run();
 }
+else if (args[0] == "combat-scenes")
+    CombatSceneChecks.Run();
+else if (args[0] == "benchmark-barrage")
+    BarrageBenchmark.Run(args.Length > 1 ? int.Parse(args[1]) : 1000, args.Length > 2 && args[2] == "gate");
 else if (args.Length == 1 && args[0] == "benchmark-rays")
     TerrainRayChecks.Benchmark();
 else if (args.Length == 1 && args[0] == "unitcommands")

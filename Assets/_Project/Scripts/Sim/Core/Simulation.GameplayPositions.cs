@@ -16,6 +16,7 @@ namespace Sim.Core
             private readonly float[] radius;
             private readonly int[] radiusCm;
             private readonly bool[] dirty;
+            private bool pending;
             private readonly SpatialIndex index = new SpatialIndex();
             private readonly List<uint> candidates = new List<uint>();
 
@@ -45,7 +46,7 @@ namespace Sim.Core
                 radius[id] = unitRadius;
                 radiusCm[id] = Math.Max(0, (int)Math.Ceiling(unitRadius * 100d));
                 Move(id, x, y, yaw);
-                dirty[id] = true;
+                pending = dirty[id] = true;
                 return id;
             }
 
@@ -83,7 +84,7 @@ namespace Sim.Core
 
             private void SetPosition(int id, int nextX, int nextY)
             {
-                dirty[id] |= nextX != world.x[id] || nextY != world.y[id];
+                if (nextX != world.x[id] || nextY != world.y[id]) pending = dirty[id] = true;
                 world.x[id] = nextX;
                 world.y[id] = nextY;
             }
@@ -116,7 +117,7 @@ namespace Sim.Core
                 heading[id] = restoredHeading;
                 radius[id] = restoredRadius;
                 radiusCm[id] = Math.Max(0, (int)Math.Ceiling(restoredRadius * 100d));
-                dirty[id] = true;
+                pending = dirty[id] = true;
             }
 
             internal void SetBaseY(int id, float height) => world.z[id] = Centimeters(height);
@@ -134,7 +135,7 @@ namespace Sim.Core
                     world.vx[id] = world.vy[id] = 0;
                     return false;
                 }
-                dirty[id] |= oldX != world.x[id] || oldY != world.y[id];
+                if (oldX != world.x[id] || oldY != world.y[id]) pending = dirty[id] = true;
                 unit.x = world.x[id] / 100f;
                 unit.z = world.y[id] / 100f;
                 return true;
@@ -153,6 +154,8 @@ namespace Sim.Core
 
             public void Rebuild()
             {
+                if (!pending) return;
+                pending = false;
                 for (int i = 0; i < Count; i++)
                 {
                     int id = world.active[i];

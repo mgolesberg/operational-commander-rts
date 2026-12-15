@@ -35,6 +35,15 @@ namespace Sim.Core
             if (world.BaseTerrain == null) throw new ArgumentException("A ray query requires terrain.", nameof(world));
         }
 
+        // Reuse the terrain triangle traversal, collecting solid intervals instead of stopping at first contact.
+        private ExplosionIntervals occupied;
+        internal void CollectOccupied(PointCm start, PointCm end, ExplosionIntervals output)
+        {
+            occupied = output;
+            try { TryFirstContact(start, end, SurfaceFlags.BlocksRays, out _); }
+            finally { occupied = null; }
+        }
+
         public int ObstructionCm(PointCm start, PointCm end, int limit)
         {
             if (limit <= 0 || !TryFirstContact(start, end, SurfaceFlags.BlocksRays, out _))
@@ -240,6 +249,20 @@ namespace Sim.Core
             BigInteger clearance = ((long)ray.Start.Z - sw) * spacing
                 - (BigInteger)slopeX * (ray.Start.X - left) - (BigInteger)slopeY * (ray.Start.Y - bottom);
             BigInteger delta = ray.Z * spacing - (BigInteger)slopeX * ray.X - (BigInteger)slopeY * ray.Y;
+            if (occupied != null)
+            {
+                bool belowStart = (clearance * enter.D + delta * enter.N).Sign < 0;
+                bool belowEnd = (clearance * exit.D + delta * exit.N).Sign < 0;
+                if (belowStart || belowEnd)
+                {
+                    var crossing = belowStart == belowEnd ? default : new Fraction(-clearance, delta);
+                    var a = belowStart ? enter : crossing;
+                    var b = belowEnd ? exit : crossing;
+                    occupied.Add((long)((a.N << 30) / a.D), (long)((b.N << 30) / b.D));
+                }
+                contact = default;
+                return false;
+            }
             if ((clearance * enter.D + delta * enter.N).Sign < 0)
             {
                 contact = new TerrainContact(patch?.Id ?? 0, enter.N, enter.D);

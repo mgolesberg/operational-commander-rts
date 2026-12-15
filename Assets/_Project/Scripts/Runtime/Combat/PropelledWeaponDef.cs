@@ -22,21 +22,13 @@ namespace OCP
         [Header("Charge")]
         [Tooltip("Note key: tnt_equivalent_kg")]
         public float tntEquivalentKg;
-        [Tooltip("Inside this, exposed infantry is near-certain dead")]
+        [Tooltip("Fragmentation lethal reference radius in meters")]
         public float lethalRadiusM;
-        [Tooltip("At this range, a standing infantryman takes ~50% incapacitation")]
+        [Tooltip("Fragmentation casualty reference radius in meters")]
         public float casualtyRadiusM = 15f;
-        [Tooltip("Expected blast damage at the casualty radius in milli-HP (default 5000 = median roll wounds 10HP infantry)")]
-        public int casualtyDamage = 5000;
-        [Tooltip("Epicenter cap in milli-HP (default max(40 x tnt, 40))")]
-        public int maxDamage = 40000;
-
-        [Header("Burst")]
-        public GroundBurstProfile groundBurstProfile;
-        [Tooltip("0 = ground burst (craters, frags bury); 5 = airburst (ring footprint, no crater)")]
-        public float burstHeightM;
-        [Tooltip("True = no fragment tail: damage ends past the casualty radius (generic warheads)")]
-        public bool purePressure;
+        [Min(0), Tooltip("Blast base in whole HP")] public int maxBlastDamage;
+        [Min(0), Tooltip("Fragment base in whole HP")] public int maxFragDamage;
+        [Min(0), Tooltip("Meters above impact surface")] public float burstHeightM;
         [Tooltip("Meters")] public float craterRadiusM;
         [Tooltip("Meters")] public float craterDepthM;
 
@@ -49,7 +41,7 @@ namespace OCP
         [Min(0f)] public float sustainedSecondsPerShot;
         [Min(0f)] public float reloadPerTubeS;
 
-        [Header("Flight (see Ballistics.cs; damage lives in ExplosiveDamage.cs)")]
+        [Header("Flight (see Ballistics.cs; damage lives in ExplosionEquations.cs)")]
         public PropelledFlight flight;
         [Tooltip("m/s launch/release speed")] public float launchSpeedMS;
         [Tooltip("Quadratic drag coefficient (~2e-5 shells, ~1e-4 mortars)")]
