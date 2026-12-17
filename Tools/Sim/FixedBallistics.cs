@@ -51,6 +51,12 @@ internal static class FixedBallistics
             SimIndirectTrajectory.CepMm(maximum, maximum, 1000, 18000, one * 3 / 2, 0) != 18000)
             return Fail("indirect flight time or CEP endpoint changed");
 
+        long mortarTime = SimIndirectTrajectory.DurationMs(2_000_000, 5_600_000, true, 250_000);
+        long howitzerTime = SimIndirectTrajectory.DurationMs(2_000_000, 22_000_000, false, 650_000);
+        if (mortarTime != 12000 || howitzerTime != 3077 ||
+            SimIndirectTrajectory.DurationMs(0, 5_600_000, true, 250_000) != 1500)
+            return Fail("indirect authored speed or close-range delay");
+
         var reference = new XorShift(1234);
         var rng = new SimXorShift(1234);
         double dx = aim.X - origin.X, dy = aim.Y - origin.Y;

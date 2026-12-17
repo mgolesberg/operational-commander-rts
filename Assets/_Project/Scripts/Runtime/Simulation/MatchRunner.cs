@@ -11,6 +11,10 @@ namespace OCP
         readonly Simulation world;
         readonly List<Command> pendingOrders = new List<Command>();
         double remainingTime;
+        long elapsedTickTimestampUnits, measuredTicks;
+
+        public double AverageTickMilliseconds => measuredTicks == 0 ? 0 :
+            elapsedTickTimestampUnits * 1000.0 / System.Diagnostics.Stopwatch.Frequency / measuredTicks;
 
         internal MatchRunner(Simulation world) => this.world = world;
 
@@ -30,6 +34,23 @@ namespace OCP
                 queue ? 1 : 0, (ushort)order));
         }
 
+        internal bool UnitHasAmmo(int id) => world.HasLimitedAmmo(id);
+        internal bool UnitSavesAmmo(int id) => world.SavesAmmo(id);
+
+        internal void IssueAmmoPolicy(int id, bool save)
+        {
+            if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)
+                pendingOrders.Add(new Command(unit.Team, (uint)pendingOrders.Count,
+                    CommandKind.SetAmmoPolicy, (uint)id, x: save ? 1 : 0));
+        }
+
+        public void IssueAirPreference(int id, PreferredHeight preference)
+        {
+            if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)
+                pendingOrders.Add(new Command(unit.Team, (uint)pendingOrders.Count,
+                    CommandKind.SetAirPreference, (uint)id, x: (int)preference));
+        }
+
         public void IssueUnload(int id)
         {
             if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)
@@ -41,11 +62,14 @@ namespace OCP
             remainingTime += elapsed;
             while (remainingTime >= StepSeconds)
             {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
                 BeforeTick?.Invoke();
                 world.Step(pendingOrders.Count == 0 ? Array.Empty<Command>() : pendingOrders.ToArray());
                 pendingOrders.Clear();
                 remainingTime -= StepSeconds;
                 AfterTick?.Invoke(world.Tick / (float)SimMath.TickRate);
+                elapsedTickTimestampUnits += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+                measuredTicks++;
             }
             return Math.Clamp((float)(remainingTime / StepSeconds), 0f, 1f);
         }

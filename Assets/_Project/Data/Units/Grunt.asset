@@ -10,7 +10,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
-  m_Name: Infantry
+  m_Name: Grunt
   m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
   designerNotes: 
   flavorText: '"" -Snarky Narrator'
@@ -30,13 +30,28 @@ MonoBehaviour:
   movementClass: 
   topSpeedForwardMS: 2.5
   cruiseSpeedMS: 2.5
-  accelerationForwardMS2: 1
-  topSpeedReverseMS: 1
-  accelerationReverseMS2: 1
-  brakingMS2: 8
+  accelerationForwardMS2: 1.25
+  topSpeedReverseMS: 0.9722222
+  accelerationReverseMS2: 0.9722222
+  brakingMS2: 8.333333
   turnRadiusM: 0
   rotationDegS: 120
   reverseMoveDistanceM: 0
+  airMovementClass: 
+  maximumHeightM: 0
+  minimumSpeedForwardMS: 0
+  secondsToTopSpeed: 0
+  secondsToBrake: 0
+  takeoffAssist: 0
+  minimumLandingDistanceM: -1
+  minimumTakeoffDistanceM: 0
+  minimumFlightHeightM: 15
+  detonates: 0
+  airWarhead: {fileID: 0}
+  preferredHeight: Medium
+  engageMode: ExplicitOnly
+  hardpoints: 0
+  gravityBombCapable: 0
   visionDegRight: 1
   visionDegLeft: 2
   standardDetection: 1
@@ -80,15 +95,17 @@ MonoBehaviour:
     damageReduction: 0
   - id: own_weapon_protection
     displayName: You Dare Use My Own Weapon Against Me?
-    description: Takes 9 HP less damage from Pulse Rifle hits, with a minimum of 1 HP per hit.
+    description: Subtract 20 HP from rolled Pulse Rifle damage before elevation and other damage multipliers.
     resistedWeapon: {fileID: 11400000, guid: db8f0ff136de5e848af99f5bf3757b12, type: 2}
-    damageReduction: 9000
+    damageReduction: 20000
   vision:
   - facingDeg: 0
     widthDeg: 360
     traverseWithWeapon: 0
     weaponSlot: 0
   prototypeVehicleShape: 0
+  angularTurret: 0
+  prototypeBarrelLengthM: 0
   prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
   billboard: {fileID: 2800000, guid: fa83f362171729d469bd6b3c36a2b2dc, type: 3}
   billboardRear: {fileID: 0}

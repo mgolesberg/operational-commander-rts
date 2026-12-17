@@ -18,7 +18,7 @@ namespace OCP
                 scroll = Vector2.zero;
         }
 
-        public void Draw(Rect bounds)
+        public void Draw(Rect bounds, ScenarioBootstrap driver)
         {
             if (bounds.width <= 4f || bounds.height <= 20f)
                 return;
@@ -30,8 +30,14 @@ namespace OCP
                 return;
 
             var view = new Rect(bounds.x + 4f, bounds.y + 22f, bounds.width - 8f, bounds.height - 26f);
+            DrawAmmoPolicy(ref view, driver);
             if (view.width < 26f || view.height < 18f)
                 return;
+            if (units.Count == 1 && units[0].def != null)
+            {
+                DrawSingle(view, units[0], driver);
+                return;
+            }
             var tileHeight = Mathf.Min(67f, view.height - Gap);
             var columns = Mathf.Max(1, Mathf.FloorToInt((view.width + Gap) / 86f));
             var rows = (units.Count + columns - 1) / columns;
@@ -53,6 +59,60 @@ namespace OCP
             }
             GUI.EndScrollView();
         }
+
+        void DrawAmmoPolicy(ref Rect view, ScenarioBootstrap driver)
+        {
+            var match = driver.Match;
+            bool hasAmmo = false, savesAmmo = false, firesAtWill = false;
+            foreach (var unit in units)
+            {
+                if (unit.side != driver.playerSide || !match.UnitHasAmmo(unit.unitId))
+                    continue;
+                hasAmmo = true;
+                if (match.UnitSavesAmmo(unit.unitId)) savesAmmo = true;
+                else firesAtWill = true;
+            }
+            if (!hasAmmo || view.height < 22f) return;
+
+            string label = savesAmmo && firesAtWill ? "Ammo policy varies ? click to save" :
+                savesAmmo ? "Save ammo for explicit orders" : "Fire ammo at will";
+            if (GUI.Button(new Rect(view.x, view.y, view.width, 21f), label))
+                foreach (var unit in units)
+                    if (unit.side == driver.playerSide && match.UnitHasAmmo(unit.unitId))
+                        match.IssueAmmoPolicy(unit.unitId, save: firesAtWill);
+            view.yMin += 24f;
+        }
+
+        void DrawSingle(Rect view, Unit unit, ScenarioBootstrap driver)
+        {
+            var def = unit.def;
+            var wide = view.width >= 340f;
+            bool isAir = driver != null && driver.Match != null && driver.Match.Orders != null &&
+                unit.unitId >= 0 && driver.Match.Orders.IsAir(unit.unitId);
+            var content = new Rect(0, 0, view.width - 16f, wide ? (isAir ? 122f : 86f) : (isAir ? 194f : 160f));
+            scroll = GUI.BeginScrollView(view, scroll, content);
+            DrawUnit(new Rect(0, 0, wide ? 108f : content.width, 67f), unit);
+            float x = wide ? 114f : 0f;
+            float y = wide ? 0f : 71f;
+            void Row(string label, float value, string suffix)
+            {
+                GUI.Label(new Rect(x, y, content.width - x, 17f), $"{label}  {value:0.####} {suffix}", nameStyle);
+                y += 17f;
+            }
+            if (isAir)
+            {
+                Row("Altitude AGL", driver.Match.Orders.AltitudeAGL(unit.unitId), "m");
+                Row("Speed", driver.Match.Orders.AirSpeed(unit.unitId) * 3.6f, "km/h");
+            }
+            Row("Forward", def.topSpeedForwardMS * 3.6f, "km/h");
+            Row("To full forward", Seconds(def.topSpeedForwardMS, def.accelerationForwardMS2), "s");
+            Row("Reverse", def.topSpeedReverseMS * 3.6f, "km/h");
+            Row("To full reverse", Seconds(def.topSpeedReverseMS, def.accelerationReverseMS2), "s");
+            Row("Stop from full forward", Seconds(def.topSpeedForwardMS, def.brakingMS2), "s");
+            GUI.EndScrollView();
+        }
+
+        static float Seconds(float speed, float rate) => rate > 0f ? speed / rate : 0f;
 
         void DrawUnit(Rect rect, Unit unit)
         {

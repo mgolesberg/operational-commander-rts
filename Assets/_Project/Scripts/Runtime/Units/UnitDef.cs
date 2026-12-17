@@ -70,6 +70,38 @@ namespace OCP
         [Tooltip("Maximum short rearward move distance in meters. Zero disables automatic reverse.")]
         public float reverseMoveDistanceM;
 
+        [Header("Air (mirrors Air Unit, Forward-only.md; ground units ignore)")]
+        [Tooltip("Note key: air_movement_class (quad-plus, basic-helo, forward-only, forward-vtol)")]
+        public string airMovementClass;
+        [Tooltip("Note key: maximum_height_m, AGL ceiling, 0 = unbounded")]
+        public float maximumHeightM;
+        [Tooltip("Note key: minimum_speed_forward, m/s floor while airborne")]
+        public float minimumSpeedForwardMS;
+        [Tooltip("Note key: s_to_top_speed_forward")]
+        public float secondsToTopSpeed;
+        [Tooltip("Note key: s_to_break_from_top_speed")]
+        public float secondsToBrake;
+        [Tooltip("Note key: takeoff_assist")]
+        public bool takeoffAssist;
+        [Tooltip("Note key: minimum_landing_distance_m. Negative disables landing, zero permits vertical landing.")]
+        public float minimumLandingDistanceM = -1f;
+        [Tooltip("Note key: minimum_takeoff_distance_m, <=0 vertical (rotary) or no takeoff (forward-only)")]
+        public float minimumTakeoffDistanceM;
+        [Tooltip("Note key: minimum_flight_height_m, AGL floor")]
+        public float minimumFlightHeightM = 15f;
+        [Tooltip("Note key: detonates")]
+        public bool detonates;
+        [Tooltip("Charge used by aircraft that detonate on contact.")]
+        public PropelledWeaponDef airWarhead;
+        [Tooltip("F-036 preferred height preset: Medium, AsLowAsPossible, Low, AsHighAsPractical, AsHighAsPossible")]
+        public string preferredHeight = "Medium";
+        [Tooltip("F-036 detonation trigger: ExplicitOnly or AnyTarget")]
+        public string engageMode = "ExplicitOnly";
+        [Tooltip("F-037 placeholder hardpoint count; no behavior yet")]
+        public int hardpoints;
+        [Tooltip("F-037 placeholder gravity bomb capability; no behavior yet")]
+        public bool gravityBombCapable;
+
         [Header("Sensors")]
         [Tooltip("Degrees right of facing")] public float visionDegRight = 1f;
         [Tooltip("Degrees left of facing")] public float visionDegLeft = 2f;
@@ -119,6 +151,8 @@ namespace OCP
         [Header("Art (billboard plates)")]
         [Tooltip("Optional prototype shape for 3D test views.")]
         public PrototypeVehicleShape prototypeVehicleShape;
+        public bool angularTurret;
+        [Min(0f)] public float prototypeBarrelLengthM;
         public Texture2D prototypeVehicleTexture;
         [Tooltip("Front view; sized from length/height")]
         public Texture2D billboard;

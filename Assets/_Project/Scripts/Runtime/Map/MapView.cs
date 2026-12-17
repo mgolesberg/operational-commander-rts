@@ -77,7 +77,7 @@ namespace OCP
             BuildChunkDecimated(map, chunkX, chunkZ, chunkCells, 1);
 
         // Large maps use fewer ground samples and fewer trees per square meter.
-        public static Mesh BuildChunkDecimated(TerrainSnapshots map, int chunkX, int chunkZ, int quads, int stride)
+        public static Mesh BuildChunkDecimated(TerrainSnapshots map, int chunkX, int chunkZ, int quads, int stride, bool renderVegetation = true)
         {
             int chunkCells = quads * stride;
             var verts = new List<Vector3>();
@@ -125,10 +125,11 @@ namespace OCP
                 {
                     AddCutWall(map, right, z, sharp, d, c, verts, uvs, tris);
                     AddCutWall(map, x, far, sharp, c, b, verts, uvs, tris);
-                    AddDenseVegetation(cell, x, z, new Vector3(x + 0.5f, centerHeight, z + 0.5f),
-                        false, verts, uvs, subTris);
+                    if (renderVegetation)
+                        AddDenseVegetation(cell, x, z, new Vector3(x + 0.5f, centerHeight, z + 0.5f),
+                            false, verts, uvs, subTris);
                 }
-                else if (stride >= 8)
+                else if (renderVegetation && stride >= 8)
                 {
                     // Plant on the four radial edges of the center fan, with each foot on the rendered surface.
                     Vector3 center = new Vector3((x + right) * 0.5f, centerHeight, (z + far) * 0.5f);
@@ -140,7 +141,7 @@ namespace OCP
                         AddDenseVegetation(map.Read((int)foot.x, (int)foot.z), (int)foot.x, (int)foot.z, foot, true, verts, uvs, subTris);
                     }
                 }
-                else
+                else if (renderVegetation)
                 {
                     AddDenseVegetation(cell, cx, cz, new Vector3((x + right) * 0.5f, centerHeight, (z + far) * 0.5f),
                         true, verts, uvs, subTris);

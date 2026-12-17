@@ -14,17 +14,17 @@ namespace Sim.Tests
             var rough = new TerrainProfile(GroundKind.Rough);
             var shortMap = new MapData(200, 200);
             var shortCourse = new[] {
-                Lane(shortMap, 2050, 8050, 3000, 34700, 10000, 70000, buggy, Locomotion.Wheeled, road),
-                Lane(shortMap, 2050, 8050, 6000, 34700, 10000, 70000, buggy, Locomotion.Wheeled, rough)
+                Lane(shortMap, 2050, 8050, 3000, 34722, 9921, 17361, buggy, Locomotion.Wheeled, road),
+                Lane(shortMap, 2050, 8050, 6000, 34722, 9921, 17361, buggy, Locomotion.Wheeled, rough)
             };
             var shortRun = RunCourse(shortCourse, shortMap, table);
-            // Existing 30 Hz terrain probe, rerun against the authored 34.7 m/s.
-            CheckNear(shortRun.ArrivalTick(0) / 10d, 111d / 30d, 0.15d);
-            CheckNear(shortRun.ArrivalTick(1) / 10d, 137d / 30d, 0.15d);
+            // 60 m road run has a triangular speed profile. Rough reaches its cap.
+            CheckNear(shortRun.ArrivalTick(0) / 10d, Math.Sqrt(2 * 60 * (1 / 9.921 + 1 / 17.361)), 0.15d);
+            CheckNear(shortRun.ArrivalTick(1) / 10d, 60 / (34.722 * 0.64) + 1.75 + 0.64, 0.15d);
 
-            // Change only the second half of the road. The same Move must pick up
+            // Change terrain after 10 m, before braking starts. The same Move must pick up
             // the new terrain as it crosses the boundary.
-            shortMap.FillRect(50, 25, 199, 34, TerrainType.Rough, 0);
+            shortMap.FillRect(30, 25, 199, 34, TerrainType.Rough, 0);
             var mixed = RunCourse(shortCourse, shortMap, table);
             if (mixed.ArrivalTick(0) <= shortRun.ArrivalTick(0) || mixed.ArrivalTick(0) >= shortRun.ArrivalTick(1))
                 throw new InvalidOperationException("Mid-course road to rough transition did not change travel time.");
@@ -39,9 +39,9 @@ namespace Sim.Tests
             };
             var types = new[] { new UnitType(100, 100, 200, 10), buggy, new UnitType(360, 686, 226, 180),
                 new UnitType(270, 490, 220, 82) };
-            var speed = new[] { 2500, 34700, 16670, 17780 };
-            var acceleration = new[] { 1000, 10000, 1110, 2250 };
-            var brakes = new[] { 8000, 70000, 35000, 48000 };
+            var speed = new[] { 2500, 34722, 16667, 18056 };
+            var acceleration = new[] { 1250, 9921, 1111, 2257 };
+            var brakes = new[] { 8333, 17361, 3333, 4514 };
             var movement = new[] { Locomotion.Leg, Locomotion.Wheeled, Locomotion.Track, Locomotion.Track };
             var longMap = new MapData(1100, 400);
             var longCourse = new SpeedLane[32];

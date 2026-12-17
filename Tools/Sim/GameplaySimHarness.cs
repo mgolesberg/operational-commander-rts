@@ -79,6 +79,15 @@ namespace OCP
             return results[0];
         }
 
+        public CommandResult PreferHeight(int id, PreferredHeight band)
+        {
+            var command = new Command((byte)(int)sides[id], sequence++,
+                CommandKind.SetAirPreference, (uint)id, (int)band, 0, 0, 0);
+            CommandResult[] results = world.Step(new[] { command }).ToArray();
+            AfterStep();
+            return results[0];
+        }
+
         public CommandResult Unload(int vehicle)
         {
             var command = new Command((byte)(int)sides[vehicle], sequence++,

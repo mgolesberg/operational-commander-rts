@@ -46,7 +46,7 @@ namespace Sim.Core
                 return best;
             }
 
-            int AcquirePass(int id, float x, float z, long rangeMm, bool skipInfantry)
+            internal int AcquirePass(int id, float x, float z, long rangeMm, bool skipInfantry)
             {
                 var found = tracker.Query(x, z, rangeMm / 1000f, queryBuf, maxUnits);
                 long originX = MmRound(x), originZ = MmRound(z);

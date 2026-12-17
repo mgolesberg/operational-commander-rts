@@ -191,7 +191,7 @@ namespace Sim.Core
                 foreach (var change in changes)
                 {
                     var box = boxes[change.Index];
-                    if (!box.Building) world.ApplyGameplayExplosionDamage((int)box.Id, change.Damage, time);
+                    if (!box.Building) world.ApplyGameplayBlastDamage((int)box.Id, change.Damage, time);
                     else
                     {
                         var state = world.buildingHealth[box.Id];
@@ -200,6 +200,7 @@ namespace Sim.Core
                         else world.RemoveBuildingRayBox(box.Id);
                     }
                 }
+                world.gameplayOrders?.ResolveAirWarheads();
             }
 
             private int Evaluate(int index, PointCm source, in ExplosionEquations eq, uint seed)

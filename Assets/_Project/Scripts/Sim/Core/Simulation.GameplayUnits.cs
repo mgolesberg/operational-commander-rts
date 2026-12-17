@@ -58,6 +58,8 @@ namespace Sim.Core
             readonly float[] reverseMoveDistance;
             readonly float[] rotRad;
             readonly float[] turnRadius;
+            readonly bool[] foldsIntoTwoSeats;
+            internal readonly bool[] saveAmmo;
             readonly LocomotionClass[] locomotion;
             readonly TerrainSpeedTable terrainSpeeds;
             internal readonly float[] groundY;
@@ -128,6 +130,8 @@ namespace Sim.Core
                 reverseMoveDistance = new float[maxUnits];
                 rotRad = new float[maxUnits];
                 turnRadius = new float[maxUnits];
+                saveAmmo = new bool[maxUnits];
+                foldsIntoTwoSeats = new bool[maxUnits];
                 locomotion = new LocomotionClass[maxUnits];
                 groundY = nativePositions == null ? new float[maxUnits] : null;
                 side = new int[maxUnits];
@@ -162,6 +166,41 @@ namespace Sim.Core
                 brokenSlot1 = new bool[maxUnits];
                 lucky = new bool[maxUnits];
                 critRolled = new bool[maxUnits];
+                isAir = new bool[maxUnits];
+                airClass = new AirMovementClass[maxUnits];
+                detonates = new bool[maxUnits];
+                engageAny = new bool[maxUnits];
+                takeoffAssist = new bool[maxUnits];
+                gravityCapable = new bool[maxUnits];
+                prefHeight = new PreferredHeight[maxUnits];
+                minFlightM = new float[maxUnits];
+                maxHeightM = new float[maxUnits];
+                minLandM = new float[maxUnits];
+                minTakeoffM = new float[maxUnits];
+                warheadBlast = new int[maxUnits];
+                warheadFrag = new int[maxUnits];
+                warheadLethalCm = new int[maxUnits];
+                warheadCasualtyCm = new int[maxUnits];
+                hardpoints = new int[maxUnits];
+                minSpeedMS = new float[maxUnits];
+                taxiMS = new float[maxUnits];
+                vertAccelMS2 = new float[maxUnits];
+                gravAssistMS2 = new float[maxUnits];
+                velXMS = new float[maxUnits];
+                velZMS = new float[maxUnits];
+                quadPrevVelX = new float[maxUnits];
+                quadPrevVelZ = new float[maxUnits];
+                vertMS = new float[maxUnits];
+                pitchRad = new float[maxUnits];
+                rollRad = new float[maxUnits];
+                landed = new bool[maxUnits];
+                orbitSide = new int[maxUnits];
+                vaporize = new bool[maxUnits];
+                boostUntil = new float[maxUnits];
+                landings = new AirLandingPlan[maxUnits];
+                airHoldPoints = new AirHoldPoint[maxUnits];
+                airFrames = new AirFrame[maxUnits];
+                airContacts = new AirContactResult[maxUnits];
             }
 
             internal void Spawn(int id, SpawnArgs a)
@@ -199,6 +238,8 @@ namespace Sim.Core
                 SetBaseY(id, terrain.HeightAt((int)a.x, (int)a.z));
                 side[id] = a.side;
                 domain[id] = a.domain;
+                foldsIntoTwoSeats[id] = a.foldsIntoTwoSeats;
+                saveAmmo[id] = false;
                 locomotion[id] = a.locomotion;
                 if (locomotion[id] == LocomotionClass.Unspecified && a.domain == DirectFireDomain.Infantry)
                     locomotion[id] = LocomotionClass.Leg;
@@ -230,6 +271,7 @@ namespace Sim.Core
                     }
                 }
                 kneeling[id] = false;
+                InitAir(id, a);
                 lastX[id] = a.x;
                 lastZ[id] = a.z;
                 lastMovedAt[id] = 0f;
@@ -267,7 +309,14 @@ namespace Sim.Core
                 ApplyDamage(id, damageMhp, now);
             }
 
-            void ApplyDamage(int id, int damageMhp, float now)
+            internal void Delete(int id, float now)
+            {
+                // Deletion consumes the unit without stamping a terrain wreck.
+                vaporize[id] = true;
+                ApplyDamage(id, hp[id], now);
+            }
+
+            void ApplyDamage(int id, int damageMhp, float now, AirEventKind airDeath = AirEventKind.Destroyed)
             {
                 if (!IsAlive(id))
                     return;
@@ -275,7 +324,7 @@ namespace Sim.Core
                 hp[id] = Math.Max(0, remaining);
                 lastDamageAt[id] = now;
                 if (remaining <= 0)
-                    OnKilled(id, -remaining);
+                    OnKilled(id, -remaining, now, airDeath);
             }
 
             public bool IsAlive(int id)
@@ -306,7 +355,8 @@ namespace Sim.Core
             public bool CanBoard(int id, int vehicle)
             {
                 return IsAlive(id) && IsAlive(vehicle) && !IsRiding(id)
-                    && domain[id] == DirectFireDomain.Infantry && side[id] == side[vehicle]
+                    && id != vehicle && (domain[id] == DirectFireDomain.Infantry || foldsIntoTwoSeats[id])
+                    && side[id] == side[vehicle]
                     && passengers[vehicle] != null;
             }
 
@@ -328,6 +378,20 @@ namespace Sim.Core
                 }
                 var seats = passengers[vehicle];
                 var index = Array.IndexOf(seats, 0);
+                int second = -1;
+                if (index >= 0 && foldsIntoTwoSeats[id])
+                {
+                    // Keep a folded rider entirely inside or entirely outside.
+                    int split = internalSpots[vehicle];
+                    if (index < split)
+                        second = Array.IndexOf(seats, 0, index + 1, split - index - 1);
+                    if (second < 0)
+                    {
+                        index = Array.IndexOf(seats, 0, split);
+                        if (index >= 0) second = Array.IndexOf(seats, 0, index + 1);
+                    }
+                    if (second < 0) index = -1;
+                }
                 if (index < 0)
                 {
                     FinishOrder(id);
@@ -342,6 +406,7 @@ namespace Sim.Core
                     return;
                 }
                 seats[index] = id + 1;
+                if (second >= 0) seats[second] = id + 1;
                 carrier[id] = vehicle + 1;
                 seat[id] = index;
                 speedMmPerSec[id] = 0;
@@ -385,6 +450,13 @@ namespace Sim.Core
             public OrderState GetOrderState(int id)
             {
                 return orders[id];
+            }
+
+            internal bool CanAutoFireAmmo(int id)
+            {
+                var order = orders[id].order;
+                return !saveAmmo[id] && (order == UnitOrder.Idle ||
+                    order == UnitOrder.AttackMove || order == UnitOrder.PriorityMove);
             }
 
             public bool TryGetIndirectFireOrder(int id, out float x, out float z, out int target)
@@ -499,16 +571,22 @@ namespace Sim.Core
             // victim size (tanks often, buggies rarely) and falls to zero at
             // 100% overkill (excess == maxHp). Exact kills keep a small
             // nothing-left chance. The hull is just raised ground.
-            internal void OnKilled(int id, int excessMhp)
+            internal void OnKilled(int id, int excessMhp, float now, AirEventKind airDeath = AirEventKind.Destroyed)
             {
-                if (domain[id] == DirectFireDomain.Infantry)
+                if (domain[id] == DirectFireDomain.Infantry || !tracker.TryGet(id, out var u))
+                    return;
+                if (detonates[id])
+                {
+                    QueueAirWarhead(id, u, now);
+                    return;
+                }
+                if (IsAir(id) && !IsInside(id))
+                    EmitAirEvent(id, airDeath, u);
+                if (vaporize[id])
                     return;
                 long remaining = SimFixed.RatioQ30(maxHp[id] - Math.Clamp(excessMhp, 0, maxHp[id]), maxHp[id]);
                 long size = Math.Clamp(SimFixed.RatioQ30(maxHp[id], 250000),
                     SimFixed.OneQ30 / 10, SimFixed.OneQ30 * 4 / 5);
-                TrackedUnit u;
-                if (!tracker.TryGet(id, out u))
-                    return;
                 if (simRng.NextQ30() < size * remaining / SimFixed.OneQ30)
                     terrain.AddHull(u.x, u.z, radius[id]);
             }
@@ -541,11 +619,18 @@ namespace Sim.Core
                 f.damage = shot.Damage;
                 f.domain = shot.Domain;
                 f.weaponId = shot.WeaponId;
+                f.shooterId = shot.ShooterId;
+                f.weaponSlot = shot.WeaponSlot;
                 phase.fired.Add(f);
             }
 
             internal void Act(int id, ref TrackedUnit u, float dt, float now)
             {
+                if (isAir[id])
+                {
+                    AirAct(id, ref u, dt, now);
+                    return;
+                }
                 movementFractionQ[id] = 0;
                 var g = terrain.HeightAt((int)u.x, (int)u.z);
                 if (locomotion[id] == LocomotionClass.Leg)
@@ -989,7 +1074,8 @@ namespace Sim.Core
 
             internal void FireAll(int id, ref TrackedUnit u, float dt, float now)
             {
-                if (Sprinting(id, now))
+                // F-036: landing removes weapon use.
+                if (AirWeaponsLocked(id) || Sprinting(id, now))
                     return;
                 var exclude = tracker.SlotOf(id);
                 for (var s = 0; s < MaxSlots; s++)
@@ -1011,7 +1097,7 @@ namespace Sim.Core
             // auto-acquisition filters entirely (user override wins).
             void FireAt(int id, ref TrackedUnit u, int target, float dt, float now)
             {
-                if (Sprinting(id, now))
+                if (AirWeaponsLocked(id) || Sprinting(id, now))
                     return;
                 TrackedUnit t;
                 if (!tracker.TryGet(target, out t))
@@ -1028,7 +1114,7 @@ namespace Sim.Core
 
             void FireAtPoint(int id, ref TrackedUnit u, float px, float pz, float dt, float now)
             {
-                if (Sprinting(id, now))
+                if (AirWeaponsLocked(id) || Sprinting(id, now))
                     return;
                 var exclude = tracker.SlotOf(id);
                 var gy = terrain.HeightAt((int)px, (int)pz);

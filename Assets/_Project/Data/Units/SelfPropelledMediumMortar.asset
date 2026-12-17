@@ -28,15 +28,30 @@ MonoBehaviour:
   sizeClass: small
   locomotionClass: 2
   movementClass: 
-  topSpeedForwardMS: 17.78
-  cruiseSpeedMS: 17.78
-  accelerationForwardMS2: 2.25
+  topSpeedForwardMS: 18.055555
+  cruiseSpeedMS: 18.055555
+  accelerationForwardMS2: 2.2569444
   topSpeedReverseMS: 2.5
-  accelerationReverseMS2: 1.5
-  brakingMS2: 48
+  accelerationReverseMS2: 1.25
+  brakingMS2: 4.513889
   turnRadiusM: 0
   rotationDegS: 48
   reverseMoveDistanceM: 15
+  airMovementClass: 
+  maximumHeightM: 0
+  minimumSpeedForwardMS: 0
+  secondsToTopSpeed: 0
+  secondsToBrake: 0
+  takeoffAssist: 0
+  minimumLandingDistanceM: -1
+  minimumTakeoffDistanceM: 0
+  minimumFlightHeightM: 15
+  detonates: 0
+  airWarhead: {fileID: 0}
+  preferredHeight: Medium
+  engageMode: ExplicitOnly
+  hardpoints: 0
+  gravityBombCapable: 0
   visionDegRight: 0
   visionDegLeft: 360
   standardDetection: 1
@@ -75,6 +90,8 @@ MonoBehaviour:
   abilities: []
   vision: []
   prototypeVehicleShape: 3
+  angularTurret: 0
+  prototypeBarrelLengthM: 0
   prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
   billboard: {fileID: 0}
   billboardRear: {fileID: 0}

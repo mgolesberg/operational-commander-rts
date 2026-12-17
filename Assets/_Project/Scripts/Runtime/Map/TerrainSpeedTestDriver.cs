@@ -111,7 +111,7 @@ namespace OCP
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("Terrain (click to focus)", GUILayout.Width(155f));
-            foreach (var label in new[] { "Infantry", "Pulsar Buggy", "Iron Curtain", "Mortar Carrier" })
+            foreach (var label in new[] { "Grunt", "Pulsar Buggy", "Iron Curtain", "Mortar Carrier" })
                 GUILayout.Label(label, GUILayout.Width(120f));
             GUILayout.EndHorizontal();
             for (var lane = 0; lane < lanes.Length; lane++)

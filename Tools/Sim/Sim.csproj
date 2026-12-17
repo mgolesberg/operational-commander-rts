@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../MapEditor/tests/roundtrip.txt" Link="MapFixture.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../Assets/_Project/Scripts/Editor/GroundMovement.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Sim/Core/**/*.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Sim/Content/*.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Sim/Protocol/*.cs" />
@@ -14,13 +16,14 @@
     <Compile Include="../../Assets/_Project/Scripts/Runtime/Combat/Ballistics.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Runtime/UI/HealthBars.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/MatchRunner.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/CrucibleBattle.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/CombatTestPlan.cs" />
     <Compile Include="../UnitCommands/VerifyUnitCommands.cs" />
     <Compile Include="../TrenchRat/VerifyTrenchRat.cs" />
     <Compile Include="../Armor/VerifyArmor.cs" />
     <Compile Include="../BlastProbe/VerifyBlast.cs" />
     <Compile Include="../BalanceMatrix/ProbeMatrix.cs" />
-    <None Include="../../Assets/_Project/Data/Weapons/PulseRifle.asset;../../Assets/_Project/Data/Units/Infantry.asset;../../Assets/_Project/Data/Units/IronCurtainTank.asset"
+    <None Include="../../Assets/_Project/Data/Weapons/PulseRifle.asset;../../Assets/_Project/Data/Units/Grunt.asset;../../Assets/_Project/Data/Units/IronCurtainTank.asset"
           Link="Ambush/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../Assets/_Project/Data/Balance/Resources/TerrainSpeed.csv"
           Link="TerrainSpeed.csv" CopyToOutputDirectory="PreserveNewest" />

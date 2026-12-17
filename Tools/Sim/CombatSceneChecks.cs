@@ -59,7 +59,8 @@ internal static class CombatSceneChecks
     {
         // Use the serialized rifle and target stats, independent of the working directory.
         var rifle = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Ambush", "PulseRifle.asset"));
-        var infantry = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Ambush", "Infantry.asset"));
+        var infantry = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Ambush", "Grunt.asset"));
+        Require(infantry.Contains("  m_Name: Grunt") && infantry.Contains("  unitClass: infantry"), "Grunt name and infantry class");
         var hull = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Ambush", "IronCurtainTank.asset"));
         static float Stat(string[] asset, string key)
         {

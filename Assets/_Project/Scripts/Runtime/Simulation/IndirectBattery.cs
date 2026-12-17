@@ -33,6 +33,8 @@ namespace OCP
         readonly Dictionary<ulong, (GameObject Marker, IndirectTrajectory Path, float FiredAt)> markers = new();
         readonly Material shellMaterial;
         readonly Material burstMaterial;
+        Material dustMaterial;
+        Texture2D dustTexture;
         readonly List<GameObject> flashes = new();
 
         public int LaunchCount => simulation.IndirectLaunchCount;
@@ -52,6 +54,8 @@ namespace OCP
             new IndirectWeaponSettings
             {
                 RangeMm = Millimeters(weapon.maximumRangeM),
+                LaunchSpeedMmPerSecond = Millimeters(weapon.launchSpeedMS),
+                ExplosiveYieldGrams = (long)Math.Round(weapon.tntEquivalentKg * 1000d),
                 MinCepMm = Millimeters(weapon.minimumCepM),
                 MaxCepMm = Millimeters(weapon.maximumCepM),
                 ExponentQ30 = Q30(weapon.dispersionExponent),
@@ -118,7 +122,10 @@ namespace OCP
                 var flash = Primitive(burstMaterial, position, 1f);
                 flashes.RemoveAll(existing => existing == null);
                 flashes.Add(flash);
-                flash.AddComponent<IndirectBurstView>().radius = Mathf.Max(2f, impact.LethalUm / 1000000f);
+                float radius = impact.EffectRadiusM;
+                flash.AddComponent<IndirectBurstView>().radius = radius;
+                if (impact.IsGroundBurst)
+                    SpawnDirtPlume(position, radius, impact.Id);
             }
 
             foreach (var launch in simulation.IndirectLaunches)
@@ -138,6 +145,33 @@ namespace OCP
 
             foreach (var flight in markers.Values)
                 flight.Marker.transform.position = flight.Path.Position((now - flight.FiredAt) / flight.Path.duration);
+        }
+
+        void SpawnDirtPlume(Vector3 position, float radius, ulong impactId)
+        {
+            if (dustMaterial == null)
+            {
+                const int size = 32;
+                dustTexture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                var pixels = new Color32[size * size];
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    var offset = new Vector2((x + .5f) / size - .5f, (y + .5f) / size - .5f);
+                    float alpha = Mathf.Clamp01(1f - 2f * offset.magnitude);
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)(255f * alpha * alpha));
+                }
+                dustTexture.SetPixels32(pixels);
+                dustTexture.Apply(false, true);
+                dustMaterial = new Material(burstMaterial.shader) { mainTexture = dustTexture };
+            }
+
+            var plume = new GameObject("Ground burst dirt plume");
+            plume.transform.position = position + Vector3.up * .15f;
+            plume.AddComponent<MeshFilter>();
+            plume.AddComponent<MeshRenderer>().sharedMaterial = dustMaterial;
+            plume.AddComponent<DirtPlumeView>().Initialize(radius, impactId);
+            flashes.Add(plume);
         }
 
         public float Ground(Vector3 point) => map.Read(Mathf.FloorToInt(point.x), Mathf.FloorToInt(point.z)).Elevation;
@@ -167,6 +201,8 @@ namespace OCP
                     Object.Destroy(flash);
             Object.Destroy(shellMaterial);
             Object.Destroy(burstMaterial);
+            Object.Destroy(dustMaterial);
+            Object.Destroy(dustTexture);
         }
     }
 }

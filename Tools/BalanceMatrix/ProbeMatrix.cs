@@ -40,6 +40,9 @@ namespace OCP
         const int MortarExteriorSpots = 8;
         const int TankExteriorSpots = 12;
         const int BuggyHP = 48000;
+        const int SovereignHP = 120000, SovereignDirectArmor = 10000, SovereignBlastArmor = 15000;
+        const int BrotherHP = 30000, BrotherDirectArmor = 8000, BrotherBlastArmor = 5000;
+        const int BattlestarHP = 200000, BattlestarDirectArmor = 17000, BattlestarBlastArmor = 30000;
         const int TankHP = 180000;
         const float BuggyLengthM = 6f;
         const float BuggyWidthM = 3f;
@@ -47,6 +50,8 @@ namespace OCP
         const float TankLengthM = 6.86f;
         const float TankWidthM = 3.6f;
         const float TankHeightM = 2.26f;
+        // Aircraft dimensions and altitude are recorded for the flight fixtures.
+        internal const float SantiagoWidthM = 5f, SantiagoMinFlightM = 10f;
         internal const int BuggyBlastArmor = 2000, TankBlastArmor = 24000;
         const int BuggyDirectArmor = 2000;
         const int TankDirectArmor = 14000;
@@ -55,13 +60,13 @@ namespace OCP
         // The direct matrix does not model propelled deliveries. Record the scenario
         // load and cadence here so the gate output identifies the indirect revision.
         const int MortarCapacity = 114;
-        const float MortarForwardSpeed = 17.78f;
+        const float MortarForwardSpeed = 18.055556f;
         const float MortarReverseSpeed = 2.5f;
         const float MortarTurnRate = 48f;
-        const float InfantryBraking = 8f;
-        const float BuggyBraking = 70f;
-        const float TankBraking = 35f;
-        const float MortarBraking = 48f;
+        const float InfantryBraking = 8.333333f;
+        const float BuggyBraking = 17.36111f;
+        const float TankBraking = 5.5555553f;
+        const float MortarBraking = 4.513889f;
         const float MortarRapidPeriod = 2f;
         const float MortarSustainedPeriod = 4f;
         // ---- end stat block ----
@@ -238,10 +243,12 @@ namespace OCP
             var buggyArmor = new BodyArmor { directArmor = BuggyDirectArmor };
             var tankArmor = BodyArmor.FromYaw(0f, ArmorMin, ArmorMax);
             tankArmor.directArmor = TankDirectArmor;
+            text.AppendLine($"Battlestar HP {BattlestarHP / 1000}, direct {BattlestarDirectArmor / 1000}, blast {BattlestarBlastArmor / 1000}");
             VerifyArmor(buggy, buggyArmor, tank, tankArmor, terrain);
             text.AppendLine("Simulation armor checks passed (seed 1234, flat, frontal and zero floor).");
 
             text.AppendLine("Carrier motion: " + MortarForwardSpeed + " m/s forward, " + MortarReverseSpeed + " m/s reverse, " + MortarTurnRate + " deg/s yaw.");
+            text.AppendLine($"Santiago flight fixture: {SantiagoWidthM} m span, {SantiagoMinFlightM} m minimum AGL.");
             text.AppendLine("Braking (m/s^2), recorded separately from combat: infantry " + InfantryBraking
                 + ", buggy " + BuggyBraking + ", tank " + TankBraking + ", mortar carrier " + MortarBraking + ".");
             text.AppendLine("Balance matrix: mean seconds to kill @300m (deterministic).");
@@ -276,8 +283,34 @@ namespace OCP
             EmitGunRow(text, "tnkcannon", CannonDamage, CannonPeriod, sigCannon,
                 buggy, tank, buggyArmor, tankArmor, cell, ref failures, terrain);
 
+            var battlestar = new SimBody { hw = Um(3.6f) / 2000, hl = Um(7.5f) / 2000, topY = Um(2.4f) / 1000 };
+            var protection = tankArmor;
+            protection.directArmor = BattlestarDirectArmor;
+            text.Append("Cannon vs Battlestar (front, side) | ");
+            for (uint i = 0; i < 2; i++)
+            {
+                GunCell(CannonDamage, CannonPeriod, sigCannon, i * 90f, battlestar, protection,
+                    BattlestarHP, false, 0f, cell + 3000u + i * 1000u, out float seconds, out float shots, terrain);
+                failures += EmitCell(text, seconds, shots);
+            }
+            text.AppendLine();
+            var brother = new SimBody { hw = 750, hl = 750, topY = 3000 };
+            protection = BodyArmor.FromYaw(0f, 0f, 0f);
+            protection.directArmor = BrotherDirectArmor;
+            text.Append($"Big Brother HP {BrotherHP / 1000}, direct {BrotherDirectArmor / 1000}, blast {BrotherBlastArmor / 1000} vs Asteroid | ");
+            GunCell(ACDamage, ACPeriod, sigAC, 0f, brother, protection, BrotherHP, false, 0f,
+                cell + 5000u, out float brotherTime, out float brotherShots, terrain);
+            failures += EmitCell(text, brotherTime, brotherShots);
+            text.AppendLine();
+            var sovereign = new SimBody { hw = 1950, hl = 3100, topY = 3300 };
+            protection.directArmor = SovereignDirectArmor;
+            text.Append($"Sovereign HP {SovereignHP / 1000}, direct {SovereignDirectArmor / 1000}, blast {SovereignBlastArmor / 1000} vs Cannon | ");
+            GunCell(CannonDamage, CannonPeriod, sigCannon, 0f, sovereign, protection, SovereignHP, false, 0f,
+                cell + 6000u, out float sovereignTime, out float sovereignShots, terrain);
+            failures += EmitCell(text, sovereignTime, sovereignShots);
+            text.AppendLine();
             if (failures == 0)
-                text.AppendLine("MATRIX OK (35 cells below 300 s)");
+                text.AppendLine("MATRIX OK (39 cells below 300 s)");
             else
                 text.AppendLine("MATRIX FAILURES: " + failures);
             return text.ToString();

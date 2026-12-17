@@ -268,6 +268,18 @@ namespace OCP
                 maxElevation = height;
         }
 
+        // Raises or lowers the cell height in place, keeping ground, overlays,
+        // and soft/wet flags. Used for smooth relief (hills, gullies).
+        public void AddHeight(int x, int z, short delta)
+        {
+            if (!InBounds(x, z) || delta == 0)
+                return;
+            var i = z * width + x;
+            elevation[i] = (short)(elevation[i] + delta);
+            if (elevation[i] > maxElevation)
+                maxElevation = elevation[i];
+        }
+
         public void SetOverlays(int x, int z, bool rough, VegLevel veg, bool tracks)
         {
             if (!InBounds(x, z))

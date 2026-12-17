@@ -6,7 +6,8 @@ namespace Sim.Core
 {
     public sealed partial class Simulation
     {
-        private const uint GameplayCheckpointSchema = 0x47504C02;
+        private const uint PreviousGameplayCheckpointSchema = 0x47504C03;
+        private const uint GameplayCheckpointSchema = 0x47504C04;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -36,7 +37,7 @@ namespace Sim.Core
             indirectWeapons?.WriteState(writer);
         }
 
-        private void ReadGameplayCheckpoint(BinaryReader reader, ITerrainQueries paint, TerrainSpeedTable speeds)
+        private void ReadGameplayCheckpoint(BinaryReader reader, ITerrainQueries paint, TerrainSpeedTable speeds, uint schema)
         {
             int width = reader.ReadInt32(), height = reader.ReadInt32();
             bool usesPaint = reader.ReadBoolean(), usesSpeeds = reader.ReadBoolean();
@@ -45,7 +46,7 @@ namespace Sim.Core
                 (paint != null && (paint.Width != width || paint.Height != height)))
                 throw new InvalidDataException("Gameplay checkpoint does not match the supplied terrain content.");
             BindGameplay(new SimTerrainQueries(this, width, height, paint), speeds);
-            gameplayOrders.ReadGameplayState(reader);
+            gameplayOrders.ReadGameplayState(reader, schema == PreviousGameplayCheckpointSchema);
             int buildings = reader.ReadInt32();
             if (buildings < 0) throw new InvalidDataException("Invalid building count.");
             for (int i = 0; i < buildings; i++)
@@ -84,14 +85,14 @@ namespace Sim.Core
                 }
             }
 
-            internal void ReadGameplayState(BinaryReader reader)
+            internal void ReadGameplayState(BinaryReader reader, bool legacyLanding)
             {
                 simRng = new SimXorShift(reader.ReadUInt32());
                 simTransport = new SimXorShift(reader.ReadUInt32());
                 for (int id = 0; id < maxUnits; id++)
                 {
                     spawned[id] = reader.ReadBoolean();
-                    if (spawned[id]) ReadGameplayUnit(reader, id);
+                    if (spawned[id]) ReadGameplayUnit(reader, id, legacyLanding);
                     else if (tracker.SlotOf(id) >= 0)
                         throw new InvalidDataException("Missing gameplay unit state.");
                 }
@@ -137,8 +138,51 @@ namespace Sim.Core
                 writer.Write(brokenSlot1[id]);
                 writer.Write(lucky[id]);
                 writer.Write(critRolled[id]);
-                writer.Write((byte)locomotion[id]);
+                // Preserve the original byte for units without a folding ability.
+                writer.Write((byte)((int)locomotion[id] | (foldsIntoTwoSeats[id] ? 0x80 : 0) |
+                    (saveAmmo[id] ? 0x40 : 0)));
                 writer.Write((byte)domain[id]);
+                writer.Write((byte)airClass[id]);
+                writer.Write(detonates[id]);
+                writer.Write(engageAny[id]);
+                writer.Write(takeoffAssist[id]);
+                writer.Write(gravityCapable[id]);
+                writer.Write((byte)prefHeight[id]);
+                writer.Write(minFlightM[id]);
+                writer.Write(maxHeightM[id]);
+                writer.Write(minLandM[id]);
+                writer.Write(minTakeoffM[id]);
+                writer.Write(warheadBlast[id]);
+                writer.Write(warheadFrag[id]);
+                writer.Write(warheadLethalCm[id]);
+                writer.Write(warheadCasualtyCm[id]);
+                writer.Write(hardpoints[id]);
+                writer.Write(minSpeedMS[id]);
+                writer.Write(taxiMS[id]);
+                writer.Write(vertAccelMS2[id]);
+                writer.Write(gravAssistMS2[id]);
+                writer.Write(velXMS[id]);
+                writer.Write(velZMS[id]);
+                writer.Write(vertMS[id]);
+                writer.Write(pitchRad[id]);
+                writer.Write(rollRad[id]);
+                writer.Write(landed[id]);
+                writer.Write(vaporize[id]);
+                var plan = landings[id];
+                writer.Write(plan.Planned);
+                writer.Write(plan.OnFinalApproach);
+                writer.Write(plan.Heading);
+                writer.Write(plan.EntryX);
+                writer.Write(plan.EntryZ);
+                writer.Write(plan.EntryAgl);
+                writer.Write(plan.Duration);
+                writer.Write(plan.Elapsed);
+                var hold = airHoldPoints[id];
+                writer.Write(hold.Set);
+                writer.Write(hold.X);
+                writer.Write(hold.Z);
+                writer.Write(orbitSide[id]);
+                writer.Write(boostUntil[id]);
                 combatMemory.WriteUnit(writer, id);
                 WriteOrder(writer, orders[id]);
                 writer.Write(queued[id].Count);
@@ -160,7 +204,7 @@ namespace Sim.Core
                 }
             }
 
-            private void ReadGameplayUnit(BinaryReader reader, int id)
+            private void ReadGameplayUnit(BinaryReader reader, int id, bool legacyLanding)
             {
                 float heading = reader.ReadSingle();
                 hp[id] = reader.ReadInt32();
@@ -203,10 +247,80 @@ namespace Sim.Core
                 if (tracker.SlotOf(id) < 0 && hp[id] > 0)
                     throw new InvalidDataException("Live gameplay unit has no position.");
                 nativePositions.RestoreCollider(id, heading, radius[id]);
-                locomotion[id] = (LocomotionClass)reader.ReadByte();
+                byte movement = reader.ReadByte();
+                foldsIntoTwoSeats[id] = (movement & 0x80) != 0;
+                saveAmmo[id] = (movement & 0x40) != 0;
+                locomotion[id] = (LocomotionClass)(movement & 0x3F);
                 domain[id] = (DirectFireDomain)reader.ReadByte();
+                airClass[id] = (AirMovementClass)reader.ReadByte();
+                isAir[id] = airClass[id] != AirMovementClass.None;
+                if (isAir[id]) airSlots.Add(id);
+                detonates[id] = reader.ReadBoolean();
+                engageAny[id] = reader.ReadBoolean();
+                takeoffAssist[id] = reader.ReadBoolean();
+                gravityCapable[id] = reader.ReadBoolean();
+                prefHeight[id] = (PreferredHeight)reader.ReadByte();
+                minFlightM[id] = reader.ReadSingle();
+                maxHeightM[id] = reader.ReadSingle();
+                minLandM[id] = reader.ReadSingle();
+                if (legacyLanding && minLandM[id] == 0f)
+                    minLandM[id] = -1f;
+                minTakeoffM[id] = reader.ReadSingle();
+                warheadBlast[id] = reader.ReadInt32();
+                warheadFrag[id] = reader.ReadInt32();
+                warheadLethalCm[id] = reader.ReadInt32();
+                warheadCasualtyCm[id] = reader.ReadInt32();
+                hardpoints[id] = reader.ReadInt32();
+                minSpeedMS[id] = reader.ReadSingle();
+                taxiMS[id] = reader.ReadSingle();
+                vertAccelMS2[id] = reader.ReadSingle();
+                gravAssistMS2[id] = reader.ReadSingle();
+                velXMS[id] = reader.ReadSingle();
+                velZMS[id] = reader.ReadSingle();
+                vertMS[id] = reader.ReadSingle();
+                pitchRad[id] = reader.ReadSingle();
+                rollRad[id] = reader.ReadSingle();
+                landed[id] = reader.ReadBoolean();
+                vaporize[id] = reader.ReadBoolean();
+                if (legacyLanding)
+                {
+                    // Old final approaches were attached to Move and only saved
+                    // a heading. Resume their destination as an explicit Land.
+                    landings[id].Planned = reader.ReadBoolean();
+                    reader.ReadSingle();
+                }
+                else
+                {
+                    landings[id] = new AirLandingPlan
+                    {
+                        Planned = reader.ReadBoolean(),
+                        OnFinalApproach = reader.ReadBoolean(),
+                        Heading = reader.ReadSingle(),
+                        EntryX = reader.ReadSingle(),
+                        EntryZ = reader.ReadSingle(),
+                        EntryAgl = reader.ReadSingle(),
+                        Duration = reader.ReadSingle(),
+                        Elapsed = reader.ReadSingle()
+                    };
+                    airHoldPoints[id] = new AirHoldPoint
+                    {
+                        Set = reader.ReadBoolean(),
+                        X = reader.ReadSingle(),
+                        Z = reader.ReadSingle()
+                    };
+                }
+                orbitSide[id] = reader.ReadInt32();
+                boostUntil[id] = reader.ReadSingle();
                 combatMemory.ReadUnit(reader, id);
                 orders[id] = ReadOrder(reader);
+                if (legacyLanding && landings[id].Planned)
+                {
+                    if ((orders[id].order == UnitOrder.Move || orders[id].order == UnitOrder.PriorityMove) && CanLand(id))
+                        orders[id].order = UnitOrder.Land;
+                    ResetLandingApproach(id);
+                }
+                if (legacyLanding && isAir[id] && orders[id].order == UnitOrder.HoldFire)
+                    airHoldPoints[id] = new AirHoldPoint { Set = true, X = orders[id].destX, Z = orders[id].destZ };
                 int orderCount = ReadGameplayCount(reader);
                 for (int i = 0; i < orderCount; i++)
                     queued[id].Enqueue(ReadOrder(reader));

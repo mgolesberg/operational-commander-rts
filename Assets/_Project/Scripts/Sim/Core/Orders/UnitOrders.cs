@@ -19,7 +19,7 @@ namespace OCP
 {
     public enum UnitOrder : byte
     {
-        Idle, Hide, Move, PriorityMove, AttackMove, Chase, AttackGround, HoldFire, Board
+        Idle, Hide, Move, PriorityMove, AttackMove, Chase, AttackGround, HoldFire, Board, Land, Delete
     }
     // No Stop state: Stop() issues Idle (confirmed design).
 
@@ -48,7 +48,7 @@ namespace OCP
         public float traverseHalfRad;
         public float traverseRadS;
         public float mountDirRad;
-        public float muzzleForwardM;
+        public float muzzleForwardM, muzzleRightM;
         public bool limitElevation;
         public float minElevationRad;
         public float maxElevationRad;
@@ -66,6 +66,51 @@ namespace OCP
         Wheeled = 3,
         Walker = 4,
         Hover = 5
+    }
+
+    // F-036: how an air unit moves. None marks a ground unit; any other
+    // value marks an air unit and selects its steering model. Rotary classes
+    // (QuadPlus, BasicHelo, ForwardVtol) can hover and turn in place;
+    // ForwardOnly keeps momentum, turns at its yaw rate, and cannot fly
+    // slower than its minimum forward speed while airborne.
+    public enum AirMovementClass : byte
+    {
+        None = 0,
+        QuadPlus = 1,
+        BasicHelo = 2,
+        ForwardOnly = 3,
+        ForwardVtol = 4
+    }
+
+    // F-036: altitude bands above ground level, shared by aircraft and AA.
+    public enum AltitudeBand : byte { Low = 0, Medium = 1, High = 2 }
+
+    // F-036: preferred height above ground level. Medium is the zero value
+    // so a default SpawnArgs gets the ticketed default.
+    public enum PreferredHeight : byte
+    {
+        Medium = 0,
+        AsLowAsPossible = 1,
+        Low = 2,
+        AsHighAsPractical = 3,
+        AsHighAsPossible = 4
+    }
+
+    // F-036: when a detonates==true unit may engage on its own.
+    public enum EngageMode : byte { ExplicitOnly = 0, AnyTarget = 1 }
+
+    public enum AirEventKind : byte { Detonated = 0, Crashed = 1, Landed = 2, TookOff = 3, TakeoffAssist = 4, Destroyed = 5 }
+
+    // Transient per-tick air events for the Unity presenter (destruction
+    // fireball, landing/takeoff cues, takeoff-assist plume). Cleared every
+    // tick like FiredShots; never checkpointed.
+    public struct AirEvent
+    {
+        public int unitId;
+        public AirEventKind kind;
+        public float x, y, z;
+        public float vx, vy, vz;
+        public float yaw, pitch, roll;
     }
 
     public struct SpawnArgs
@@ -96,13 +141,59 @@ namespace OCP
         public int resistedWeaponId;
         public int damageReduction; // milli-HP subtracted when the resisted weapon hits
         public float indirectRange;
+        public bool foldsIntoTwoSeats;
         public int internalSpots;
         public int externalSpots;
         public SlotArgs[] slots; // up to MaxSlots
+
+        // F-036/F-037 air parameters. airClass None (default) is a ground
+        // unit and ignores every field below.
+        public AirMovementClass airClass;
+        // Fly into the target (or ground) and explode instead of firing.
+        public bool detonates;
+        // Floor above the terrain under the unit, meters AGL. <=0 keeps 15.
+        public float minFlightHeightM;
+        public PreferredHeight preferredHeight;
+        // Ceiling AGL, meters. <=0 means unbounded.
+        public float maxHeightM;
+        // Null disables landing. Zero permits a vertical landing. A positive
+        // distance is the strip length from final approach entry to a stop.
+        public float? minLandingDistanceM;
+        // Takeoff strip needs, meters. <=0 means vertical takeoff for rotary
+        // classes and no takeoff for forward-only.
+        public float minTakeoffDistanceM;
+        // OWA warhead for detonates==true (milli-HP and cm, unified
+        // resolver bases). Placeholder until gravity bombs land.
+        public int warheadBlastMhp;
+        public int warheadFragMhp;
+        public int warheadLethalCm;
+        public int warheadCasualtyCm;
+        public EngageMode engageMode;
+        public bool takeoffAssist;
+        // Placeholder hardpoints and gravity-bomb handling (F-037): stored
+        // and checkpointed, no behavior yet.
+        public int hardpoints;
+        public bool gravityBombCapable;
+        // Forward-only minimum forward speed while airborne, m/s.
+        public float minSpeedMS;
+        // Taxi speed on the ground, m/s. <=0 keeps 5.
+        public float taxiSpeedMS;
+        // Vertical accel limit, m/s^2. <=0 falls back to forwardAcceleration.
+        public float verticalAccelMS2;
+        // Gravity-lift tax, m/s^2: subtracted climbing, added descending.
+        // <=0 keeps 4.
+        public float gravityAssistMS2;
+        // Initial altitude AGL for air spawns, meters. <=0 keeps minimum
+        // flight height. Ground units ignore it.
+        public float spawnAltM;
+        // Spawn parked on the ground (air units only). Takeoff needs a
+        // minTakeoffDistanceM run; landing strips are not required.
+        public bool startLanded;
     }
 
     public struct FiredShot
     {
+        public int shooterId, weaponSlot;
         public float ox;
         public float oy;
         public float oz;
@@ -267,13 +358,14 @@ namespace OCP
             var unloaded = false;
             for (var i = 0; i < seats.Length; i++)
             {
-                if (seats[i] == 0)
+                if (seats[i] == 0 || Seat[seats[i] - 1] != i)
                     continue;
                 var id = seats[i] - 1;
                 if (isAlive(id) && !TryExit(id, hull, i, seats.Length, radiusOf, placeRider, onDestroyedExit != null))
                     continue;
                 Carrier[id] = 0;
-                seats[i] = 0;
+                for (int j = i; j < seats.Length; j++)
+                    if (seats[j] == id + 1) seats[j] = 0;
                 SetOrder(id, UnitOrder.Idle);
                 onDestroyedExit?.Invoke(id);
                 unloaded = true;

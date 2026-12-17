@@ -46,7 +46,7 @@ namespace OCP.Editor
             var infantryTexture = FindTexture(InfantryAssetName);
             if (infantryTexture == null)
                 Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
-            var infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            var infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
 
             var shooter300 = UnitFactory.Spawn(infantryDef, new Vector3(0f, 0f, 0f), "Shooter300");
             var shooter100 = UnitFactory.Spawn(infantryDef, new Vector3(20f, 0f, 0f), "Shooter100");
@@ -107,6 +107,39 @@ namespace OCP.Editor
 
             EditorSceneManager.SaveScene(scene, scenePath);
             Debug.Log("OCP: saved " + scenePath);
+        }
+
+        [MenuItem("OCP/Preview Authored Map")]
+        public static void PreviewAuthoredMap()
+        {
+            string path = EditorUtility.OpenFilePanel("Open OCP map", "Assets/_Project/Data/Maps", "txt");
+            if (string.IsNullOrEmpty(path)) return;
+            var asset = AssetDatabase.LoadAssetAtPath<TextAsset>(FileUtil.GetProjectRelativePath(path));
+            if (asset == null)
+            {
+                EditorUtility.DisplayDialog("Open OCP map", "Choose a map text file inside this project's Assets folder.", "OK");
+                return;
+            }
+            try { AuthoredMap.Parse(asset.text); }
+            catch (System.FormatException error)
+            {
+                EditorUtility.DisplayDialog("Open OCP map", error.Message, "OK");
+                return;
+            }
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            CreateAuthoredMapPreview(asset);
+        }
+
+        internal static void CreateAuthoredMapPreview(TextAsset asset)
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            var camera = Camera.main.gameObject;
+            camera.AddComponent<RtsCamera>();
+            var preview = camera.AddComponent<AuthoredMapPreview>();
+            preview.mapFile = asset;
+            preview.materials = MakeTerrainMaterials();
+            EditorSceneManager.MarkSceneDirty(camera.scene);
+            Debug.Log("Enter Play Mode to preview " + asset.name);
         }
 
         [MenuItem("OCP/Build Map Test Scene")]
@@ -199,7 +232,7 @@ namespace OCP.Editor
             var driver = new GameObject("Terrain speed test").AddComponent<TerrainSpeedTestDriver>();
             driver.units = new[]
             {
-                LoadUnit("Infantry"),
+                LoadUnit("Grunt"),
                 LoadUnit("PulsarBuggy"),
                 LoadUnit("IronCurtainTank"),
                 LoadUnit("SelfPropelledMediumMortar")
@@ -231,8 +264,18 @@ namespace OCP.Editor
         [MenuItem("OCP/Build Crucible Scene")]
         public static void BuildCrucibleScene()
         {
+            // Trees out for now (1.49 GB scene): same no-vegetation bake as the small scene.
             BuildLargeMapScene("Assets/_Project/Scenes/Test_Crucible.unity",
-                ScenarioBootstrap.DemoScenario.Crucible, LargeMapPresets.CrucibleSize, 20);
+                ScenarioBootstrap.DemoScenario.Crucible, LargeMapPresets.CrucibleSize, 20,
+                renderVegetation: false);
+        }
+
+        [MenuItem("OCP/Build Small Crucible Scene")]
+        public static void BuildSmallCrucibleScene()
+        {
+            BuildLargeMapScene("Assets/_Project/Scenes/Test_CrucibleSmall.unity",
+                ScenarioBootstrap.DemoScenario.CrucibleSmall, LargeMapPresets.CrucibleSize, 20,
+                renderVegetation: false);
         }
 
         [MenuItem("OCP/Build Gettysburg Scene")]
@@ -249,13 +292,12 @@ namespace OCP.Editor
         // friendly-only probe force. Not part of Build All: each map costs
         // a multi-second paint plus ~25MB of mesh data.
         static void BuildLargeMapScene(string scenePath, ScenarioBootstrap.DemoScenario scenario,
-            int size, int stride)
+            int size, int stride, bool renderVegetation = true)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var paint = scenario == ScenarioBootstrap.DemoScenario.Crucible
-                ? LargeMapPresets.CreateCrucible() : LargeMapPresets.CreateGettysburg();
-            var world = MapPresets.SampleHeightfieldWorld(paint, size, 1234);
+            var asset = ScenarioBootstrap.LargeMapAsset(scenario);
+            var world = LargeMapPresets.BuildAuthored(AuthoredMap.Parse(asset.text), 1234, 1, out var paint);
             var map = new TerrainSnapshots(world, size, size, paint);
             var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
             var materials = MakeTerrainMaterials();
@@ -265,17 +307,30 @@ namespace OCP.Editor
             {
                 for (var cx = 0; cx < chunks; cx++)
                 {
-                    AddSimTerrainChunk(driver, map, materials, cx, cz, quads, stride);
+                    AddSimTerrainChunk(driver, map, materials, cx, cz, quads, stride, renderVegetation);
                 }
             }
             // Ground picking uses the Sim.Core terrain surface.
 
+            driver.bakedMapHash = Hash128.Compute(asset.text).ToString();
             driver.scenario = scenario;
             driver.mapSize = size;
-            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
             driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
             driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
             driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
+            if (ScenarioBootstrap.IsCrucible(scenario))
+            {
+                driver.bigBrotherDef = RequireFixtureAsset<UnitDef>("Units/BigBrother");
+                driver.battlestarDef = RequireFixtureAsset<UnitDef>("Units/BattlestarTank");
+                driver.sovereignDef = RequireFixtureAsset<UnitDef>("Models/Sovereign");
+            }
+            if (scenario == ScenarioBootstrap.DemoScenario.Witness)
+            {
+                driver.witnessDef = RequireFixtureAsset<UnitDef>("Units/Witness");
+                driver.retributionDef = RequireFixtureAsset<UnitDef>("Units/Retribution");
+                driver.santiagoDef = RequireFixtureAsset<UnitDef>("Units/Santiago");
+            }
 
             var settingsObject = new GameObject("SettingsWindow");
             settingsObject.AddComponent<SettingsWindow>();
@@ -283,14 +338,15 @@ namespace OCP.Editor
             var helpObject = new GameObject("ControlsHelp");
             helpObject.AddComponent<ControlsHelp>();
 
-            var midpoint = new Vector3(size * 0.5f, 0f, size * 0.5f);
+            var witnessScene = scenario == ScenarioBootstrap.DemoScenario.Witness;
+            var midpoint = witnessScene ? new Vector3(5000f, 0f, 4700f) : new Vector3(size * 0.5f, 0f, size * 0.5f);
             var cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
             rts.focus = midpoint;
             rts.pitch = 55f;
-            rts.distance = size * 0.6f;
+            rts.distance = witnessScene ? 1200f : size * 0.6f;
             rts.minDistance = 5f;
             rts.maxDistance = size * 1.5f;
             rts.minX = 0f;
@@ -367,10 +423,14 @@ namespace OCP.Editor
         }
 
         static void AddSimTerrainChunk(ScenarioBootstrap driver, TerrainSnapshots terrain, Material[] materials,
-            int x, int z, int quads, int stride)
+            int x, int z, int quads, int stride, bool renderVegetation = true)
         {
             var chunk = new GameObject("Chunk_" + x + "_" + z);
-            chunk.AddComponent<MeshFilter>().sharedMesh = MapView.BuildChunkDecimated(terrain, x, z, quads, stride);
+            var mesh = MapView.BuildChunkDecimated(terrain, x, z, quads, stride, renderVegetation);
+            if (!renderVegetation && (mesh.GetIndexCount(MapView.TreeBark) != 0 ||
+                mesh.GetIndexCount(MapView.TreeCanopy) != 0))
+                throw new InvalidDataException("Tree geometry was emitted for a scene with vegetation rendering disabled.");
+            chunk.AddComponent<MeshFilter>().sharedMesh = mesh;
             chunk.AddComponent<MeshRenderer>().sharedMaterials = materials;
             var view = chunk.AddComponent<SimTerrainChunk>();
             view.driver = driver;
@@ -378,6 +438,7 @@ namespace OCP.Editor
             view.chunkZ = z;
             view.quads = quads;
             view.stride = stride;
+            view.hideVegetation = !renderVegetation;
             view.bakedRevision = terrain.Revision;
         }
 
@@ -387,6 +448,7 @@ namespace OCP.Editor
         [MenuItem("OCP/Build Combat Test Scenes")]
         public static void BuildCombatTestScenes()
         {
+            BuildTankDuel();
             BuildGroundburstScene();
             BuildAmbushScene();
             BuildSixInfantryAmbushScene();
@@ -410,12 +472,132 @@ namespace OCP.Editor
             AssetDatabase.LoadAssetAtPath<T>("Assets/_Project/Data/" + path + ".asset")
                 ?? throw new FileNotFoundException("Missing test fixture asset", path);
 
+        [MenuItem("OCP/Build Big Brother Scene")]
+        public static void BuildBigBrother()
+        {
+            var def = RequireFixtureAsset<UnitDef>("Units/BigBrother");
+            var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, def.name, true, out var mount);
+            try
+            {
+                var bounds = mount.GetComponent<MeshRenderer>().bounds;
+                foreach (var part in root.GetComponentsInChildren<MeshRenderer>()) bounds.Encapsulate(part.bounds);
+                if ((bounds.size - new Vector3(1.5f, 3f, 1.5f)).magnitude > .001f ||
+                    mount.localPosition.x <= 0 || root.transform.Find("Standing mech/Left leg") == null ||
+                    root.transform.Find("Standing mech/Right leg") == null)
+                    throw new InvalidDataException($"Big Brother geometry mismatch {bounds.size:F3}");
+            }
+            finally { Object.DestroyImmediate(root); }
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.BigBrother, "Assets/_Project/Scenes/Test_BigBrother.unity");
+        }
+
+        [MenuItem("OCP/Build Tank Duel Scene")]
+        public static void BuildTankDuel()
+        {
+            CheckTankSize("IronCurtainTank", 6.86f, 3.6f, 2.26f, 9.53f);
+            CheckTankSize("BattlestarTank", 7.5f, 3.6f, 2.4f, 10.8f);
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.TankDuel, "Assets/_Project/Scenes/Test_TankDuel.unity");
+        }
+
+        [MenuItem("OCP/Build Witness Scene")]
+        public static void BuildWitnessScene()
+        {
+            CheckDroneSize("Witness", 2.5f, 0.5f, 3.5f, 0.8f);
+            CheckDroneSize("Retribution", 2.5f, 0.8f, 3.5f, 1.4f);
+            CheckSantiagoSize("Santiago", 5f, 3.4f, 2.44f, 16f);
+            BuildLargeMapScene("Assets/_Project/Scenes/Test_Witness.unity",
+                ScenarioBootstrap.DemoScenario.Witness, LargeMapPresets.CrucibleSize, 20,
+                renderVegetation: false);
+        }
+
+        static void CheckSantiagoSize(string key, float width, float fuselageWidth, float height, float length)
+        {
+            var def = RequireFixtureAsset<UnitDef>("Units/" + key);
+            if (def.prototypeVehicleShape != PrototypeVehicleShape.Quad)
+                throw new InvalidDataException(key + " must use the Quad prototype shape");
+            if (def.directMounts.Count != 2 ||
+                def.directMounts[0].mountSpot != "right_center" ||
+                Mathf.Abs(def.directMounts[0].mountDirectionDeg - 90f) > 0.001f ||
+                def.directMounts[1].mountSpot != "left_center" ||
+                Mathf.Abs(def.directMounts[1].mountDirectionDeg - 270f) > 0.001f)
+                throw new InvalidDataException(key + " needs right/left door mounts at 90/270 deg");
+            var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, key, true, out var mount);
+            try
+            {
+                var hull = root.transform.Find("Hull");
+                var bounds = hull.GetComponent<Renderer>().bounds;
+                foreach (var part in root.GetComponentsInChildren<MeshRenderer>())
+                    bounds.Encapsulate(part.bounds);
+                var body = bounds.size;
+                if (Mathf.Abs(body.x - width) > 0.06f || body.y <= 0.05f || body.y > height ||
+                    body.z < length - 0.3f || body.z > length + 0.05f)
+                    throw new InvalidDataException($"{key} body {body:F3}, expected span ~{width}, airframe ~{length}, flat under {height}");
+                if (mount == null)
+                    throw new InvalidDataException(key + " is missing its door-gun mount");
+                // Sample the middle of the hull between the forward and rear spars.
+                float halfFuselageWidth = 0f;
+                foreach (var vertex in hull.GetComponent<MeshFilter>().sharedMesh.vertices)
+                    if (vertex.z >= 0f && vertex.z <= length * 0.2f)
+                        halfFuselageWidth = Mathf.Max(halfFuselageWidth, Mathf.Abs(vertex.x));
+                float measuredFuselage = 2f * halfFuselageWidth;
+                if (Mathf.Abs(measuredFuselage - fuselageWidth) > 0.01f)
+                    throw new InvalidDataException($"{key} fuselage {measuredFuselage:F3} m, expected {fuselageWidth} m");
+                Debug.Log($"{key} body {body:F3}, fuselage {measuredFuselage:F3} m, door mounts ok");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        static void CheckDroneSize(string key, float width, float height, float length, float rocket)
+        {
+            var def = RequireFixtureAsset<UnitDef>("Units/" + key);
+            if (def.prototypeVehicleShape != PrototypeVehicleShape.DeltaDrone)
+                throw new InvalidDataException(key + " must use the DeltaDrone prototype shape");
+            var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, key, true, out var mount);
+            try
+            {
+                var bounds = root.transform.Find("Hull").GetComponent<Renderer>().bounds;
+                foreach (var part in root.GetComponentsInChildren<MeshRenderer>())
+                    if (part.transform != mount) bounds.Encapsulate(part.bounds);
+                var body = bounds.size;
+                if (Mathf.Abs(body.x - width) > 0.06f || body.y <= 0.05f || body.y > height ||
+                    body.z < length - 0.3f || body.z > length + 0.05f)
+                    throw new InvalidDataException($"{key} body {body:F3}, expected span ~{width}, airframe ~{length}, flat under {height}");
+                var nozzle = mount.GetComponent<Renderer>().bounds;
+                if (nozzle.size.z < rocket * 0.9f)
+                    throw new InvalidDataException($"{key} rocket {nozzle.size.z:F3}, expected at least {rocket * 0.9f:F3}");
+                Debug.Log($"{key} body {body:F3}, rocket {nozzle.size.z:F3} m");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        static void CheckTankSize(string key, float length, float width, float height, float overall)
+        {
+            var def = RequireFixtureAsset<UnitDef>("Units/" + key);
+            var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, key, true, out var mount);
+            try
+            {
+                var roof = mount.Find("Browning Pulsar");
+                if (roof == null || roof.Find("Gun") == null || def.directMounts[1].freeTraverseDeg != 360f)
+                    throw new InvalidDataException(key + " requires a full-traverse Browning");
+                // The tank cards measure the vehicle up to the turret roof.
+                var bounds = root.transform.Find("Hull").GetComponent<Renderer>().bounds;
+                foreach (var part in root.GetComponentsInChildren<MeshRenderer>())
+                    if (part.transform != mount.GetChild(0) && !part.transform.IsChildOf(roof)) bounds.Encapsulate(part.bounds);
+                var body = bounds.size;
+                bounds.Encapsulate(mount.GetChild(0).GetComponent<Renderer>().bounds);
+                if ((body - new Vector3(width, height, length)).magnitude > 0.001f ||
+                    Mathf.Abs(bounds.size.z - overall) > 0.001f)
+                    throw new InvalidDataException($"{key} body {body:F3}, overall {bounds.size.z:F3}");
+                Debug.Log($"{key} body {body:F3}, overall {bounds.size.z:F3} m");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         static void BuildOrderScene(ScenarioBootstrap.DemoScenario scenario = ScenarioBootstrap.DemoScenario.OrderQueue,
-            string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity")
+            string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity", int size = 400)
         {
             bool range = scenario == ScenarioBootstrap.DemoScenario.GroundburstTest;
             bool fixture = scenario != ScenarioBootstrap.DemoScenario.OrderQueue;
-            int size = range ? CombatTestPlan.RangeSize : 400;
+            if (range) size = CombatTestPlan.RangeSize;
             if (fixture && !Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
                 return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -443,9 +625,13 @@ namespace OCP.Editor
             driver.scenario = scenario;
             driver.mapSize = size;
             driver.seed = 1234;
-            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
             driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
             driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
+            bool mech = scenario == ScenarioBootstrap.DemoScenario.BigBrother;
+            if (mech) driver.bigBrotherDef = RequireFixtureAsset<UnitDef>("Units/BigBrother");
+            bool duel = scenario == ScenarioBootstrap.DemoScenario.TankDuel;
+            if (duel) driver.battlestarDef = RequireFixtureAsset<UnitDef>("Units/BattlestarTank");
             if (range)
             {
                 driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
@@ -473,9 +659,9 @@ namespace OCP.Editor
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = midpoint;
-            rts.pitch = fixture ? 72f : 50f;
-            rts.distance = range ? 180f : 250f;
+            rts.focus = duel || mech ? new Vector3(200, 0, 200) : midpoint;
+            rts.pitch = duel ? 48f : fixture ? 72f : 50f;
+            rts.distance = mech ? 24f : duel ? 95f : range ? 180f : 250f;
             rts.minDistance = 5f;
             rts.maxDistance = 1000f;
             rts.minX = -20f;
@@ -521,7 +707,7 @@ namespace OCP.Editor
 
             driver.scenario = ScenarioBootstrap.DemoScenario.TrenchRat;
             driver.mapSize = 700;
-            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Infantry");
+            driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
             driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
             driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
 
@@ -863,18 +1049,195 @@ namespace OCP.Editor
             return created;
         }
 
+        static void ApplyMovement(UnitDef def, GroundMovement movement)
+        {
+            def.topSpeedForwardMS = movement.Forward;
+            def.accelerationForwardMS2 = movement.ForwardAcceleration;
+            def.topSpeedReverseMS = movement.Reverse;
+            def.accelerationReverseMS2 = movement.ReverseAcceleration;
+            def.brakingMS2 = movement.Braking;
+        }
+
+        static void EnsureOwa(string assetName, string assetPath, AirMovement movement,
+            string flavorText, string designerNotes, float rocketM, string warheadPath)
+        {
+            var def = FindOrCreateUnit(assetName, assetPath);
+            def.designerNotes = designerNotes;
+            def.flavorText = flavorText;
+            def.air = true;
+            def.naval = false;
+            def.unitClass = null;
+            def.specializedClass = null;
+            def.health = movement.Health;
+            def.directArmor = movement.DirectArmor;
+            def.blastArmor = movement.BlastArmor;
+            def.lengthM = movement.LengthM;
+            def.widthM = movement.WidthM;
+            def.heightM = movement.HeightM;
+            def.gunOverhangM = 0f;
+            def.sizeClass = "micro";
+            def.locomotionClass = LocomotionClass.Unspecified;
+            def.topSpeedForwardMS = movement.TopSpeedMS;
+            def.cruiseSpeedMS = movement.TopSpeedMS;
+            def.accelerationForwardMS2 = movement.ForwardAcceleration;
+            def.topSpeedReverseMS = 0f;
+            def.accelerationReverseMS2 = 0f;
+            def.brakingMS2 = movement.Braking;
+            def.turnRadiusM = movement.TurnRadiusM;
+            def.rotationDegS = movement.RotationDegS;
+            def.reverseMoveDistanceM = 0f;
+            def.airMovementClass = movement.AirClass;
+            def.maximumHeightM = movement.MaxHeightM;
+            def.minimumSpeedForwardMS = movement.MinSpeedMS;
+            def.secondsToTopSpeed = movement.TopSpeedMS / movement.ForwardAcceleration;
+            def.secondsToBrake = movement.TopSpeedMS / movement.Braking;
+            def.takeoffAssist = movement.TakeoffAssist;
+            def.minimumLandingDistanceM = movement.MinLandM;
+            def.minimumTakeoffDistanceM = movement.MinTakeoffM;
+            def.minimumFlightHeightM = movement.MinFlightM;
+            def.detonates = movement.Detonates;
+            def.airWarhead = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(warheadPath);
+            def.preferredHeight = "Medium";
+            def.engageMode = "ExplicitOnly";
+            def.hardpoints = 0;
+            def.gravityBombCapable = false;
+            def.standardDetection = 0f;
+            def.standardSignature = 1f;
+            def.emDetection = 0f;
+            def.emSignature = 1f;
+            def.commsRangeM = 1f;
+            def.commsDirectional = false;
+            def.wings = null;
+            def.internalSpots = null;
+            def.externalSpots = null;
+            def.carryValue = null;
+            def.weapons = new System.Collections.Generic.List<WeaponDef>();
+            def.projectileAmmoCapacity = new System.Collections.Generic.List<int>();
+            def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>();
+            def.abilities = new System.Collections.Generic.List<UnitAbility>();
+            def.vision = new System.Collections.Generic.List<VisionWindow>();
+            def.prototypeVehicleShape = PrototypeVehicleShape.DeltaDrone;
+            def.angularTurret = false;
+            def.prototypeBarrelLengthM = rocketM;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
+            def.billboard = null;
+            def.billboardRear = null;
+            def.billboardKneelFront = null;
+            def.billboardKneelRear = null;
+            def.turretBillboard = null;
+            EditorUtility.SetDirty(def);
+        }
+
+        // Shooting Santiago stats mirror Units/Air/Shooting Santiago.md.
+        // Quad-plus gunship: 2x Asteroid Belt door guns (right 90d, left 270d,
+        // 90d traverse, -60..30 elevation). Card wings:: false and
+        // internal_spots:: 1 stay null until the capacity/hardpoint system
+        // lands; the 6-bomb load is explicitly later per the card.
+        static void EnsureSantiago(AirMovement movement)
+        {
+            var def = FindOrCreateUnit("Santiago", "Assets/_Project/Data/Units/Santiago.asset");
+            def.designerNotes = "High speed stealth hovercraft gunship. 2x Asteroid Belt door guns; bomb load later.";
+            def.flavorText = "Bonnie plans a party. *Cocks chaingun*";
+            def.air = true;
+            def.naval = false;
+            def.unitClass = null;
+            def.specializedClass = null;
+            def.health = movement.Health;
+            def.directArmor = movement.DirectArmor;
+            def.blastArmor = movement.BlastArmor;
+            def.lengthM = movement.LengthM;
+            def.widthM = movement.WidthM;
+            def.heightM = movement.HeightM;
+            def.gunOverhangM = 0f;
+            def.sizeClass = "medium";
+            def.locomotionClass = LocomotionClass.Unspecified;
+            def.topSpeedForwardMS = movement.TopSpeedMS;
+            def.cruiseSpeedMS = movement.TopSpeedMS;
+            def.accelerationForwardMS2 = movement.ForwardAcceleration;
+            def.topSpeedReverseMS = movement.TopSpeedMS;
+            def.accelerationReverseMS2 = movement.ForwardAcceleration;
+            def.brakingMS2 = movement.Braking;
+            def.turnRadiusM = movement.TurnRadiusM;
+            def.rotationDegS = movement.RotationDegS;
+            def.reverseMoveDistanceM = 0f;
+            def.airMovementClass = movement.AirClass;
+            def.maximumHeightM = movement.MaxHeightM;
+            def.minimumSpeedForwardMS = movement.MinSpeedMS;
+            def.secondsToTopSpeed = movement.TopSpeedMS / movement.ForwardAcceleration;
+            def.secondsToBrake = movement.TopSpeedMS / movement.Braking;
+            def.takeoffAssist = movement.TakeoffAssist;
+            def.minimumLandingDistanceM = movement.MinLandM;
+            def.minimumTakeoffDistanceM = movement.MinTakeoffM;
+            def.minimumFlightHeightM = movement.MinFlightM;
+            def.detonates = movement.Detonates;
+            def.preferredHeight = "Medium";
+            def.hardpoints = 0;
+            def.gravityBombCapable = false;
+            def.standardDetection = 0f;
+            def.standardSignature = 1f;
+            def.emDetection = 0f;
+            def.emSignature = 1f;
+            def.commsRangeM = 1f;
+            def.commsDirectional = false;
+            def.wings = null;
+            def.internalSpots = null;
+            def.externalSpots = null;
+            def.carryValue = null;
+            def.weapons = new System.Collections.Generic.List<WeaponDef>
+                { EnsureAsteroidBelt(), EnsureAsteroidBelt() };
+            def.projectileAmmoCapacity = new System.Collections.Generic.List<int>();
+            def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
+            {
+                Mount("right_center", 90f, 45f, -60f, 30f, 45f, 0.1f, 90f),
+                Mount("left_center", 90f, 45f, -60f, 30f, 45f, 0.1f, 270f)
+            };
+            def.abilities = new System.Collections.Generic.List<UnitAbility>();
+            def.vision = new System.Collections.Generic.List<VisionWindow>();
+            def.visionDegRight = 0f;
+            def.visionDegLeft = 0f;
+            def.prototypeVehicleShape = PrototypeVehicleShape.Quad;
+            def.angularTurret = false;
+            def.prototypeBarrelLengthM = 0f;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
+            def.billboard = null;
+            def.billboardRear = null;
+            def.billboardKneelFront = null;
+            def.billboardKneelRear = null;
+            def.turretBillboard = null;
+            EditorUtility.SetDirty(def);
+        }
+
         [MenuItem("OCP/Sync Unit Defs")]
         public static void SyncUnitDefs()
         {
+            var units = Path.GetFullPath(Path.Combine(Application.dataPath, "../../docs-rts/Units"));
+            var grunt = GroundMovement.Read(Path.Combine(units, "Basic/Grunt_Infantry_Base.md"));
+            var pulsarBuggy = GroundMovement.Read(Path.Combine(units, "Basic/Pulsar Buggy.md"));
+            var ironCurtainTank = GroundMovement.Read(Path.Combine(units, "Vehicles/Tank, Iron Curtain.md"));
+            var mediumMortarCarrier = GroundMovement.Read(Path.Combine(units, "Basic/Sub-Orbital SPG.md"));
+
             EnsurePulseRifle();
             EnsureBrowningPulsar();
             EnsureTankCannon();
             EnsureAsteroidBelt();
             EnsureMediumCannon();
-            EnsureInfantry();
-            EnsurePulsarBuggy();
-            EnsureIronCurtainTank();
-            EnsureMediumMortarCarrier();
+            EnsureGrunt(grunt);
+            EnsurePulsarBuggy(pulsarBuggy);
+            EnsureBigBrother(GroundMovement.Read(Path.Combine(units, "Vehicles/Big Brother.md")));
+            EnsureTank(ironCurtainTank, false);
+            EnsureTank(GroundMovement.Read(Path.Combine(units, "Vehicles/Tank, Battlestar.md")), true);
+            EnsureMediumMortarCarrier(mediumMortarCarrier);
+            EnsureOwa("Witness", "Assets/_Project/Data/Units/Witness.asset",
+                AirMovement.Read(Path.Combine(units, "Air/Medium OWA, Witness.md")),
+                "If you're shooting these down with missiles, you're losing.",
+                "Shahed like. No signal signature, but loud and slow. Packs a big punch for a cheap cost! A cheap flying bomb. Not very good at hitting moving targets.",
+                0.8f, "Assets/_Project/Data/Weapons/Explosives/Warhead100kg.asset");
+            EnsureOwa("Retribution", "Assets/_Project/Data/Units/Retribution.asset",
+                AirMovement.Read(Path.Combine(units, "Air/Medium OWA, Retribution.md")),
+                "An autonomous cruise missile. A weapon of terror.",
+                "Trades warhead size for speed.",
+                1.4f, "Assets/_Project/Data/Weapons/Explosives/Warhead50kg.asset");
+            EnsureSantiago(AirMovement.Read(Path.Combine(units, "Air/Shooting Santiago.md")));
             AssetDatabase.SaveAssets();
             Debug.Log("OCP: unit defs synced from notes.");
         }
@@ -911,7 +1274,42 @@ namespace OCP.Editor
 
         // Pulsar Buggy stats mirror Units/Basic/Pulsar Buggy.md.
         // Health and damage live in the defs as 32-bit milli-HP integers.
-        static UnitDef EnsurePulsarBuggy()
+        static void EnsureBigBrother(GroundMovement movement)
+        {
+            var def = FindOrCreateUnit("BigBrother", "Assets/_Project/Data/Units/BigBrother.asset");
+            def.designerNotes = "Like the loading suit from Alien or a suit of power armor.";
+            def.flavorText = "An infantry support mech designed to shrug off the light lasers and explosives which terrorize grunts.";
+            def.prototypeVehicleShape = PrototypeVehicleShape.Mech;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
+            def.health = 30000;
+            def.directArmor = 8000;
+            def.blastArmor = 5000;
+            def.widthM = def.lengthM = 1.5f;
+            def.heightM = 3f;
+            def.sizeClass = "small";
+            def.locomotionClass = LocomotionClass.Walker;
+            ApplyMovement(def, movement);
+            def.cruiseSpeedMS = movement.Forward;
+            def.turnRadiusM = def.reverseMoveDistanceM = 0f;
+            def.rotationDegS = 90f;
+            def.standardSignature = def.emSignature = def.commsRangeM = 1;
+            def.standardDetection = def.emDetection = 0;
+            def.visionDegLeft = def.visionDegRight = 0f;
+            def.vision.Clear();
+            def.weapons = new System.Collections.Generic.List<WeaponDef> { EnsureAsteroidBelt() };
+            def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>
+                { Mount("right_center", 45f, 45f, -45f, 45f, 45f, .4f) };
+            def.abilities = new System.Collections.Generic.List<UnitAbility>
+            {
+                new UnitAbility {
+                    id = "two_infantry_in_a_trench_coat", displayName = "Two Infantry in a Trench Coat",
+                    description = "With advanced folding capabilities, this mech can fit in the travel spot of two infantry."
+                }
+            };
+            EditorUtility.SetDirty(def);
+        }
+
+        static UnitDef EnsurePulsarBuggy(GroundMovement movement)
         {
             var def = FindOrCreateUnit("PulsarBuggy", "Assets/_Project/Data/Units/PulsarBuggy.asset");
             def.designerNotes = "";
@@ -930,12 +1328,8 @@ namespace OCP.Editor
             def.heightM = 2.5f;
             def.sizeClass = "small";
             def.locomotionClass = LocomotionClass.Wheeled;
-            def.topSpeedForwardMS = 34.7f;
-            def.cruiseSpeedMS = 34.7f;
-            def.accelerationForwardMS2 = 10f;
-            def.topSpeedReverseMS = 20f;
-            def.accelerationReverseMS2 = 8f;
-            def.brakingMS2 = 70f;
+            ApplyMovement(def, movement);
+            def.cruiseSpeedMS = movement.Forward;
             def.turnRadiusM = 8f;
             def.rotationDegS = 60f;
             def.visionDegRight = 0f;
@@ -963,7 +1357,7 @@ namespace OCP.Editor
             return def;
         }
 
-        static UnitDef EnsureMediumMortarCarrier()
+        static UnitDef EnsureMediumMortarCarrier(GroundMovement movement)
         {
             var def = FindOrCreateUnit("SelfPropelledMediumMortar",
                 "Assets/_Project/Data/Units/SelfPropelledMediumMortar.asset");
@@ -980,12 +1374,8 @@ namespace OCP.Editor
             def.widthM = 2.7f;
             def.heightM = 2.2f;
             def.externalSpots = "8";
-            def.topSpeedForwardMS = 17.78f;
-            def.cruiseSpeedMS = 17.78f;
-            def.accelerationForwardMS2 = 2.25f;
-            def.topSpeedReverseMS = 2.5f;
-            def.accelerationReverseMS2 = 1.5f;
-            def.brakingMS2 = 48f;
+            ApplyMovement(def, movement);
+            def.cruiseSpeedMS = movement.Forward;
             def.turnRadiusM = 0f;
             def.rotationDegS = 48f;
             def.reverseMoveDistanceM = 15f;
@@ -1001,33 +1391,30 @@ namespace OCP.Editor
             return def;
         }
 
-        // Iron Curtain stats mirror Units/Vehicles/Iron Curtain Tank.md.
-        static UnitDef EnsureIronCurtainTank()
+        static UnitDef EnsureTank(GroundMovement movement, bool battlestar)
         {
-            var def = FindOrCreateUnit("IronCurtainTank", "Assets/_Project/Data/Units/IronCurtainTank.asset");
-            def.designerNotes = "Modeled after the t72b\nIt's a tank. High health, medium speed, high observability, low detection. Long range high power cannon and a short range rapid fire laser. Tracks provide decent performance in rough terrain. Pair with infantry for a classic combo!";
-            def.flavorText = "Mass producible tank. We upgraded the autoloader to an autocrew for when you inevitably lose this. Don't forget to mix with infantry!";
+            var key = battlestar ? "BattlestarTank" : "IronCurtainTank";
+            var def = FindOrCreateUnit(key, "Assets/_Project/Data/Units/" + key + ".asset");
+            def.designerNotes = battlestar ? "Designed after the black panther with some benefits from the abrams, leopard, merkava, t-14, type-100 and black panther tank." : "Modeled after the t72b\nIt's a tank. High health, medium speed, high observability, low detection. Long range high power cannon and a short range rapid fire laser. Tracks provide decent performance in rough terrain. Pair with infantry for a classic combo!";
+            def.flavorText = battlestar ? "Exquisite mobile protected firepower. Looks like a spaceship inside." : "Mass producible tank. We upgraded the autoloader to an autocrew for when you inevitably lose this. Don't forget to mix with infantry!";
             def.air = false;
             def.naval = false;
             def.unitClass = "vehicle";
             def.specializedClass = "armor";
+            def.angularTurret = battlestar;
             def.prototypeVehicleShape = PrototypeVehicleShape.Tank;
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
-            def.health = 180000;
-            def.directArmor = 14000;
-            def.blastArmor = 24000;
-            def.lengthM = 6.86f;
+            def.health = battlestar ? 200000 : 180000;
+            def.directArmor = battlestar ? 17000 : 14000;
+            def.blastArmor = battlestar ? 30000 : 24000;
+            def.lengthM = battlestar ? 7.5f : 6.86f;
             def.widthM = 3.6f;
-            def.heightM = 2.26f;
-            def.gunOverhangM = 2.67f;
+            def.heightM = battlestar ? 2.4f : 2.26f;
+            def.gunOverhangM = battlestar ? 3.3f : 2.67f;
             def.sizeClass = "medium";
             def.locomotionClass = LocomotionClass.Track;
-            def.topSpeedForwardMS = 16.67f;
+            ApplyMovement(def, movement);
             def.cruiseSpeedMS = 12f;
-            def.accelerationForwardMS2 = 1.11f;
-            def.topSpeedReverseMS = 3f;
-            def.accelerationReverseMS2 = 1f;
-            def.brakingMS2 = 35f;
             def.turnRadiusM = 3f;
             def.rotationDegS = 36f;
             def.visionDegRight = 1f;
@@ -1090,11 +1477,13 @@ namespace OCP.Editor
         }
 
         static DirectWeaponMount Mount(string spot, float traverse, float traverseRate,
-            float minElevation, float maxElevation, float verticalRate, float movingAccuracyReduction)
+            float minElevation, float maxElevation, float verticalRate, float movingAccuracyReduction,
+            float direction = 0f)
         {
             return new DirectWeaponMount
             {
                 mountSpot = spot,
+                mountDirectionDeg = direction,
                 freeTraverseDeg = traverse,
                 freeTraverseDegS = traverseRate,
                 minElevationDeg = minElevation,
@@ -1104,9 +1493,9 @@ namespace OCP.Editor
             };
         }
 
-        static UnitDef EnsureInfantry()
+        static UnitDef EnsureGrunt(GroundMovement movement)
         {
-            var def = FindOrCreateUnit("Infantry", "Assets/_Project/Data/Units/Infantry.asset");
+            var def = FindOrCreateUnit("Grunt", "Assets/_Project/Data/Units/Grunt.asset");
             def.designerNotes = "";
             def.flavorText = "\"\" -Snarky Narrator";
             def.air = false;
@@ -1121,12 +1510,8 @@ namespace OCP.Editor
             def.heightM = 2f;
             def.sizeClass = "micro";
             def.locomotionClass = LocomotionClass.Leg;
-            def.topSpeedForwardMS = 2.5f;
-            def.cruiseSpeedMS = 2.5f;
-            def.accelerationForwardMS2 = 1f;
-            def.topSpeedReverseMS = 1f;
-            def.accelerationReverseMS2 = 1f;
-            def.brakingMS2 = 8f;
+            ApplyMovement(def, movement);
+            def.cruiseSpeedMS = movement.Forward;
             def.turnRadiusM = 0f;
             def.rotationDegS = 120f;
             def.standardSignature = 1f;
@@ -1164,9 +1549,9 @@ namespace OCP.Editor
                 {
                     id = "own_weapon_protection",
                     displayName = "You Dare Use My Own Weapon Against Me?",
-                    description = "Takes 9 HP less damage from Pulse Rifle hits, with a minimum of 1 HP per hit.",
+                    description = "Subtract 20 HP from rolled Pulse Rifle damage before elevation and other damage multipliers.",
                     resistedWeapon = (DirectWeaponDef)def.weapons[0],
-                    damageReduction = 9000
+                    damageReduction = 20000
                 }
             };
             def.vision = new System.Collections.Generic.List<VisionWindow>

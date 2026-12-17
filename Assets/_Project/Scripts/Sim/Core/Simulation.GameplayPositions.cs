@@ -108,6 +108,9 @@ namespace Sim.Core
 
             internal float BaseY(int id) => world.z[id] / 100f;
 
+            internal float VelXMS(int id) => world.vx[id] / 1000f;
+            internal float VelZMS(int id) => world.vy[id] / 1000f;
+
             internal float Heading(int id) => heading[id];
 
             internal long HeadingUdeg(int id) => world.yaw[id] * 360000000L / 65536L;
@@ -135,6 +138,30 @@ namespace Sim.Core
                     world.vx[id] = world.vy[id] = 0;
                     return false;
                 }
+                if (oldX != world.x[id] || oldY != world.y[id]) pending = dirty[id] = true;
+                unit.x = world.x[id] / 100f;
+                unit.z = world.y[id] / 100f;
+                return true;
+            }
+
+            // F-036: air movement ignores authored traversal (only the map
+            // clamp applies); the edge clamp never counts as a collision.
+            // A clamped axis loses its velocity so thrust into the wall
+            // cannot balloon the speed while the position is pinned.
+            internal bool TryAdvanceAir(ref TrackedUnit unit, double vx, double vz, float dt)
+            {
+                int id = unit.id;
+                world.vx[id] = (int)Math.Round(vx);
+                world.vy[id] = (int)Math.Round(vz);
+                int oldX = world.x[id], oldY = world.y[id];
+                // AdvanceAxis carries sub-centimeter residuals across ticks.
+                int nextX = world.x[id], nextY = world.y[id];
+                SimMath.AdvanceAxis(ref nextX, world.vx[id], ref world.rx[id], 0, lastX);
+                SimMath.AdvanceAxis(ref nextY, world.vy[id], ref world.ry[id], 0, lastY);
+                if ((nextX == 0 || nextX == lastX) && nextX == oldX) world.vx[id] = 0;
+                if ((nextY == 0 || nextY == lastY) && nextY == oldY) world.vy[id] = 0;
+                world.x[id] = nextX;
+                world.y[id] = nextY;
                 if (oldX != world.x[id] || oldY != world.y[id]) pending = dirty[id] = true;
                 unit.x = world.x[id] / 100f;
                 unit.z = world.y[id] / 100f;
@@ -192,6 +219,9 @@ namespace Sim.Core
                 for (int i = 0; i < results.Count; i++)
                     results[i]--;
             }
+
+            // Air phases rebuild once before steering and once before contact.
+            internal void QueryAirBounds(BoundsCm area, List<uint> results) => index.Query(area, results);
 
             private static BoundsCm Around(int x, int y, int radius) => new BoundsCm(
                 (int)Math.Max(int.MinValue, (long)x - radius), (int)Math.Max(int.MinValue, (long)y - radius),

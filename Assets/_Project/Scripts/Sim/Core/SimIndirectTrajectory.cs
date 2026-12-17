@@ -26,21 +26,28 @@ namespace Sim.Core
             return (long)SimBallistics.ISqrt(checked((ulong)(dx * dx + dy * dy)));
         }
 
-        public static long DurationMs(long rangeMm, long maximumRangeMm, bool highArc)
+        public static long DurationMs(long rangeMm, long maximumRangeMm, bool highArc, long launchSpeedMmPerSecond = 0)
         {
             long nominalRange = maximumRangeMm > 0 ? maximumRangeMm : 500_000;
             long normalized = SimFixed.RatioQ30(Math.Clamp(rangeMm, 0, nominalRange), nominalRange);
             long duration = 1000 + ((5000 * SimDirectAim.SqrtQ30(normalized)) >> 30);
+            if (launchSpeedMmPerSecond > 0)
+            {
+                // Keep the authored short-range delay and limit average travel speed.
+                long travelMs = (Math.Max(0, rangeMm) * 1000 + launchSpeedMmPerSecond - 1) /
+                    launchSpeedMmPerSecond;
+                duration = Math.Max(duration, travelMs);
+            }
             return highArc ? duration * 3 / 2 : duration;
         }
 
         public static IndirectPointMm Lead(IndirectPointMm origin, IndirectPointMm target,
-            IndirectPointMm velocity, long maximumRangeMm, bool highArc)
+            IndirectPointMm velocity, long maximumRangeMm, bool highArc, long launchSpeedMmPerSecond = 0)
         {
             var aim = target;
             for (int iteration = 0; iteration < 4; iteration++)
             {
-                long duration = DurationMs(RangeMm(origin, aim), maximumRangeMm, highArc);
+                long duration = DurationMs(RangeMm(origin, aim), maximumRangeMm, highArc, launchSpeedMmPerSecond);
                 aim = new IndirectPointMm(target.X + velocity.X * duration / 1000,
                     target.Y + velocity.Y * duration / 1000);
             }

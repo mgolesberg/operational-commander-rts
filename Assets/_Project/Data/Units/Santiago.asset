@@ -1,0 +1,100 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
+  m_Name: Santiago
+  m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
+  designerNotes: High speed stealth hovercraft gunship. 2x Asteroid Belt door guns; bomb load later.
+  flavorText: Bonnie plans a party. *Cocks chaingun*
+  air: 1
+  naval: 0
+  unitClass: 
+  specializedClass: 
+  health: 200000
+  directArmor: 5000
+  blastArmor: 5000
+  lengthM: 16
+  widthM: 5
+  heightM: 2.44
+  gunOverhangM: 0
+  sizeClass: medium
+  locomotionClass: 0
+  movementClass: 
+  topSpeedForwardMS: 277.77777
+  cruiseSpeedMS: 277.77777
+  accelerationForwardMS2: 69.44444
+  topSpeedReverseMS: 277.77777
+  accelerationReverseMS2: 69.44444
+  brakingMS2: 69.44444
+  turnRadiusM: 0
+  rotationDegS: 120
+  reverseMoveDistanceM: 0
+  airMovementClass: quad-plus
+  maximumHeightM: 10000
+  minimumSpeedForwardMS: 0
+  secondsToTopSpeed: 4
+  secondsToBrake: 4
+  takeoffAssist: 0
+  minimumLandingDistanceM: 0
+  minimumTakeoffDistanceM: 0
+  minimumFlightHeightM: 10
+  detonates: 0
+  airWarhead: {fileID: 0}
+  preferredHeight: Medium
+  engageMode: ExplicitOnly
+  hardpoints: 0
+  gravityBombCapable: 0
+  visionDegRight: 0
+  visionDegLeft: 0
+  standardDetection: 0
+  standardSignature: 1
+  emDetection: 0
+  emSignature: 1
+  commsRangeM: 1
+  commsDirectional: 0
+  wings: 
+  internalSpots: 
+  externalSpots: 
+  carryValue: 
+  weapons:
+  - {fileID: 11400000, guid: 284a3b4ef99f7624291ff119a9612dc5, type: 2}
+  - {fileID: 11400000, guid: 284a3b4ef99f7624291ff119a9612dc5, type: 2}
+  projectileAmmoCapacity: 
+  directMounts:
+  - mountSpot: right_center
+    mountDirectionDeg: 90
+    freeTraverseDeg: 90
+    freeTraverseDegS: 45
+    minElevationDeg: -60
+    maxElevationDeg: 30
+    verticalDegS: 45
+    topSpeedReductionWhenFiringMS: 0
+    movingAccuracyReduction: 0.1
+  - mountSpot: left_center
+    mountDirectionDeg: 270
+    freeTraverseDeg: 90
+    freeTraverseDegS: 45
+    minElevationDeg: -60
+    maxElevationDeg: 30
+    verticalDegS: 45
+    topSpeedReductionWhenFiringMS: 0
+    movingAccuracyReduction: 0.1
+  abilities: []
+  vision: []
+  prototypeVehicleShape: 7
+  angularTurret: 0
+  prototypeBarrelLengthM: 0
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
+  billboard: {fileID: 0}
+  billboardRear: {fileID: 0}
+  billboardKneelFront: {fileID: 0}
+  billboardKneelRear: {fileID: 0}
+  turretBillboard: {fileID: 0}

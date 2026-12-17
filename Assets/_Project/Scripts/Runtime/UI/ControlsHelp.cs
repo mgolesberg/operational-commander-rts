@@ -76,6 +76,8 @@ namespace OCP
             GUILayout.Label("F: hold fire. Double-tap F, then click: quiet move.");
             GUILayout.Label("G, click: fire at point");
             GUILayout.Label("U: unload selected transports");
+            GUILayout.Label("H: cycle selected aircraft flight height");
+            GUILayout.Label("Delete: destroy selected units after clicking Yes");
             GUILayout.Label("Shift + order: queue one leg (S clears)");
             GUILayout.Label("Queue colors: green move - blue priority - red attack");
             GUILayout.Label("Esc / right-click: cancel order mode");

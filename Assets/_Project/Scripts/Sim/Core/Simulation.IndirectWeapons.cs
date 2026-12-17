@@ -10,6 +10,7 @@ namespace Sim.Core
         public long RangeMm, MinCepMm, MaxCepMm, ExponentQ30, AspectQ30;
         public long RapidMs, SustainedMs, ReloadMs;
         public long BurstHeightMm, LethalUm, CasualtyUm;
+        public long LaunchSpeedMmPerSecond, ExplosiveYieldGrams;
         public int BlastMhp, FragMhp;
         public bool HighArc;
         internal ExplosionEquations Equations;
@@ -42,11 +43,16 @@ namespace Sim.Core
     public readonly struct IndirectRoundView
     {
         public readonly ulong Id;
+        public readonly bool IsGroundBurst;
+        public readonly long ExplosiveYieldGrams;
+        public float EffectRadiusM => ExplosiveYieldGrams > 0
+            ? Math.Max(2f, 7f * MathF.Pow(ExplosiveYieldGrams / 950f, 1f / 3f))
+            : Math.Max(2f, LethalUm / 1000000f);
         public readonly IndirectPointMm Origin, Impact;
         public readonly long OriginHeightMm, ImpactHeightMm, ArcHeightMm, FiredAtMs, DurationMs, LethalUm;
 
         internal IndirectRoundView(ulong id, IndirectFireForecast forecast, IndirectPointMm impact,
-            long heightMm, long arcMm, long firedAt, long duration, long lethalUm)
+            long heightMm, long arcMm, long firedAt, long duration, IndirectWeaponSettings settings)
         {
             Id = id;
             Origin = forecast.Origin;
@@ -56,7 +62,9 @@ namespace Sim.Core
             ArcHeightMm = arcMm;
             FiredAtMs = firedAt;
             DurationMs = duration;
-            LethalUm = lethalUm;
+            LethalUm = settings.LethalUm;
+            IsGroundBurst = settings.BurstHeightMm == 0;
+            ExplosiveYieldGrams = settings.ExplosiveYieldGrams;
         }
     }
 
@@ -85,6 +93,17 @@ namespace Sim.Core
             indirectWeapons ??= new IndirectWeaponState(this);
             indirectWeapons.Schedule(new IndirectPointMm(xCm * 10L, yCm * 10L), settings, tick);
         }
+
+        public bool HasLimitedAmmo(int id)
+        {
+            if (indirectWeapons == null) return false;
+            for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
+                if (IndirectAmmoCapacity(id, slot) > 0) return true;
+            return false;
+        }
+
+        public bool SavesAmmo(int id) =>
+            gameplayOrders != null && (uint)id < (uint)Capacity && gameplayOrders.saveAmmo[id];
 
         public int IndirectAmmo(int id, int slot) => indirectWeapons?.Ammo(id, slot) ?? 0;
         public int IndirectAmmoCapacity(int id, int slot) => indirectWeapons?.AmmoCapacity(id, slot) ?? 0;
@@ -181,7 +200,7 @@ namespace Sim.Core
                 long height = GroundMm(point);
                 var forecast = new IndirectFireForecast(point, point, height, height, 0);
                 var view = new IndirectRoundView((ulong)++LaunchCount, forecast, point, height, 0, 0,
-                    tick * 1000L / SimMath.TickRate, settings.LethalUm);
+                    tick * 1000L / SimMath.TickRate, settings);
                 inFlight.Add(new Round(view, settings, 0, -1));
             }
 
@@ -283,7 +302,7 @@ namespace Sim.Core
                     long impactHeight = reader.ReadInt64(), arc = reader.ReadInt64();
                     long firedAt = reader.ReadInt64(), duration = reader.ReadInt64();
                     var settings = ReadSettings(reader);
-                    var view = new IndirectRoundView(id, forecast, impact, impactHeight, arc, firedAt, duration, settings.LethalUm);
+                    var view = new IndirectRoundView(id, forecast, impact, impactHeight, arc, firedAt, duration, settings);
                     inFlight.Add(new Round(view, settings, reader.ReadByte(), reader.ReadInt32()));
                 }
             }
@@ -311,26 +330,39 @@ namespace Sim.Core
                 writer.Write(settings.CasualtyUm);
                 writer.Write(settings.BlastMhp);
                 writer.Write(settings.FragMhp);
-                writer.Write(settings.HighArc);
+                // The low bit matches the original high-arc boolean in older saves.
+                byte flags = (byte)((settings.HighArc ? 1 : 0) |
+                    (settings.LaunchSpeedMmPerSecond > 0 ? 2 : 0) |
+                    (settings.ExplosiveYieldGrams > 0 ? 4 : 0));
+                writer.Write(flags);
+                if ((flags & 2) != 0) writer.Write(settings.LaunchSpeedMmPerSecond);
+                if ((flags & 4) != 0) writer.Write(settings.ExplosiveYieldGrams);
             }
 
-            private static IndirectWeaponSettings ReadSettings(BinaryReader reader) => new IndirectWeaponSettings
+            private static IndirectWeaponSettings ReadSettings(BinaryReader reader)
             {
-                RangeMm = reader.ReadInt64(),
-                MinCepMm = reader.ReadInt64(),
-                MaxCepMm = reader.ReadInt64(),
-                ExponentQ30 = reader.ReadInt64(),
-                AspectQ30 = reader.ReadInt64(),
-                RapidMs = reader.ReadInt64(),
-                SustainedMs = reader.ReadInt64(),
-                ReloadMs = reader.ReadInt64(),
-                BurstHeightMm = reader.ReadInt64(),
-                LethalUm = reader.ReadInt64(),
-                CasualtyUm = reader.ReadInt64(),
-                BlastMhp = reader.ReadInt32(),
-                FragMhp = reader.ReadInt32(),
-                HighArc = reader.ReadBoolean()
-            }.Prepare();
+                var settings = new IndirectWeaponSettings
+                {
+                    RangeMm = reader.ReadInt64(),
+                    MinCepMm = reader.ReadInt64(),
+                    MaxCepMm = reader.ReadInt64(),
+                    ExponentQ30 = reader.ReadInt64(),
+                    AspectQ30 = reader.ReadInt64(),
+                    RapidMs = reader.ReadInt64(),
+                    SustainedMs = reader.ReadInt64(),
+                    ReloadMs = reader.ReadInt64(),
+                    BurstHeightMm = reader.ReadInt64(),
+                    LethalUm = reader.ReadInt64(),
+                    CasualtyUm = reader.ReadInt64(),
+                    BlastMhp = reader.ReadInt32(),
+                    FragMhp = reader.ReadInt32()
+                };
+                byte flags = reader.ReadByte();
+                settings.HighArc = (flags & 1) != 0;
+                if ((flags & 2) != 0) settings.LaunchSpeedMmPerSecond = reader.ReadInt64();
+                if ((flags & 4) != 0) settings.ExplosiveYieldGrams = reader.ReadInt64();
+                return settings.Prepare();
+            }
 
             internal bool Forecast(int id, int slot, IndirectPointMm point, long heightMm,
                 int target, out IndirectFireForecast forecast)
@@ -347,7 +379,8 @@ namespace Sim.Core
                 {
                     var tracked = world.gameplayTracker.Center(target);
                     heightMm = tracked.Z * 10L;
-                    point = SimIndirectTrajectory.Lead(origin, Planar(tracked), velocity[target], settings.RangeMm, settings.HighArc);
+                    point = SimIndirectTrajectory.Lead(origin, Planar(tracked), velocity[target],
+                        settings.RangeMm, settings.HighArc, settings.LaunchSpeedMmPerSecond);
                     correction.TryGetValue((world.team[id], target), out observations);
                 }
                 long range = SimIndirectTrajectory.RangeMm(origin, point);
@@ -385,17 +418,31 @@ namespace Sim.Core
                     Impact(round);
                 }
 
+                bool indexCurrent = false;
                 for (int id = 0; id < world.Capacity; id++)
                 {
-                    if (!units.IsAlive(id) || units.IsRiding(id) ||
-                        !units.TryGetIndirectFireOrder(id, out float x, out float y, out int target)) continue;
+                    if (!units.IsAlive(id) || units.IsRiding(id) || units.AirWeaponsLocked(id)) continue;
+                    bool explicitOrder = units.TryGetIndirectFireOrder(id, out float x, out float y, out int orderedTarget);
+                    if (!explicitOrder && !units.CanAutoFireAmmo(id)) continue;
                     var point = new IndirectPointMm(Millimeters(x), Millimeters(y));
                     for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
                     {
                         var mount = mounts[id, slot];
-                        if (mount == null || mount.Rounds == 0 || now < mount.Next ||
-                            !Forecast(id, slot, point, 0, target, out var solution)) continue;
-                        Launch(id, target, mount, solution, now);
+                        if (mount == null || mount.Rounds == 0 || now < mount.Next) continue;
+                        int target = orderedTarget;
+                        if (!explicitOrder)
+                        {
+                            if (!indexCurrent)
+                            {
+                                world.gameplayTracker.Rebuild();
+                                indexCurrent = true;
+                            }
+                            if (!world.gameplayTracker.TryGet(id, out var shooter)) continue;
+                            target = units.AcquirePass(id, shooter.x, shooter.z, mount.Settings.RangeMm, false);
+                            if (target < 0) continue;
+                        }
+                        if (Forecast(id, slot, point, 0, target, out var solution))
+                            Launch(id, target, mount, solution, now);
                     }
                 }
             }
@@ -403,14 +450,15 @@ namespace Sim.Core
             private void Launch(int id, int target, Mount mount, IndirectFireForecast solution, long now)
             {
                 var settings = mount.Settings;
-                long range = SimIndirectTrajectory.RangeMm(solution.Origin, solution.Aim);
                 var impact = SimIndirectTrajectory.Scatter(solution.Origin, solution.Aim,
                     solution.CepMm, settings.AspectQ30, ref rng);
                 long elevation = GroundMm(impact) + settings.BurstHeightMm;
-                long arc = settings.HighArc ? range * 65 / 100 + 8000L : range * 18 / 100 + 4000L;
-                long duration = SimIndirectTrajectory.DurationMs(range, settings.RangeMm, settings.HighArc);
+                long flightRange = SimIndirectTrajectory.RangeMm(solution.Origin, impact);
+                long arc = settings.HighArc ? flightRange * 65 / 100 + 8000L : flightRange * 18 / 100 + 4000L;
+                long duration = SimIndirectTrajectory.DurationMs(flightRange, settings.RangeMm, settings.HighArc,
+                    settings.LaunchSpeedMmPerSecond);
                 mount.Spend(now);
-                var view = new IndirectRoundView((ulong)++LaunchCount, solution, impact, elevation, arc, now, duration, settings.LethalUm);
+                var view = new IndirectRoundView((ulong)++LaunchCount, solution, impact, elevation, arc, now, duration, settings);
                 inFlight.Add(new Round(view, settings, world.team[id], target));
                 launches.Add(view);
             }

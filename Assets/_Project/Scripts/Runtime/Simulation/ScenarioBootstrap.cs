@@ -11,7 +11,13 @@ namespace OCP
         public UnitDef infantryDef;
         public UnitDef buggyDef;
         public UnitDef tankDef;
+        public UnitDef battlestarDef;
+        public UnitDef bigBrotherDef;
+        public UnitDef sovereignDef;
         public UnitDef mortarDef;
+        public UnitDef witnessDef;
+        public UnitDef retributionDef;
+        public UnitDef santiagoDef;
         public int playerSide;
         public uint seed = 1234;
         public DemoScenario scenario;
@@ -29,7 +35,11 @@ namespace OCP
             Crucible,
             Gettysburg,
             GroundburstTest,
-            InfantryAmbush
+            InfantryAmbush,
+            TankDuel,
+            BigBrother,
+            CrucibleSmall,
+            Witness
         }
 
         public PropelledWeaponDef[] testBursts;
@@ -43,6 +53,19 @@ namespace OCP
         public int heavyTracerDamage = 50000;
         public float heavyTracerScale = 3f;
 
+        public static bool IsCrucible(DemoScenario value) =>
+            value == DemoScenario.Crucible || value == DemoScenario.CrucibleSmall;
+
+        public string bakedMapHash;
+        internal bool RebuildBakedTerrain { get; private set; }
+
+        public static TextAsset LargeMapAsset(DemoScenario scenario)
+        {
+            string name = IsCrucible(scenario) || scenario == DemoScenario.Witness ? "Crucible" : "Gettysburg";
+            return Resources.Load<TextAsset>("OcpMaps/" + name)
+                ?? throw new System.InvalidOperationException("Missing authored map " + name);
+        }
+
         const int MaxUnits = 64;
         readonly Dictionary<WeaponDef, int> weaponIds = new Dictionary<WeaponDef, int>();
         Simulation terrainWorld;
@@ -54,7 +77,7 @@ namespace OCP
 
         void Start()
         {
-            if (scenario == DemoScenario.Crucible)
+            if (IsCrucible(scenario) || scenario == DemoScenario.Witness)
                 mapSize = LargeMapPresets.CrucibleSize;
             else if (scenario == DemoScenario.Gettysburg)
                 mapSize = LargeMapPresets.GettysburgSize;
@@ -94,10 +117,16 @@ namespace OCP
                     terrainWorld = MapPresets.CreateSimTrenchRat(mapSize, seed, MaxUnits, out terrainPaint);
                     break;
                 case DemoScenario.Crucible:
-                    movementPaint = LargeMapPresets.CreateCrucible();
-                    break;
+                case DemoScenario.CrucibleSmall:
                 case DemoScenario.Gettysburg:
-                    movementPaint = LargeMapPresets.CreateGettysburg();
+                case DemoScenario.Witness:
+                    var asset = LargeMapAsset(scenario);
+                    var document = AuthoredMap.Parse(asset.text);
+                    if (document.Preset != asset.name) throw new System.FormatException("Mismatched scenario map " + asset.name);
+                    int capacity = scenario == DemoScenario.CrucibleSmall ? CrucibleBattle.SmallCapacity :
+                        scenario == DemoScenario.Crucible ? CrucibleBattle.Capacity : MaxUnits;
+                    terrainWorld = LargeMapPresets.BuildAuthored(document, seed, capacity, out movementPaint);
+                    RebuildBakedTerrain = bakedMapHash != Hash128.Compute(asset.text).ToString();
                     break;
                 case DemoScenario.OrdersDemo:
                     movementPaint = new MapData(mapSize, mapSize);
@@ -107,7 +136,7 @@ namespace OCP
                     terrainWorld = SimTerrainQueries.CreateFlatTerrainWorld(mapSize, mapSize, seed, MaxUnits, null);
                     break;
             }
-            if (movementPaint != null)
+            if (movementPaint != null && terrainWorld == null)
                 terrainWorld = MapPresets.SampleHeightfieldWorld(movementPaint, mapSize, seed, MaxUnits, null);
 
             Terrain = new TerrainSnapshots(terrainWorld, mapSize, mapSize, terrainPaint ?? movementPaint);
@@ -121,8 +150,8 @@ namespace OCP
             a.z = z;
             a.yaw = yaw;
             a.side = side;
-            a.domain = def.unitClass == "infantry"
-                ? DirectFireDomain.Infantry : DirectFireDomain.Vehicle;
+            a.domain = def.air ? DirectFireDomain.Aircraft
+                : def.unitClass == "infantry" ? DirectFireDomain.Infantry : DirectFireDomain.Vehicle;
             a.hp = def.health;
             a.radius = Mathf.Max(def.lengthM, def.widthM) * 0.5f;
             a.hitboxWidth = def.widthM;
@@ -130,6 +159,7 @@ namespace OCP
             a.topY = def.heightM;
             a.topSpeed = def.topSpeedForwardMS;
             a.locomotion = def.Locomotion;
+            a.foldsIntoTwoSeats = def.HasAbility("two_infantry_in_a_trench_coat");
             a.internalSpots = interiorFixture ? 2 : def.InternalCapacity;
             a.externalSpots = interiorFixture ? 0 : def.ExternalCapacity;
             a.reverseSpeed = def.topSpeedReverseMS;
@@ -139,6 +169,41 @@ namespace OCP
             a.reverseMoveDistance = def.reverseMoveDistanceM;
             a.rotRadS = def.rotationDegS * Mathf.Deg2Rad;
             a.turnRadius = def.turnRadiusM;
+            if (def.air)
+            {
+                a.airClass = def.airMovementClass?.Trim().ToLowerInvariant() switch
+                {
+                    "quad-plus" => AirMovementClass.QuadPlus,
+                    "basic-helo" => AirMovementClass.BasicHelo,
+                    "forward-only" => AirMovementClass.ForwardOnly,
+                    "forward-vtol" => AirMovementClass.ForwardVtol,
+                    _ => throw new System.ArgumentException($"{def.name} has an invalid air movement class.")
+                };
+                a.minSpeedMS = def.minimumSpeedForwardMS;
+                a.maxHeightM = def.maximumHeightM;
+                a.minFlightHeightM = def.minimumFlightHeightM;
+                a.minLandingDistanceM = def.minimumLandingDistanceM < 0f ? (float?)null : def.minimumLandingDistanceM;
+                a.minTakeoffDistanceM = def.minimumTakeoffDistanceM;
+                a.takeoffAssist = def.takeoffAssist;
+                a.detonates = def.detonates;
+                if (System.Enum.TryParse(def.preferredHeight, true, out PreferredHeight preferred))
+                    a.preferredHeight = preferred;
+                if (System.Enum.TryParse(def.engageMode, true, out EngageMode engagement))
+                    a.engageMode = engagement;
+                a.hardpoints = def.hardpoints;
+                a.gravityBombCapable = def.gravityBombCapable;
+                if (def.secondsToTopSpeed > 0f)
+                    a.forwardAcceleration = a.topSpeed / def.secondsToTopSpeed;
+                if (def.secondsToBrake > 0f)
+                    a.braking = a.topSpeed / def.secondsToBrake;
+                if (a.detonates && def.airWarhead != null)
+                {
+                    a.warheadBlastMhp = checked(def.airWarhead.maxBlastDamage * 1000);
+                    a.warheadFragMhp = checked(def.airWarhead.maxFragDamage * 1000);
+                    a.warheadLethalCm = Mathf.RoundToInt(def.airWarhead.lethalRadiusM * 100f);
+                    a.warheadCasualtyCm = Mathf.RoundToInt(def.airWarhead.casualtyRadiusM * 100f);
+                }
+            }
             return a;
         }
 
@@ -162,6 +227,8 @@ namespace OCP
                 sl.mountDirRad = mount.mountDirectionDeg * Mathf.Deg2Rad;
                 if (mount.mountSpot == "front_center")
                     sl.muzzleForwardM = def.lengthM * 0.5f;
+                else if (mount.mountSpot == "right_center")
+                    sl.muzzleRightM = def.widthM * PrototypeVehicleGeometry.MechArmOffset;
                 // The authored 0â€“180 convention represents unrestricted pitch.
                 if (mount.minElevationDeg != 0f || mount.maxElevationDeg != 180f)
                 {
@@ -183,10 +250,11 @@ namespace OCP
         }
 
         internal int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false,
-            int? initialHealth = null, float? initialYaw = null)
+            int? initialHealth = null, float? initialYaw = null, bool startLanded = false)
         {
             var yaw = initialYaw ?? (side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f);
             var a = MovementArgs(def, side, x, z, yaw, interiorFixture);
+            a.startLanded = startLanded;
             a.armorMin = 0f;
             a.armorMax = 0f;
             a.armorDirect = def.directArmor;

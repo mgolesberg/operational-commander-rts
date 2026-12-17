@@ -21,7 +21,7 @@ namespace OCP
         RtsCamera testCamera;
         float firstShot = -1;
         static readonly string[] SiteNames = { "Grenade", "81 mm mortar", "155 mm shell", "500 lb bomb" };
-        static readonly string[] TargetNames = { "Infantry", "Buggy", "Carrier", "Tank" };
+        static readonly string[] TargetNames = { "Grunt", "Buggy", "Carrier", "Tank" };
         float clock;
         int trenchTank = -1;
         bool trenchEngaged;
@@ -54,6 +54,8 @@ namespace OCP
             PingPongRedBuggy();
             if (scene.scenario == ScenarioBootstrap.DemoScenario.TrenchRat)
                 TickTrenchRat();
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.Witness)
+                TickWitness();
         }
 
         internal void RegisterUnit(int id, int side, DirectFireDomain domain) =>
@@ -86,6 +88,28 @@ namespace OCP
 
         internal void SpawnForces()
         {
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.BigBrother)
+            {
+                scene.SpawnUnit(scene.bigBrotherDef, scene.playerSide, 200f, 200f, initialYaw: Mathf.PI);
+                scene.SpawnUnit(scene.buggyDef, scene.playerSide, 206f, 203f);
+                scene.SpawnUnit(scene.infantryDef, scene.playerSide, 196f, 200f);
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.TankDuel)
+            {
+                for (int lane = -1; lane <= 1; lane += 2)
+                {
+                    float z = 200f + lane * 12f;
+                    scene.SpawnUnit(scene.tankDef, scene.playerSide, 156f, z, initialYaw: Mathf.PI / 2);
+                    scene.SpawnUnit(scene.battlestarDef, 1 - scene.playerSide, 244f, z, initialYaw: -Mathf.PI / 2);
+                }
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.Witness)
+            {
+                SpawnWitness();
+                return;
+            }
             if (scene.scenario == ScenarioBootstrap.DemoScenario.InfantryAmbush)
             {
                 combat = new CombatTestPlan(scene.Match);
@@ -103,9 +127,30 @@ namespace OCP
                 ShowSite(0);
                 return;
             }
-            // Large-map probe scenes are friendly-only: a small combined-arms
-            // group the player can move around, no enemies, nothing scripted.
-            if (scene.scenario == ScenarioBootstrap.DemoScenario.Crucible || scene.scenario == ScenarioBootstrap.DemoScenario.Gettysburg)
+            if (ScenarioBootstrap.IsCrucible(scene.scenario))
+            {
+                bool small = scene.scenario == ScenarioBootstrap.DemoScenario.CrucibleSmall;
+                CrucibleBattle.Deploy(scene.seed, scene.playerSide, (kind, side, x, z) =>
+                {
+                    var def = kind switch
+                    {
+                        CrucibleBattle.UnitKind.Infantry => scene.infantryDef,
+                        CrucibleBattle.UnitKind.BigBrother => scene.bigBrotherDef,
+                        CrucibleBattle.UnitKind.Buggy => scene.buggyDef,
+                        CrucibleBattle.UnitKind.IronCurtain => scene.tankDef,
+                        CrucibleBattle.UnitKind.Mortar => scene.mortarDef,
+                        CrucibleBattle.UnitKind.Sovereign => scene.sovereignDef,
+                        CrucibleBattle.UnitKind.Battlestar => scene.battlestarDef,
+                        _ => throw new System.ArgumentOutOfRangeException(nameof(kind))
+                    };
+                    float yaw = Mathf.Atan2(CrucibleBattle.Center - x, CrucibleBattle.Center - z);
+                    int id = scene.SpawnUnit(def, side, x, z, initialYaw: yaw);
+                    if (!small)
+                        scene.Match.IssueOrder(id, UnitOrder.AttackMove, CrucibleBattle.Center, CrucibleBattle.Center);
+                }, divisor: small ? CrucibleBattle.SmallDivisor : 1);
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.Gettysburg)
             {
                 SpawnFriendlyProbe();
                 return;
@@ -182,6 +227,57 @@ namespace OCP
             scene.Match.IssueOrder(chaser, UnitOrder.Chase, target: redBuggy);
         }
 
+        internal int assistLander = -1;
+        internal int launcher = -1;
+        internal int gunship = -1, gunTarget = -1, gunSpare = -1;
+        bool gunCeased;
+
+        // Witness test (F-037) on the Crucible bowl: an aligned Lowest attack run,
+        // an idle Witness orbiter, an idle Retribution orbiter, a forced
+        // air-contact pair, and an assist-enabled lander that the validation
+        // drives through takeoff to raise the rocket plume. Lane geometry is
+        // headless-verified on Crucible terrain (seed 1234): the x=5200 lane
+        // stalls landings, so the strip runs at x=5300. The scene gives the
+        // lander a strip so it can demonstrate the card's takeoff assist.
+        void SpawnWitness()
+        {
+            var enemy = 1 - scene.playerSide;
+            var tank = scene.SpawnUnit(scene.tankDef, enemy, 5000f, 5000f);
+            scene.Match.IssueOrder(tank, UnitOrder.HoldFire);
+            foreach (var spot in new[] { new Vector2(4950f, 5050f), new Vector2(5050f, 5050f), new Vector2(5000f, 5150f) })
+            {
+                var extra = scene.SpawnUnit(scene.tankDef, enemy, spot.x, spot.y);
+                scene.Match.IssueOrder(extra, UnitOrder.HoldFire);
+            }
+            var attacker = scene.SpawnUnit(scene.witnessDef, scene.playerSide, 5000f, 4400f, initialYaw: 0f);
+            scene.Match.IssueAirPreference(attacker, PreferredHeight.AsLowAsPossible);
+            scene.Match.IssueOrder(attacker, UnitOrder.Chase, target: tank);
+            // Santiago gun run (F-038): a quad gunship chases one Hold
+            // tank while a second Hold spare must survive the scene.
+            if (scene.santiagoDef == null)
+                throw new System.InvalidOperationException(
+                    "Santiago Def is not wired on the ScenarioBootstrap driver. Run OCP/Sync Unit Defs, then OCP/Build Witness Scene, then play the rebuilt Test_Witness.");
+            gunship = scene.SpawnUnit(scene.santiagoDef, scene.playerSide, 6400f, 4400f);
+            gunTarget = scene.SpawnUnit(scene.tankDef, enemy, 6400f, 5200f);
+            scene.Match.IssueOrder(gunTarget, UnitOrder.HoldFire);
+            gunSpare = scene.SpawnUnit(scene.tankDef, enemy, 6000f, 5800f);
+            scene.Match.IssueOrder(gunSpare, UnitOrder.HoldFire);
+            scene.Match.IssueOrder(gunship, UnitOrder.Chase, target: gunTarget);
+            scene.SpawnUnit(scene.witnessDef, scene.playerSide, 4200f, 4200f);
+            scene.SpawnUnit(scene.retributionDef, scene.playerSide, 5800f, 4200f);
+            scene.SpawnUnit(scene.witnessDef, scene.playerSide, 4600f, 5600f);
+            scene.SpawnUnit(scene.witnessDef, enemy, 4600f, 5602f);
+            var assist = Object.Instantiate(scene.witnessDef);
+            assist.takeoffAssist = true;
+            assist.minimumLandingDistanceM = 100f;
+            assist.minimumTakeoffDistanceM = 120f;
+            assistLander = scene.SpawnUnit(assist, scene.playerSide, 5300f, 4500f);
+            scene.Match.IssueOrder(assistLander, UnitOrder.Land, 5300f, 4900f);
+            launcher = scene.SpawnUnit(scene.witnessDef, scene.playerSide, 5320f, 4700f,
+                initialYaw: 0f, startLanded: true);
+            scene.Match.IssueOrder(launcher, UnitOrder.HoldFire);
+        }
+
         // Trench Rat test: 5 infantry start on the trench floor with an
         // enemy tank 300m north. The trench is open on the south
         // (friendly) side via a -1m ramp step; the north lip stays a
@@ -215,6 +311,43 @@ namespace OCP
                     return z;
             }
             return -1;
+        }
+
+        readonly System.Collections.Generic.Dictionary<int, int> witnessLastHp =
+            new System.Collections.Generic.Dictionary<int, int>();
+
+        // Per-detonation damage log: when a Witness blows, report every
+        // living enemy's HP loss since the previous tick.
+        void TickWitness()
+        {
+            if (scene.World == null) return;
+            // Mirror of the headless Crucible rehearsal: the first hit on
+            // the gun target ends the run so the Hold spare is never at risk.
+            if (gunship >= 0 && !gunCeased &&
+                (!Sim.IsAlive(gunTarget) || Sim.HP(gunTarget) < scene.tankDef.health))
+            {
+                gunCeased = true;
+                scene.Match.IssueOrder(gunship, UnitOrder.HoldFire);
+                PushLog("Santiago gun run: target hit, ceasing fire");
+            }
+            foreach (var e in scene.World.AirEvents)
+            {
+                if (e.kind != AirEventKind.Detonated) continue;
+                var report = new System.Text.StringBuilder();
+                report.Append($"Witness {e.unitId} detonated at ({e.x:F0}, {e.z:F0}) --");
+                foreach (var unit in livingUnits)
+                {
+                    if (unit.Side == scene.playerSide || !Sim.IsAlive(unit.Id)) continue;
+                    int now = Sim.HP(unit.Id);
+                    int before = witnessLastHp.TryGetValue(unit.Id, out var hp) ? hp : now;
+                    report.Append($" enemy {unit.Id}: -{System.Math.Max(0, before - now)} (hp {now})");
+                }
+                PushLog(report.ToString());
+            }
+            witnessLastHp.Clear();
+            foreach (var unit in livingUnits)
+                if (unit.Side != scene.playerSide && Sim.IsAlive(unit.Id))
+                    witnessLastHp[unit.Id] = Sim.HP(unit.Id);
         }
 
         void TickTrenchRat()
@@ -371,7 +504,7 @@ namespace OCP
             {
                 string state = combat.Released ? "Idle" : "Quiet Move / Hold Fire";
                 string shots = firstShot < 0 ? "Waiting for fire" : $"First shot {firstShot:F1}s";
-                GUI.Label(new Rect(22, 16, 315, 22), $"Infantry ambush    |    {clock:F1}s    |    {state}");
+                GUI.Label(new Rect(22, 16, 315, 22), $"Grunt ambush    |    {clock:F1}s    |    {state}");
                 GUI.Label(new Rect(22, 41, 315, 22), $"Release at x = {CombatTestPlan.TriggerX} m    |    {shots}");
                 GUI.Label(new Rect(22, 62, 315, 22), $"Tank HP   {Sim.HP(combat.Tank) / 1000f:0.0}");
             }
@@ -395,11 +528,13 @@ namespace OCP
                 title = "Mortar range | Open, trench, revetment" + ammo;
             }
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.BuggyVsInfantry)
-                title = "Buggy vs infantry";
+                title = "Buggy vs Grunts";
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.TrenchRat)
                 title = "Trench rat";
+            else if (scene.scenario == ScenarioBootstrap.DemoScenario.CrucibleSmall)
+                title = $"The Crucible | {CrucibleBattle.SmallCapacity:N0} units";
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.Crucible)
-                title = "The Crucible (10km bowl, friendlies only)";
+                title = "The Crucible | 5 ? 4 km battlefield";
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.Gettysburg)
                 title = "Gettysburg 1863 terrain (10km, friendlies only)";
             GUI.Label(new Rect(10f, y, 800f, 20f),
@@ -409,6 +544,16 @@ namespace OCP
             if (pending.Length > 0)
             {
                 GUI.Label(new Rect(10f, y, 800f, 20f), pending);
+                y += 22f;
+            }
+            if (ScenarioBootstrap.IsCrucible(scene.scenario))
+            {
+                int friendly = KilledFriendlyInfantry + KilledFriendlyVehicles;
+                int enemy = KilledEnemyInfantry + KilledEnemyVehicles;
+                GUI.Label(new Rect(10f, y, 800f, 20f), $"Deaths   Your side {friendly:N0}   Enemy {enemy:N0}");
+                y += 22f;
+                GUI.Label(new Rect(10f, y, 800f, 20f),
+                    $"Average tick   {scene.Match.AverageTickMilliseconds:F2} ms");
                 y += 22f;
             }
             var blue = 0;

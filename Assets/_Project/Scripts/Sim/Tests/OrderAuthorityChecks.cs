@@ -30,6 +30,7 @@ namespace Sim.Tests
             GameplayPortalReplay();
             GameplayCombatMemory();
             GameplayIndirectWeapons();
+            GameplayAmmoPolicy();
             GameplayWeaponReplay(new OCP.TerrainSpeedTable(csv));
             Console.WriteLine("Sim order arrival, override and removal checks passed.");
         }
@@ -172,6 +173,32 @@ namespace Sim.Tests
             world.ApplyGameplayExplosionDamage(enemy, int.MaxValue, now);
             Require(book.HP(enemy) == 0 && !book.IsAlive(enemy), "overkill clamps Int32 health to zero");
 
+            world = World(costs);
+            world.InitializeGameplay(new OCP.SimTerrainQueries(world, 400, 400));
+            book = world.Gameplay;
+            carrier = Spawn(101, 0, OCP.DirectFireDomain.Vehicle, 1);
+            int rider = Spawn(104, 0, OCP.DirectFireDomain.Infantry, 0);
+            int mech = world.SpawnGameplayUnit(new OCP.SpawnArgs {
+                x = 102, z = 101, domain = OCP.DirectFireDomain.Vehicle, hp = 30000,
+                locomotion = OCP.LocomotionClass.Walker, foldsIntoTwoSeats = true,
+                radius = .75f, topY = 3f, topSpeed = 3.3333333f, rotRadS = MathF.PI / 2 });
+            int pair = Spawn(103, 0, OCP.DirectFireDomain.Vehicle, 2);
+            world.Step(new[] { Order(0, 0, mech, OCP.UnitOrder.Board, x: carrier) });
+            Require(!book.IsRiding(mech), "one seat cannot hold a folded mech");
+            restored = RoundTrip();
+            var board = new[] { Order(0, 0, mech, OCP.UnitOrder.Board, x: pair) };
+            world.Step(board);
+            restored.Step(board);
+            Require(book.IsInside(mech) && Hash(world) == Hash(restored), "folding survives checkpoint");
+            world.Step(new[] { Order(0, 0, rider, OCP.UnitOrder.Board, x: pair) });
+            Require(!book.IsRiding(rider), "folded mech reserves both seats");
+            world.Step(new[] { new Command(0, 0, CommandKind.Unload, (uint)pair) });
+            Require(!book.IsRiding(mech), "folded mech exits");
+            world.Step(board);
+            for (int tick = 0; tick < 6 * SimMath.TickRate && !book.IsRiding(mech); tick++)
+                world.Step(Array.Empty<Command>());
+            Require(book.IsInside(mech), "both seats released on unload");
+
             Simulation RoundTrip()
             {
                 using var checkpoint = new MemoryStream();
@@ -212,6 +239,9 @@ namespace Sim.Tests
 
         private static void GameplayTargetingAndAccuracy(TerrainCosts costs)
         {
+            var right = Fire(false, false, 1f, rightM: .585f);
+            Require(MathF.Abs(right.ox - 100.585f) <= .001f && right.dx < 0,
+                "right arm fires from its own pivot toward the target");
             var nearest = Fire(preferVehicles: false, chase: false, authoredAccuracy: 1f);
             var preferred = Fire(preferVehicles: true, chase: false, authoredAccuracy: 1f);
             var fallback = Fire(preferVehicles: true, chase: false, authoredAccuracy: 1f, vehicleX: 201f);
@@ -225,7 +255,7 @@ namespace Sim.Tests
                 && (authored.dx != nearest.dx || authored.dy != nearest.dy),
                 "gameplay spawn calibrates authored accuracy to the existing seeded spread");
 
-            OCP.FiredShot Fire(bool preferVehicles, bool chase, float? authoredAccuracy, float vehicleX = 160f)
+            OCP.FiredShot Fire(bool preferVehicles, bool chase, float? authoredAccuracy, float vehicleX = 160f, float rightM = 0f)
             {
                 var world = World(costs);
                 world.InitializeGameplay(new OCP.SimTerrainQueries(world, 400, 400));
@@ -234,7 +264,7 @@ namespace Sim.Tests
                     damage = 1000, period = 10f, maxRange = 100f,
                     accuracy1m2At500M = authoredAccuracy,
                     sigma = authoredAccuracy.HasValue ? 0f : OCP.DirectAim.SigmaFromAccuracy(0.34f),
-                    avoidInfantry = preferVehicles, traverseHalfRad = MathF.PI, traverseRadS = 100f
+                    muzzleRightM = rightM, avoidInfantry = preferVehicles, traverseHalfRad = MathF.PI, traverseRadS = 100f
                 };
                 int shooter = Spawn(100f, 100f, 0, OCP.DirectFireDomain.Infantry, new[] { weapon });
                 Spawn(100f, 110f, 0, OCP.DirectFireDomain.Infantry);
@@ -245,7 +275,9 @@ namespace Sim.Tests
                         infantry, type: (ushort)OCP.UnitOrder.Chase) }
                     : Array.Empty<Command>());
                 Require(world.Gameplay.FiredShots.Count == 1, "gameplay target selection fires one shot");
-                return world.Gameplay.FiredShots[0];
+                var fired = world.Gameplay.FiredShots[0];
+                Require(fired.shooterId == shooter && fired.weaponSlot == 0, "shot identifies firing mount");
+                return fired;
 
                 int Spawn(float x, float z, int side, OCP.DirectFireDomain domain, OCP.SlotArgs[] slots = null) =>
                     world.SpawnGameplayUnit(new OCP.SpawnArgs
@@ -541,6 +573,52 @@ namespace Sim.Tests
             Console.WriteLine("Gameplay indirect cadence, in-flight rounds, and unit and building damage passed.");
         }
 
+        private static void GameplayAmmoPolicy()
+        {
+            foreach (var order in new[] { OCP.UnitOrder.Idle, OCP.UnitOrder.AttackMove, OCP.UnitOrder.PriorityMove,
+                OCP.UnitOrder.Move, OCP.UnitOrder.HoldFire, OCP.UnitOrder.Chase, OCP.UnitOrder.AttackGround })
+            foreach (bool save in new[] { false, true })
+            {
+                var world = OCP.SimTerrainQueries.CreateFlatTerrainWorld(400, 400, 1234, 3, null);
+                world.InitializeGameplay(new OCP.SimTerrainQueries(world, 400, 400));
+                int gun = world.SpawnGameplayUnit(new OCP.SpawnArgs
+                    { x = 100, z = 100, hp = 100000, radius = 1, topY = 2, indirectRange = 200 });
+                int enemy = world.SpawnGameplayUnit(new OCP.SpawnArgs
+                    { x = 150, z = 100, side = 1, hp = 100000, radius = 1, topY = 2 });
+                world.SpawnGameplayUnit(new OCP.SpawnArgs
+                    { x = 120, z = 100, hp = 100000, radius = 1, topY = 2 });
+                world.InstallIndirectWeapon(gun, 0, new IndirectWeaponSettings
+                {
+                    RangeMm = 200000, RapidMs = 300, ExponentQ30 = SimFixed.OneQ30,
+                    LethalUm = 1000000, CasualtyUm = 5000000, BlastMhp = 20000, FragMhp = 20000
+                }, 2);
+
+                var results = world.Step(new[]
+                {
+                    new Command(0, 0, CommandKind.SetAmmoPolicy, (uint)gun, x: save ? 1 : 0),
+                    new Command(0, 1, CommandKind.GameplayOrder, (uint)gun,
+                        order == OCP.UnitOrder.Chase ? enemy : 15000, 10000, type: (ushort)order)
+                });
+                bool automatic = order == OCP.UnitOrder.Idle || order == OCP.UnitOrder.AttackMove ||
+                    order == OCP.UnitOrder.PriorityMove;
+                bool expected = order == OCP.UnitOrder.Chase || order == OCP.UnitOrder.AttackGround || (automatic && !save);
+                Require(results[0] == CommandResult.Accepted && results[1] == CommandResult.Accepted,
+                    "policy and order use authoritative commands");
+                Require(world.IndirectLaunches.Count == (expected ? 1 : 0) &&
+                    world.IndirectAmmo(gun, 0) == (expected ? 1 : 2), $"ammo policy for {order}, save={save}");
+                if (expected)
+                    Require(world.IndirectLaunches[0].Impact.X == 150000 && world.IndirectLaunches[0].IsGroundBurst,
+                        "ammo acquisition ignores closer friendlies and reports a ground burst");
+                using var state = new MemoryStream();
+                world.WriteCheckpoint(state);
+                state.Position = 0;
+                var restored = Simulation.ReadCheckpoint(state, world.BaseTerrain);
+                Require(restored.SavesAmmo(gun) == save && Hash(world) == Hash(restored),
+                    "ammo policy survives save and restore");
+            }
+            Console.WriteLine("Ammo policy passed across all seven tested orders and checkpoint restore.");
+        }
+
         private static void GameplayWeaponReplay(OCP.TerrainSpeedTable speeds)
         {
             var world = OCP.SimTerrainQueries.CreateFlatTerrainWorld(400, 400, 1234, 3, null);
@@ -568,6 +646,7 @@ namespace Sim.Tests
             world.InstallIndirectWeapon(mortar, 0, new IndirectWeaponSettings
             {
                 RangeMm = 200000, RapidMs = 500, MinCepMm = 100, MaxCepMm = 100,
+                LaunchSpeedMmPerSecond = 250000, ExplosiveYieldGrams = 950,
                 AspectQ30 = SimFixed.OneQ30, ExponentQ30 = SimFixed.OneQ30,
                 LethalUm = 1000000, CasualtyUm = 5000000,
                 BlastMhp = 20000, FragMhp = 20000
@@ -580,7 +659,9 @@ namespace Sim.Tests
             {
                 for (int tick = 1; tick <= 660; tick++)
                 {
-                    recorder.Step(tick == 595 ? new[]
+                    recorder.Step(tick == 1
+                        ? new[] { new Command(0, 0, CommandKind.SetAmmoPolicy, (uint)mortar, x: 1) }
+                        : tick == 595 ? new[]
                     {
                         new Command(0, 0, CommandKind.GameplayOrder, (uint)mortar, target,
                             type: (ushort)OCP.UnitOrder.Chase),

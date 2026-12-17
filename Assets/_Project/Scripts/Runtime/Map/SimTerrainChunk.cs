@@ -9,12 +9,14 @@ namespace OCP
     {
         public ScenarioBootstrap driver;
         public int chunkX, chunkZ, quads, stride;
+        public bool hideVegetation;
         public uint bakedRevision;
 
         readonly List<SurfacePatch> features = new List<SurfacePatch>();
         MeshFilter filter;
         Mesh runtimeMesh;
         uint revision;
+        bool checkedSource;
 
         void Awake()
         {
@@ -25,7 +27,18 @@ namespace OCP
         void LateUpdate()
         {
             var terrain = driver != null ? driver.Terrain : null;
-            if (terrain == null || terrain.Revision == revision)
+            if (terrain == null) return;
+            if (!checkedSource)
+            {
+                checkedSource = true;
+                if (driver.RebuildBakedTerrain)
+                {
+                    revision = terrain.Revision;
+                    Rebuild(terrain);
+                    return;
+                }
+            }
+            if (terrain.Revision == revision)
                 return;
             int chunkCm = quads * stride * 100;
             int x = chunkX * chunkCm, z = chunkZ * chunkCm;
@@ -37,12 +50,17 @@ namespace OCP
             {
                 if (feature.Revision <= previous)
                     continue;
-                if (runtimeMesh != null)
-                    Destroy(runtimeMesh);
-                runtimeMesh = MapView.BuildChunkDecimated(terrain, chunkX, chunkZ, quads, stride);
-                filter.sharedMesh = runtimeMesh;
+                Rebuild(terrain);
                 break;
             }
+        }
+
+        void Rebuild(TerrainSnapshots terrain)
+        {
+            if (runtimeMesh != null)
+                Destroy(runtimeMesh);
+            runtimeMesh = MapView.BuildChunkDecimated(terrain, chunkX, chunkZ, quads, stride, renderVegetation: !hideVegetation);
+            filter.sharedMesh = runtimeMesh;
         }
 
         void OnDestroy()

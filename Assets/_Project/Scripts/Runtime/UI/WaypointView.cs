@@ -138,6 +138,7 @@ namespace OCP
             {
                 case UnitOrder.Move:
                 case UnitOrder.Board:
+                case UnitOrder.Land:
                     return MoveColor;
                 case UnitOrder.PriorityMove:
                     return PriorityColor;
@@ -157,7 +158,16 @@ namespace OCP
             return null;
         }
 
-        bool LegEnd(OrderState st, Vector3 from, out Vector3 to, out bool cross)
+        float GroundY(float x, float z, float fallback)
+        {
+            var terrain = driver != null ? driver.Terrain : null;
+            if (terrain == null) return fallback;
+            int ix = Mathf.Clamp((int)x, 0, terrain.Width - 1);
+            int iz = Mathf.Clamp((int)z, 0, terrain.Height - 1);
+            return terrain.Read(ix, iz).Elevation + 0.5f;
+        }
+
+        bool LegEnd(OrderState st, Vector3 from, bool air, out Vector3 to, out bool cross)
         {
             cross = false;
             switch (st.order)
@@ -165,7 +175,8 @@ namespace OCP
                 case UnitOrder.Move:
                 case UnitOrder.PriorityMove:
                 case UnitOrder.AttackMove:
-                    to = new Vector3(st.destX, from.y, st.destZ);
+                case UnitOrder.Land:
+                    to = new Vector3(st.destX, air ? GroundY(st.destX, st.destZ, from.y) : from.y, st.destZ);
                     return true;
                 case UnitOrder.Chase:
                 case UnitOrder.Board:
@@ -178,7 +189,7 @@ namespace OCP
                     to = targetPosition + Vector3.up * 0.5f;
                     return true;
                 case UnitOrder.AttackGround:
-                    to = new Vector3(st.attackX, from.y, st.attackZ);
+                    to = new Vector3(st.attackX, air ? GroundY(st.attackX, st.attackZ, from.y) : from.y, st.attackZ);
                     cross = true;
                     return true;
                 default:
@@ -208,8 +219,9 @@ namespace OCP
                 var drawn = 0;
                 Vector3 to;
                 bool cross;
+                var air = driver.Match.Orders.IsAir(unit.unitId);
                 var current = driver.Match.Orders.GetOrderState(unit.unitId);
-                if (drawn < MaxLegs && LegEnd(current, from, out to, out cross))
+                if (drawn < MaxLegs && LegEnd(current, from, air, out to, out cross))
                 {
                     legs.Add(new Leg
                     {
@@ -226,7 +238,7 @@ namespace OCP
                 var queued = driver.Match.Orders.CopyQueue(unit.unitId, scratch);
                 for (var i = 0; i < queued && drawn < MaxLegs; i++)
                 {
-                    if (!LegEnd(scratch[i], from, out to, out cross))
+                    if (!LegEnd(scratch[i], from, air, out to, out cross))
                         continue;
                     legs.Add(new Leg
                     {

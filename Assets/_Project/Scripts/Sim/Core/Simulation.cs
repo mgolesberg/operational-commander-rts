@@ -255,7 +255,7 @@ namespace Sim.Core
 
         // Both order modes integrate mm/s on the same fixed tick. Gameplay
         // additionally checks authored paint and updates elevation in its stance phase.
-        private bool TryAdvanceHorizontal(int slot, int lastX, int lastY, OCP.SimTerrainQueries map)
+        internal bool TryAdvanceHorizontal(int slot, int lastX, int lastY, OCP.SimTerrainQueries map)
         {
             int nextX = x[slot], nextY = y[slot];
             SimMath.AdvanceAxis(ref nextX, vx[slot], ref rx[slot], 0, lastX);

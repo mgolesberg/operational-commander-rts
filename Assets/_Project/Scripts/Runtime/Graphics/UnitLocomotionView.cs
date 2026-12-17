@@ -13,7 +13,7 @@ namespace OCP
         GameObject standingPose;
         GameObject kneelingPose;
         bool kneeling;
-        float fullHeight;
+        float fullHeight, poseHeight;
         Vector3 baseColliderSize;
         Vector3 baseColliderCenter;
         bool colliderCalibrated;
@@ -35,8 +35,9 @@ namespace OCP
             fullHeight = height;
         }
 
-        internal void SetPoses(GameObject standing, GameObject kneelingPoseObject)
+        internal void SetPoses(GameObject standing, GameObject kneelingPoseObject, float height = 0f)
         {
+            poseHeight = height;
             standingPose = standing;
             kneelingPose = kneelingPoseObject;
         }
@@ -70,7 +71,7 @@ namespace OCP
                 }
                 if (kneel && fullHeight > 0f)
                 {
-                    var kneelHeight = fullHeight * 0.5f;
+                    var kneelHeight = poseHeight > 0f ? poseHeight : fullHeight * 0.5f;
                     collider.size = new Vector3(baseColliderSize.x, kneelHeight, baseColliderSize.z);
                     collider.center = new Vector3(baseColliderCenter.x, kneelHeight / 2f, baseColliderCenter.z);
                 }

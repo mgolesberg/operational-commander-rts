@@ -11,7 +11,7 @@ namespace Sim.Core
         internal struct GameplayShot
         {
             internal SimShot Ray;
-            internal int Damage, WeaponId;
+            internal int Damage, WeaponId, ShooterId, WeaponSlot;
             internal DirectFireDomain Domain;
 
             internal DirectShot ToLegacyRay() => new DirectShot
@@ -40,7 +40,7 @@ namespace Sim.Core
 
             struct DirectMount
             {
-                internal readonly long PeriodUs, RangeMm, HalfArc, YawRate, Offset, MuzzleUm;
+                internal readonly long PeriodUs, RangeMm, HalfArc, YawRate, Offset, MuzzleUm, RightUm;
                 internal readonly long SigmaQ, MovingSigmaQ, SpeedReductionQ;
                 internal readonly bool HasPitchLimit;
                 internal readonly long MinPitch, MaxPitch, PitchRate;
@@ -54,6 +54,7 @@ namespace Sim.Core
                     YawRate = Angle(slot.traverseRadS);
                     Offset = Angle(slot.mountDirRad);
                     MuzzleUm = UmRound(slot.muzzleForwardM);
+                    RightUm = UmRound(slot.muzzleRightM);
                     const long maxSigmaQ = 100L * SimFixed.OneQ30;
                     if (slot.accuracy1m2At500M is float accuracy)
                     {
@@ -88,7 +89,9 @@ namespace Sim.Core
                     SigmaQ = reader.ReadInt64();
                     MovingSigmaQ = reader.ReadInt64();
                     SpeedReductionQ = reader.ReadInt64();
-                    HasPitchLimit = reader.ReadBoolean();
+                    byte flags = reader.ReadByte();
+                    HasPitchLimit = (flags & 1) != 0;
+                    RightUm = (flags & 2) != 0 ? reader.ReadInt64() : 0;
                     MinPitch = reader.ReadInt64();
                     MaxPitch = reader.ReadInt64();
                     PitchRate = reader.ReadInt64();
@@ -108,7 +111,9 @@ namespace Sim.Core
                     writer.Write(SigmaQ);
                     writer.Write(MovingSigmaQ);
                     writer.Write(SpeedReductionQ);
-                    writer.Write(HasPitchLimit);
+                    // Existing mounts retain their single pitch byte.
+                    writer.Write((byte)((HasPitchLimit ? 1 : 0) | (RightUm != 0 ? 2 : 0)));
+                    if (RightUm != 0) writer.Write(RightUm);
                     writer.Write(MinPitch);
                     writer.Write(MaxPitch);
                     writer.Write(PitchRate);
@@ -153,7 +158,14 @@ namespace Sim.Core
             {
                 ref DirectMount mount = ref directMounts[slot];
                 var origin = WeaponPosition(id, unit);
-                long dx = target.X - origin.X, dz = target.Z - origin.Z;
+                long muzzleX = origin.X, muzzleZ = origin.Z;
+                if (mount.RightUm != 0)
+                {
+                    SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(unit)), out long sin, out long cos);
+                    muzzleX += cos * mount.RightUm / SimFixed.OneQ30;
+                    muzzleZ -= sin * mount.RightUm / SimFixed.OneQ30;
+                }
+                long dx = target.X - muzzleX, dz = target.Z - muzzleZ;
                 long dxMm = dx / 1000, dzMm = dz / 1000;
                 long planarSquared = dxMm * dxMm + dzMm * dzMm;
                 if (checkRange && planarSquared > mount.RangeMm * mount.RangeMm) return;
@@ -168,7 +180,6 @@ namespace Sim.Core
                     phase.nowUs < mount.NextFireUs) return;
                 mount.NextFireUs = phase.nowUs + mount.PeriodUs;
 
-                long muzzleX = origin.X, muzzleZ = origin.Z;
                 if (mount.MuzzleUm != 0)
                 {
                     SimDirectAim.SinCosFull(WrapAngle(hullAngle), out long sin, out long cos);
@@ -182,6 +193,7 @@ namespace Sim.Core
                     Ray = AimSimShot(muzzleX, muzzleY, muzzleZ, target.X, target.Y, target.Z, sigma, mount.RangeMm, exclude),
                     Damage = dmg[slot],
                     WeaponId = slotWeaponIds[slot],
+                    ShooterId = id, WeaponSlot = slot % MaxSlots,
                     Domain = domain[id]
                 };
             }

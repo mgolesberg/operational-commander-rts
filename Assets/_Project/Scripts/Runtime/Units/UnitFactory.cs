@@ -134,10 +134,53 @@ namespace OCP
                 barrel.AddComponent<MeshFilter>().sharedMesh = geometry.barrel;
                 barrel.AddComponent<MeshRenderer>().sharedMaterial = texture;
             }
-            AddRunningGear(root.transform, def, size);
-            if (geometry.windscreen != null)
+            if (rubber == null)
+            {
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                rubber = new Material(shader) { color = new Color(0.085f, 0.088f, 0.083f) };
+                hubs = new Material(shader) { color = new Color(0.36f, 0.38f, 0.35f) };
+                glass = new Material(shader) { color = new Color(0.11f, 0.20f, 0.23f) };
+            }
+            if (geometry.leg != null)
+            {
+                var legs = new Transform[2];
+                for (int i = 0; i < legs.Length; i++)
+                {
+                    legs[i] = AddMesh(root.transform, i == 0 ? "Left leg" : "Right leg", geometry.leg, new[] { texture });
+                    legs[i].localPosition = new Vector3((i == 0 ? -.21f : .21f) * size.x, .41f * size.y, 0);
+                }
+                var standing = new GameObject("Standing mech").transform;
+                standing.SetParent(root.transform, false);
+                hull.transform.SetParent(standing, false);
+                mount.SetParent(standing, false);
+                foreach (var leg in legs) leg.SetParent(standing, false);
+                AddMesh(standing, "Visor", geometry.windscreen, new[] { glass });
+                var folded = AddMesh(root.transform, "Folded mech", geometry.folded, new[] { texture, panels });
+                folded.gameObject.SetActive(false);
+                var gait = root.AddComponent<UnitLocomotionView>();
+                gait.SetLegs(legs, size.y);
+                gait.SetPoses(standing.gameObject, folded.gameObject, 1f);
+            }
+            else if (!def.air)
+                AddRunningGear(root.transform, def, size);
+            if (geometry.deckDetails != null)
+                AddMesh(root.transform, "Deck vents and stowage", geometry.deckDetails, new[] { hubs });
+            if (geometry.roofMount != null)
+            {
+                var roof = AddMesh(mount, "Browning Pulsar", geometry.roofMount, new[] { rubber });
+                roof.localPosition = geometry.roofOffset;
+                AddMesh(roof, "Gun", geometry.roofGun, new[] { rubber }).localPosition = PrototypeVehicleGeometry.RoofGunPivot;
+            }
+            if (geometry.windscreen != null && geometry.leg == null)
                 AddMesh(root.transform, "Windscreen", geometry.windscreen, new[] { glass });
             return root;
+        }
+
+        // Yaw is a world heading, while elevation is relative to the pedestal.
+        public static void PoseBrowning(Transform gun, float headingDegrees, float elevationDegrees)
+        {
+            gun.parent.rotation = Quaternion.Euler(0, headingDegrees, 0);
+            gun.localRotation = Quaternion.Euler(-elevationDegrees, 0, 0);
         }
 
         static void AddRunningGear(Transform root, UnitDef def, Vector3 size)
@@ -151,13 +194,6 @@ namespace OCP
                 mesh = PrototypeVehicleGeometry.BuildRunningGear(wheeled ? "Tire and hub" : "Track and road wheels",
                     radius, halfStraight, width, wheeled ? 1 : 5);
                 runningGear[def] = mesh;
-            }
-            if (rubber == null)
-            {
-                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                rubber = new Material(shader) { color = new Color(0.085f, 0.088f, 0.083f) };
-                hubs = new Material(shader) { color = new Color(0.36f, 0.38f, 0.35f) };
-                glass = new Material(shader) { color = new Color(0.11f, 0.20f, 0.23f) };
             }
             var materials = new[] { rubber, hubs };
             var steering = wheeled ? new Transform[4] : null;
@@ -201,8 +237,8 @@ namespace OCP
             if (playerPanel == null)
             {
                 var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                playerPanel = new Material(shader) { color = new Color(0.10f, 0.33f, 0.92f) };
-                opponentPanel = new Material(shader) { color = new Color(0.87f, 0.13f, 0.10f) };
+                playerPanel = new Material(shader) { color = new Color(0.06f, 0.20f, 0.55f) };
+                opponentPanel = new Material(shader) { color = new Color(0.55f, 0.08f, 0.06f) };
             }
             return friendly ? playerPanel : opponentPanel;
         }

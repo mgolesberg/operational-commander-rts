@@ -24,12 +24,15 @@ namespace OCP
         public KeyCode holdFireKey = KeyCode.F;
         public KeyCode attackGroundKey = KeyCode.G;
         public KeyCode unloadKey = KeyCode.U;
+        public KeyCode flightHeightKey = KeyCode.H;
+        public KeyCode deleteKey = KeyCode.Delete;
         public float clickThresholdPx = 5f;
 
-        public enum PendingOrder { None, AttackMove, PriorityMove, QuietMove, AttackGround }
-        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload }
+        public enum PendingOrder { None, AttackMove, PriorityMove, QuietMove, AttackGround, Land }
+        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload, Land, FlightHeight, Delete }
 
         public bool Ready => driver != null && driver.Match != null;
+        internal bool ConfirmingDelete => deleteSelection.Count > 0;
 
         static PendingOrder pending = PendingOrder.None;
 
@@ -50,6 +53,8 @@ namespace OCP
                     return "Click a point to move without firing.";
                 case PendingOrder.AttackGround:
                     return "Click a point to attack ground.";
+                case PendingOrder.Land:
+                    return "Click where the aircraft should come to a stop.";
                 default:
                     return "";
             }
@@ -58,6 +63,7 @@ namespace OCP
         const float HoldFireDoubleTapSeconds = 0.30f;
         float holdFireTapAt = float.NegativeInfinity;
         readonly List<Unit> holdFireSelection = new List<Unit>();
+        readonly List<Unit> deleteSelection = new List<Unit>();
         Camera cam;
         readonly List<LineRenderer> indirectPreviews = new();
         Material previewMaterial;
@@ -79,6 +85,17 @@ namespace OCP
         {
             if (!Ready)
                 return;
+            if (ConfirmingDelete)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape))
+                    CancelDelete();
+                return;
+            }
+            if (Input.GetKeyDown(deleteKey))
+            {
+                Activate(Command.Delete);
+                return;
+            }
             if (Input.GetKeyDown(attackMoveKey))
                 Activate(Command.AttackMove);
             else if (Input.GetKeyDown(moveOrderKey))
@@ -94,6 +111,8 @@ namespace OCP
                 JumpToSelection();
             if (Input.GetKeyDown(unloadKey))
                 Activate(Command.Unload);
+            if (Input.GetKeyDown(flightHeightKey))
+                Activate(Command.FlightHeight);
             if (Input.GetKeyDown(stopKey))
                 Activate(Command.Stop);
             if (Input.GetKeyDown(holdFireKey))
@@ -164,13 +183,15 @@ namespace OCP
                 case Command.HoldFire:
                 case Command.QuietMove: return holdFireKey;
                 case Command.Unload: return unloadKey;
+                case Command.FlightHeight: return flightHeightKey;
+                case Command.Delete: return deleteKey;
                 default: return KeyCode.None;
             }
         }
 
         public void Activate(Command command)
         {
-            if (!Ready || GetCommandSelectionCount() == 0)
+            if (!Ready || ConfirmingDelete || GetCommandSelectionCount() == 0)
                 return;
             if (command == Command.HoldFire)
             {
@@ -187,8 +208,33 @@ namespace OCP
                 case Command.Stop: pending = PendingOrder.None; IssueStop(); break;
                 case Command.Hide: pending = PendingOrder.None; IssueHide(); break;
                 case Command.Unload: if (HasSelectedTransport()) IssueUnload(); break;
+                case Command.Land: if (HasSelectedLandingAircraft()) pending = PendingOrder.Land; break;
+                case Command.FlightHeight: if (HasSelectedAircraft()) CycleFlightHeight(); break;
+                case Command.Delete: RequestDelete(); break;
             }
         }
+
+        void RequestDelete()
+        {
+            var count = SelectedUnits();
+            for (var i = 0; i < count; i++)
+                if (Controllable(selection[i]))
+                    deleteSelection.Add(selection[i]);
+            pending = PendingOrder.None;
+            leftArmed = rightArmed = false;
+            UpdateIndirectPreviews();
+        }
+
+        internal void ConfirmDelete()
+        {
+            if (Ready)
+                foreach (var unit in deleteSelection)
+                    if (Controllable(unit))
+                        driver.Match.IssueOrder(unit.unitId, UnitOrder.Delete);
+            CancelDelete();
+        }
+
+        internal void CancelDelete() => deleteSelection.Clear();
 
         // Defer the single tap so double F leaves the existing order intact until a target is chosen.
         void TapHoldFire(float now)
@@ -223,6 +269,63 @@ namespace OCP
                     count++;
             }
             return count;
+        }
+
+        public bool HasSelectedLandingAircraft()
+        {
+            var count = SelectedUnits();
+            for (int i = 0; i < count; i++)
+                if (Controllable(selection[i]) && driver.Match.Orders.CanLand(selection[i].unitId))
+                    return true;
+            return false;
+        }
+
+        public bool HasSelectedAircraft()
+        {
+            var count = SelectedUnits();
+            for (int i = 0; i < count; i++)
+                if (Controllable(selection[i]) && driver.Match.Orders.IsAir(selection[i].unitId))
+                    return true;
+            return false;
+        }
+
+        public PreferredHeight SelectedAirPreference()
+        {
+            var count = SelectedUnits();
+            for (int i = 0; i < count; i++)
+                if (Controllable(selection[i]) && driver.Match.Orders.IsAir(selection[i].unitId))
+                    return driver.Match.Orders.AirPreference(selection[i].unitId);
+            return PreferredHeight.Medium;
+        }
+
+        // No AsHighAsPractical step: that band implies sensor and weapon
+        // range knowledge the design does not have yet.
+        static readonly PreferredHeight[] HeightCycle =
+        {
+            PreferredHeight.AsLowAsPossible, PreferredHeight.Low, PreferredHeight.Medium,
+            PreferredHeight.AsHighAsPossible
+        };
+
+        void CycleFlightHeight()
+        {
+            var count = SelectedUnits();
+            var current = PreferredHeight.Medium;
+            for (int i = 0; i < count; i++)
+                if (Controllable(selection[i]) && driver.Match.Orders.IsAir(selection[i].unitId))
+                {
+                    current = driver.Match.Orders.AirPreference(selection[i].unitId);
+                    break;
+                }
+            var next = HeightCycle[0];
+            for (int i = 0; i < HeightCycle.Length; i++)
+                if (HeightCycle[i] == current)
+                {
+                    next = HeightCycle[(i + 1) % HeightCycle.Length];
+                    break;
+                }
+            for (int i = 0; i < count; i++)
+                if (Controllable(selection[i]) && driver.Match.Orders.IsAir(selection[i].unitId))
+                    driver.Match.IssueAirPreference(selection[i].unitId, next);
         }
 
         public bool HasSelectedTransport()
@@ -341,6 +444,7 @@ namespace OCP
 
         void OnDisable()
         {
+            CancelDelete();
             pending = PendingOrder.None;
             indirectRangeLabel = null;
             HidePreviews(indirectPreviews, 0);
@@ -466,7 +570,15 @@ namespace OCP
             Vector3 point;
             if (!PickGround(out point))
                 return;
-            if (mode == PendingOrder.AttackMove)
+            if (mode == PendingOrder.Land)
+            {
+                var count = SelectedUnits();
+                for (int i = 0; i < count; i++)
+                    if (Controllable(selection[i]) && driver.Match.Orders.CanLand(selection[i].unitId))
+                        driver.Match.IssueOrder(selection[i].unitId, UnitOrder.Land, point.x, point.z, queue: queue);
+                pending = PendingOrder.None;
+            }
+            else if (mode == PendingOrder.AttackMove)
             {
                 var n = SelectedUnits();
                 for (var i = 0; i < n; i++)

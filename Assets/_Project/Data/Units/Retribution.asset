@@ -1,0 +1,80 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
+  m_Name: Retribution
+  m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
+  designerNotes: Trades warhead size for speed.
+  flavorText: An autonomous cruise missile. A weapon of terror.
+  air: 1
+  naval: 0
+  unitClass: 
+  specializedClass: 
+  health: 45000
+  directArmor: 0
+  blastArmor: 0
+  lengthM: 3.5
+  widthM: 2.5
+  heightM: 0.8
+  gunOverhangM: 0
+  sizeClass: micro
+  locomotionClass: 0
+  movementClass: 
+  topSpeedForwardMS: 152.77777
+  cruiseSpeedMS: 152.77777
+  accelerationForwardMS2: 15.277777
+  topSpeedReverseMS: 0
+  accelerationReverseMS2: 0
+  brakingMS2: 15.277777
+  turnRadiusM: 800
+  rotationDegS: 4
+  reverseMoveDistanceM: 0
+  airMovementClass: forward-only
+  maximumHeightM: 9000
+  minimumSpeedForwardMS: 47.22222
+  secondsToTopSpeed: 10
+  secondsToBrake: 10
+  takeoffAssist: 1
+  minimumLandingDistanceM: -1
+  minimumTakeoffDistanceM: 5
+  minimumFlightHeightM: 30
+  detonates: 1
+  airWarhead: {fileID: 11400000, guid: 41fdb3ad1bd34fbcbde605e756a36f0a, type: 2}
+  preferredHeight: Medium
+  engageMode: ExplicitOnly
+  hardpoints: 0
+  gravityBombCapable: 0
+  visionDegRight: 0
+  visionDegLeft: 0
+  standardDetection: 0
+  standardSignature: 1
+  emDetection: 0
+  emSignature: 1
+  commsRangeM: 1
+  commsDirectional: 0
+  wings: 
+  internalSpots: 
+  externalSpots: 
+  carryValue: 
+  weapons: []
+  projectileAmmoCapacity: 
+  directMounts: []
+  abilities: []
+  vision: []
+  prototypeVehicleShape: 6
+  angularTurret: 0
+  prototypeBarrelLengthM: 1.4
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
+  billboard: {fileID: 0}
+  billboardRear: {fileID: 0}
+  billboardKneelFront: {fileID: 0}
+  billboardKneelRear: {fileID: 0}
+  turretBillboard: {fileID: 0}

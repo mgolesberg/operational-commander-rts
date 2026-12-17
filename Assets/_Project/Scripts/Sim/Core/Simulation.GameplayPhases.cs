@@ -9,6 +9,7 @@ namespace Sim.Core
         {
             internal readonly GameplayShot[] shots;
             internal readonly List<OCP.FiredShot> fired;
+            internal readonly List<OCP.AirEvent> air;
             internal int shotCount;
             internal long nowUs, stepUs;
 
@@ -16,11 +17,11 @@ namespace Sim.Core
             {
                 shots = new GameplayShot[maxUnits * GameplayUnits.MaxSlots];
                 fired = new List<OCP.FiredShot>(shots.Length);
+                air = new List<OCP.AirEvent>();
             }
         }
 
-        // Shared by the live world and the standalone gameplay fixtures.
-        internal static void RunGameplayPhases(GameplayUnits units, GameplayPhaseState phase, float dt, float now,
+        private static void RunGameplayPhases(GameplayUnits units, GameplayPhaseState phase, float dt, float now,
             long? exactTimeUs = null)
         {
             phase.nowUs = exactTimeUs ?? (long)Math.Round(now * 1000000d);
@@ -28,13 +29,17 @@ namespace Sim.Core
             BeginTick(units, phase);
             AdvanceUnits(units, dt, now);
             SyncRiders(units);
+            units.ResolveAirContacts(now);
             units.ResolveCombat(now);
+            units.ResolveAirWarheads();
             UpdateDamageAndRemoveDead(units, phase.stepUs, now);
+            units.ResolveAirWarheads();
         }
 
         private static void BeginTick(GameplayUnits units, GameplayPhaseState phase)
         {
             units.tracker.Rebuild();
+            units.CaptureAirFrames();
             phase.fired.Clear();
             phase.shotCount = 0;
         }
@@ -66,7 +71,7 @@ namespace Sim.Core
                 if (units.hp[id] <= 0)
                 {
                     units.hp[id] = 0;
-                    units.OnKilled(id, burnMhp - before);
+                    units.OnKilled(id, burnMhp - before, now);
                 }
             }
             for (var id = 0; id < units.maxUnits; id++)
@@ -94,7 +99,9 @@ namespace Sim.Core
                 units.UnloadPassengers(id, true, now);
                 if (units.IsRiding(id))
                 {
-                    units.passengers[units.carrier[id] - 1][units.seat[id]] = 0;
+                    var seats = units.passengers[units.carrier[id] - 1];
+                    for (int i = 0; i < seats.Length; i++)
+                        if (seats[i] == id + 1) seats[i] = 0;
                     units.carrier[id] = 0;
                 }
                 units.tracker.Remove(id);

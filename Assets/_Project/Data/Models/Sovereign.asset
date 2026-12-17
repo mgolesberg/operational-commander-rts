@@ -1,0 +1,57 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
+  m_Name: Sovereign
+  m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
+  designerNotes: Tracked artillery with a 155 mm howitzer.
+  flavorText: The King of Battle.
+  health: 120000
+  directArmor: 10000
+  blastArmor: 15000
+  lengthM: 6.2
+  widthM: 3.9
+  heightM: 3.3
+  gunOverhangM: 3.5
+  prototypeBarrelLengthM: 6
+  sizeClass: large
+  locomotionClass: 2
+  topSpeedForwardMS: 16.944445
+  cruiseSpeedMS: 16.944445
+  accelerationForwardMS2: 1.1296296
+  topSpeedReverseMS: 5.2777777
+  accelerationReverseMS2: 1.0555556
+  brakingMS2: 5.648148
+  turnRadiusM: 0
+  rotationDegS: 30
+  reverseMoveDistanceM: 0
+  visionDegRight: 0
+  visionDegLeft: 0
+  externalSpots: 6
+  weapons:
+  - {fileID: 11400000, guid: f2d0b384d3359f24b8481b378e7e25d5, type: 2}
+  - {fileID: 11400000, guid: 2970538ef0f83c5439b5bafcbbc14b5a, type: 2}
+  projectileAmmoCapacity:
+  - 48
+  - 0
+  directMounts:
+  - {}
+  - mountSpot: top_center
+    mountDirectionDeg: 0
+    freeTraverseDeg: 360
+    freeTraverseDegS: 60
+    minElevationDeg: -45
+    maxElevationDeg: 90
+    verticalDegS: 140
+    topSpeedReductionWhenFiringMS: 0
+    movingAccuracyReduction: 0.05
+  prototypeVehicleShape: 4
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}

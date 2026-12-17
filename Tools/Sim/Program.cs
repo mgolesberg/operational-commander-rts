@@ -5,13 +5,34 @@ using Sim.Tests;
 if (args.Length == 0)
 {
     DeterminismChecks.Verify();
+    AuthoredMapChecks.Run(Path.Combine(AppContext.BaseDirectory, "MapFixture.txt"));
     string terrainCsv = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TerrainSpeed.csv"));
     TerrainContentChecks.Run(terrainCsv);
     GroupOrderChecks.Run(terrainCsv);
     GroupPacingChecks.Run(terrainCsv);
     OrderAuthorityChecks.Run(terrainCsv);
     CombatSceneChecks.Run();
+    CrucibleBattleChecks.Run();
+    AirChecks.Run();
+    WitnessChecks.Run();
+    QuadChecks.Run();
 }
+else if (args[0] == "export-editor-presets")
+    LargeMapEditorChecks.Export();
+else if (args[0] == "large-map-editor")
+    LargeMapEditorChecks.Run();
+else if (args[0] == "authored-map")
+    AuthoredMapChecks.Run(args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "MapFixture.txt"));
+else if (args[0] == "crucible")
+    CrucibleBattleChecks.Run();
+else if (args[0] == "air")
+    AirChecks.Run();
+else if (args[0] == "witness")
+    WitnessChecks.Run();
+else if (args[0] == "quad")
+    QuadChecks.Run();
+else if (args[0] == "movement-cards")
+    MovementCardChecks.Run();
 else if (args[0] == "combat-scenes")
     CombatSceneChecks.Run();
 else if (args[0] == "benchmark-barrage")

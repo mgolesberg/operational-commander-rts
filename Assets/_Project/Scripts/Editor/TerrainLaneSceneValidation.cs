@@ -51,16 +51,16 @@ namespace OCP.Editor
             CheckDimensions(buggy, 3f, 2.5f, 6f, 6f);
             CheckDimensions(mortar, 2.7f, 2.2f, 4.9f, 4.9f);
             CheckDimensions(tank, 3.6f, 2.26f, 6.86f, 9.53f);
-            UnitDef infantry = UnitAsset("Infantry");
+            UnitDef infantry = UnitAsset("Grunt");
             CheckDimensions(infantry, 1f, 2f, 1f, 1f);
             Near(infantry.topSpeedForwardMS, 2.5f, 0.0001f);
             Near(infantry.cruiseSpeedMS, 2.5f, 0.0001f);
-            Near(infantry.topSpeedReverseMS, 1f, 0.0001f);
+            Near(infantry.topSpeedReverseMS, 3.5f / 3.6f, 0.0001f);
             Near(infantry.directMounts[0].movingAccuracyReduction, 0.4f, 0.0001f);
-            Near(buggy.topSpeedForwardMS, 34.7f, 0.0001f);
-            Near(buggy.cruiseSpeedMS, 34.7f, 0.0001f);
-            Near(mortar.topSpeedForwardMS, 17.78f, 0.0001f);
-            Near(mortar.cruiseSpeedMS, 17.78f, 0.0001f);
+            Near(buggy.topSpeedForwardMS, 125f / 3.6f, 0.0001f);
+            Near(buggy.cruiseSpeedMS, 125f / 3.6f, 0.0001f);
+            Near(mortar.topSpeedForwardMS, 65f / 3.6f, 0.0001f);
+            Near(mortar.cruiseSpeedMS, 65f / 3.6f, 0.0001f);
             if (mortar.projectileAmmoCapacity[0] != 114) throw new InvalidOperationException("Mortar capacity must be 114.");
             var cannon = tank.directMounts[0];
             Near(cannon.minElevationDeg, -5f, 0.0001f);
@@ -177,9 +177,9 @@ namespace OCP.Editor
                 finally { sample.transform.position = saved; }
                 float[] results = Enumerable.Range(0, 32).Select(terrain.LaneArrivalSeconds).ToArray();
                 if (results.Any(t => t <= 0f)) throw new InvalidOperationException("A Sim terrain lane did not finish.");
-                Near(results[5], 30.9f, 0.001f);
-                Near(results[9], 47f, 0.001f);
-                Near(results[29], 117f, 0.001f);
+                Near(results[5], 31.7f, 0.001f);
+                Near(results[9], 47.5f, 0.001f);
+                Near(results[29], 117.2f, 0.001f);
                 terrain.RestartSpeedValidation();
                 terrain.CompleteSpeedValidation();
                 for (int i = 0; i < results.Length; i++) Near(terrain.LaneArrivalSeconds(i), results[i], 0f);

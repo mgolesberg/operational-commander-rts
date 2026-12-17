@@ -429,7 +429,7 @@ namespace OCP
                     {
                         x = MapPresets.SpeedLaneStartX, z = z, yaw = yaw, hp = 48000, radius = 1f, topY = 2f,
                         domain = DirectFireDomain.Vehicle, locomotion = LocomotionClass.Wheeled,
-                        topSpeed = 34.7f, forwardAcceleration = 10f, braking = 70f,
+                        topSpeed = 34.72222f, forwardAcceleration = 9.920635f, braking = 17.36111f,
                         turnRadius = 8f, rotRadS = MathF.PI / 3f
                     });
                 }
@@ -443,9 +443,11 @@ namespace OCP
             }
             for (var lane = 0; lane < 2; lane++)
             {
-                var cap = 34.7f * factors[lane];
+                var cap = 34.72222f * factors[lane];
                 var distance = 60f - Sim.Core.Simulation.GameplayUnits.ArrivalM * 0.75f;
-                var expected = distance / cap + cap / (2f * 10f * factors[lane]) + cap / (2f * 70f);
+                var ramp = 9.920635f * factors[lane];
+                var peak = Math.Min(cap, Math.Sqrt(2 * distance / (1 / ramp + 1 / 17.36111)));
+                var expected = distance / peak + peak / (2 * ramp) + peak / (2 * 17.36111);
                 Check(lane == 0 ? "road lane Move arrival" : "rough lane Move arrival",
                     arrival[lane] > 0 && Math.Abs(arrival[lane] * Dt - expected) <= 0.15f,
                     arrival[lane] + " ticks");
@@ -478,12 +480,12 @@ namespace OCP
 
         static void ScenarioAccelerationAndBraking(TerrainSpeedTable terrainSpeeds)
         {
-            var names = new[] { "Infantry sprint", "Pulsar Buggy", "Iron Curtain Tank", "Mortar carrier" };
+            var names = new[] { "Grunt sprint", "Pulsar Buggy", "Iron Curtain Tank", "Mortar carrier", "Battlestar" };
             // The infantry probe starts its stop at the worst-case sprint speed.
-            var caps = new[] { 5f, 34.7f, 16.67f, 17.78f };
-            var rates = new[] { 1f, 10f, 1.11f, 2.25f };
-            var brakes = new[] { 8f, 70f, 35f, 48f };
-            var budgets = new[] { 1.58f, 8.62f, 4.25f, 5f };
+            var caps = new[] { 5f, 34.72222f, 16.666667f, 18.055556f, 19.444445f };
+            var rates = new[] { 2.5f, 9.920635f, 1.1111112f, 2.2569444f, 2.7777777f };
+            var brakes = new[] { 8.333333f, 17.36111f, 5.5555553f, 4.513889f, 6.4814816f };
+            var budgets = new[] { 1.52f, 34.74f, 25.05f, 36.17f, 29.22f };
             for (var i = 0; i < caps.Length; i++)
             {
                 var sim = GameplaySim.Flat(400, 400, 1234u, 64);
@@ -504,9 +506,11 @@ namespace OCP
                 sim.Step(10);
                 var cruiseEnd = sim.Pose(id).x;
                 sim.Order(id, UnitOrder.Idle);
-                sim.Step(30);
+                sim.Step((int)Math.Ceiling(caps[i] / brakes[i] / Dt) + 1);
                 var distance = sim.Pose(id).x - cruiseEnd;
-                var expected = caps[i] * caps[i] / (2f * brakes[i]);
+                // Speed is stored as integer mm/s after each 100 ms braking tick.
+                var tickBrake = Math.Round(brakes[i] * Dt * 1000) / (Dt * 1000);
+                var expected = caps[i] * caps[i] / (2 * tickBrake);
                 Check(names[i] + " stops within its budget",
                     Math.Abs((cruiseEnd - cruiseStart) / (10f * Dt) - caps[i]) < 0.02
                         && Math.Abs(distance - expected) < 0.02 && distance <= budgets[i],
@@ -705,7 +709,7 @@ namespace OCP
             var spawn = new SpawnArgs
             {
                 x = 55f, z = 55f, hp = 82000, radius = 2.5f, topY = 2f,
-                topSpeed = 17.78f, reverseSpeed = 2.5f, reverseMoveDistance = 15f,
+                topSpeed = 18.055556f, reverseSpeed = 2.5f, reverseMoveDistance = 15f,
                 rotRadS = 48f * MathF.PI / 180f, turnRadius = 0f,
                 domain = DirectFireDomain.Vehicle, slots = new SlotArgs[0]
             };

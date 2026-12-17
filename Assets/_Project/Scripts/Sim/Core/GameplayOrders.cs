@@ -35,6 +35,7 @@ namespace Sim.Core
             var combatMemory = new GameplayCombatMemory(Capacity);
             var orders = new GameplayUnits(orderState, phaseState, combatMemory, map, tracker, unchecked((uint)Seed), null,
                 terrainSpeeds);
+            orders.airWorld = this;
             gameplayTracker = tracker;
             gameplayFiredShots = orders.FiredShots.AsReadOnly();
             gameplayOrderState = orderState;
@@ -69,6 +70,12 @@ namespace Sim.Core
 
         public void ApplyGameplayExplosionDamage(int id, int damageMhp, float time)
         {
+            ApplyGameplayBlastDamage(id, damageMhp, time);
+            gameplayOrders.ResolveAirWarheads();
+        }
+
+        private void ApplyGameplayBlastDamage(int id, int damageMhp, float time)
+        {
             gameplayOrders.ApplyExplosionDamage(id, damageMhp, time);
             gameplayRayCount = -1;
         }
@@ -95,6 +102,33 @@ namespace Sim.Core
             gameplayOrders.QuickestKill(id, x, z, slot, now);
         bool IGameplayOrderView.TryGetIndirectFireOrder(int id, out float x, out float z, out int target) =>
             gameplayOrders.TryGetIndirectFireOrder(id, out x, out z, out target);
+        bool IGameplayOrderView.IsAir(int id) => gameplayOrders.IsAir(id);
+        bool IGameplayOrderView.IsLanded(int id) => gameplayOrders.IsLanded(id);
+        bool IGameplayOrderView.CanLand(int id) => gameplayOrders.CanLand(id);
+        float IGameplayOrderView.AirSpeed(int id) => gameplayOrders.IsAir(id) ? gameplayOrders.AirSpeed3D(id) : 0f;
+        float IGameplayOrderView.AltitudeAGL(int id)
+        {
+            if (!gameplayOrders.IsAir(id)) return 0f;
+            TrackedUnit u;
+            if (gameplayTracker == null || !gameplayTracker.TryGet(id, out u)) return 0f;
+            return gameplayOrders.AirAGL(id, u);
+        }
+        int IGameplayOrderView.AirBand(int id)
+        {
+            if (!gameplayOrders.IsAir(id)) return 0;
+            TrackedUnit u;
+            if (gameplayTracker == null || !gameplayTracker.TryGet(id, out u)) return 0;
+            return (int)gameplayOrders.AirBand(id, u);
+        }
+        float IGameplayOrderView.AirPitch(int id) => gameplayOrders.IsAir(id) ? gameplayOrders.PitchOf(id) : 0f;
+        float IGameplayOrderView.AirRoll(int id) => gameplayOrders.IsAir(id) ? gameplayOrders.RollOf(id) : 0f;
+        PreferredHeight IGameplayOrderView.AirPreference(int id) =>
+            gameplayOrders.IsAir(id) ? gameplayOrders.prefHeight[id] : PreferredHeight.Medium;
+
+        public IReadOnlyList<AirEvent> AirEvents => gameplayPhaseState != null
+            ? (IReadOnlyList<AirEvent>)gameplayPhaseState.air : Array.Empty<AirEvent>();
+
+        internal List<AirEvent> GameplayAirEvents() => gameplayPhaseState?.air;
 
         private ReadOnlySpan<CommandResult> StepGameplay(ReadOnlySpan<Command> batch,
             ReadOnlySpan<SurfacePatch> construction, out bool constructionAccepted)
@@ -102,10 +136,12 @@ namespace Sim.Core
             ulong nextTick = checked(Tick + 1);
             PrepareCommands(batch, ref gameplayCommands, ref gameplayResults);
             constructionAccepted = construction.IsEmpty || TryConstructTerrain(construction);
-            for (int i = 0; i < batch.Length; i++)
-                gameplayResults[i] = ApplyGameplayCommand(gameplayCommands[i]);
+            gameplayPhaseState.air.Clear();
             float dt = 1f / SimMath.TickRate;
             float now = nextTick / (float)SimMath.TickRate;
+            for (int i = 0; i < batch.Length; i++)
+                gameplayResults[i] = ApplyGameplayCommand(gameplayCommands[i], now);
+            gameplayOrders.ResolveAirWarheads();
             RunGameplayPhases(gameplayOrders, gameplayPhaseState, dt, now,
                 checked((long)nextTick * (1000000 / SimMath.TickRate)));
             indirectWeapons?.Step(gameplayPhaseState.nowUs / 1000L);
@@ -114,28 +150,55 @@ namespace Sim.Core
         }
 
         // Gameplay commands address scenario unit IDs directly.
-        private CommandResult ApplyGameplayCommand(Command command)
+        private CommandResult ApplyGameplayCommand(Command command, float now)
         {
             if (command.Player == byte.MaxValue ||
-                (command.Kind != CommandKind.GameplayOrder && command.Kind != CommandKind.Unload))
+                (command.Kind != CommandKind.GameplayOrder && command.Kind != CommandKind.Unload &&
+                 command.Kind != CommandKind.SetAmmoPolicy && command.Kind != CommandKind.SetAirPreference))
                 return CommandResult.Invalid;
             int id = unchecked((int)command.Unit);
             if (!gameplayOrders.IsAlive(id)) return CommandResult.UnknownUnit;
             if (!gameplayOrders.IsOnSide(id, command.Player)) return CommandResult.WrongPlayer;
             if (gameplayOrders.IsRiding(id)) return CommandResult.Invalid;
+            if (command.Kind == CommandKind.SetAirPreference)
+            {
+                if ((uint)command.X > (uint)PreferredHeight.AsHighAsPossible || !gameplayOrders.IsAir(id))
+                    return CommandResult.Invalid;
+                gameplayOrders.prefHeight[id] = (PreferredHeight)command.X;
+                return CommandResult.Accepted;
+            }
+            if (command.Kind == CommandKind.SetAmmoPolicy)
+            {
+                if ((uint)command.X > 1 || !HasLimitedAmmo(id))
+                    return CommandResult.Invalid;
+                gameplayOrders.saveAmmo[id] = command.X == 1;
+                return CommandResult.Accepted;
+            }
             if (command.Kind == CommandKind.Unload)
                 return gameplayOrderState.UnloadPassengers(id, gameplayTracker, gameplayOrders.IsAlive,
                     gameplayOrders.RadiusOf, gameplayOrders.PlaceRider)
                     ? CommandResult.Accepted : CommandResult.Invalid;
 
-            if (command.Type > (ushort)UnitOrder.Board || (uint)command.Z > 1)
+            if (command.Type > (ushort)UnitOrder.Delete || (uint)command.Z > 1)
                 return CommandResult.Invalid;
             var order = (UnitOrder)command.Type;
             bool append = command.Z == 1;
+            if (order == UnitOrder.Delete)
+            {
+                if (append)
+                    return CommandResult.Invalid;
+                gameplayOrders.Delete(id, now);
+                gameplayRayCount = -1;
+                return CommandResult.Accepted;
+            }
             if (append && (order == UnitOrder.Idle || order == UnitOrder.Hide || order == UnitOrder.HoldFire))
                 return CommandResult.Invalid;
             float x = command.X / 100f;
             float z = command.Y / 100f;
+            if (gameplayOrders.IsLandingFinal(id) && !append)
+                return CommandResult.Invalid;
+            if (order == UnitOrder.Land && !gameplayOrders.CanLand(id))
+                return CommandResult.Invalid;
             switch (order)
             {
                 case UnitOrder.Idle:
@@ -145,13 +208,19 @@ namespace Sim.Core
                     gameplayOrderState.SetHide(id, gameplayTracker);
                     break;
                 case UnitOrder.HoldFire:
-                    gameplayOrderState.SetOrder(id, UnitOrder.HoldFire);
+                    if (gameplayOrders.IsAir(id))
+                        gameplayOrders.SetAirHold(id);
+                    else
+                        gameplayOrderState.SetOrder(id, UnitOrder.HoldFire);
                     break;
                 case UnitOrder.Move:
                 case UnitOrder.PriorityMove:
                 case UnitOrder.AttackMove:
+                case UnitOrder.Land:
                     if (append) gameplayOrderState.QueuePointOrder(id, order, x, z);
                     else gameplayOrderState.SetPointOrder(id, order, x, z);
+                    if (order == UnitOrder.Land && gameplayOrderState.Active[id].order == UnitOrder.Land && !append)
+                        gameplayOrders.ResetLandingApproach(id);
                     break;
                 case UnitOrder.AttackGround:
                     if (append) gameplayOrderState.QueueAttackGround(id, x, z);
@@ -194,6 +263,15 @@ namespace OCP
         int QueuedCount(int id);
         int CopyQueue(int id, OrderState[] buffer);
         bool TryGetTrackedUnit(int id, out TrackedUnit unit);
+        bool IsAir(int id);
+        bool IsLanded(int id);
+        bool CanLand(int id);
+        float AirSpeed(int id);
+        float AltitudeAGL(int id);
+        int AirBand(int id);
+        float AirPitch(int id);
+        float AirRoll(int id);
+        PreferredHeight AirPreference(int id);
         float VisualMountYaw(int id, int slot, float yaw);
         float VisualMountPitch(int id, int slot);
         int QuickestKill(int id, float x, float z, int slot, float now);

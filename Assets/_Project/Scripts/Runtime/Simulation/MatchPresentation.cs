@@ -11,7 +11,8 @@ namespace OCP
         readonly GameObject[] views;
         readonly GameObject[] cellMarkers;
         readonly Unit[] units;
-        readonly Transform[] prototypeMounts;
+        readonly Transform[] prototypeMounts, browningGuns;
+        readonly float[] recoilUntil;
         readonly UnitLocomotionView[] locomotionViews;
         readonly List<int> spawnedIds = new List<int>();
         readonly Dictionary<int, Color> tracerTints = new Dictionary<int, Color>();
@@ -23,6 +24,10 @@ namespace OCP
         float[] tracerAge;
         float[] tracerBaseWidth;
         int tracerNext;
+        readonly List<GameObject> airBursts = new List<GameObject>();
+        static Material airBurstMaterial;
+        static Material airDustMaterial;
+        static Texture2D airDustTexture;
 
         internal Unit[] Units => units;
         internal IndirectBattery Battery { get; private set; }
@@ -37,6 +42,8 @@ namespace OCP
             cellMarkers = new GameObject[capacity];
             units = new Unit[capacity];
             prototypeMounts = new Transform[capacity];
+            browningGuns = new Transform[capacity];
+            recoilUntil = new float[capacity];
             locomotionViews = new UnitLocomotionView[capacity];
             prevX = new float[capacity];
             prevZ = new float[capacity];
@@ -51,6 +58,8 @@ namespace OCP
             var position = new Vector3(x, Sim.BaseY(id), z);
             var go = UnitFactory.Spawn(def, position, def.name + "_" + id, side == scene.playerSide,
                 out prototypeMounts[id]);
+            if (prototypeMounts[id] != null)
+                browningGuns[id] = prototypeMounts[id].Find("Browning Pulsar/Gun");
             var unit = go.GetComponent<Unit>();
             unit.BindSimulation(world, id);
             TeamMarker.Attach(go.transform, def, side == scene.playerSide);
@@ -68,6 +77,12 @@ namespace OCP
         internal void ConsumeTick(float clock)
         {
             Battery?.Tick(clock);
+            SpawnAssistPlumes();
+            SpawnAirBursts();
+            var shots = Sim.FiredShots;
+            for (int i = 0; i < shots.Count; i++)
+                if (shots[i].weaponSlot == 0)
+                    recoilUntil[shots[i].shooterId] = Time.time + 0.42f;
             SpawnFiredTracers();
         }
 
@@ -88,6 +103,9 @@ namespace OCP
                 if (tracer != null) Object.Destroy(tracer);
             foreach (var material in tracerMaterials)
                 if (material != null) Object.Destroy(material);
+            foreach (var burst in airBursts)
+                if (burst != null) Object.Destroy(burst);
+            airBursts.Clear();
         }
 
         internal void CapturePrevPositions()
@@ -155,6 +173,7 @@ namespace OCP
                     Object.Destroy(view);
                     views[id] = null;
                     prototypeMounts[id] = null;
+                    browningGuns[id] = null;
                     locomotionViews[id] = null;
                     units[id] = null;
                     hasPrev[id] = false;
@@ -194,12 +213,153 @@ namespace OCP
                     cellMarkers[id].transform.position = new Vector3(
                         Mathf.Floor(ix) + 0.5f, iy + 0.08f, Mathf.Floor(iz) + 0.5f);
                 var kneeling = Sim.IsKneeling(id);
-                view.transform.rotation = Quaternion.Euler(0f, iyaw * Mathf.Rad2Deg, 0f);
+                var rotation = Quaternion.Euler(0f, iyaw * Mathf.Rad2Deg, 0f);
+                if (Sim.IsAir(id))
+                    rotation = Quaternion.Euler(-Sim.AirPitch(id) * Mathf.Rad2Deg,
+                        iyaw * Mathf.Rad2Deg, Sim.AirRoll(id) * Mathf.Rad2Deg);
+                view.transform.rotation = rotation;
                 if (prototypeMounts[id] != null)
                     SyncPrototypeMount(id, iyaw);
                 if (locomotionViews[id] != null)
                     locomotionViews[id].SetKneeling(kneeling);
             }
+        }
+
+        // Takeoff ignition emits a 2 s plume along the rocket nozzle.
+        void SpawnAssistPlumes()
+        {
+            var airs = world.AirEvents;
+            for (int i = 0; i < airs.Count; i++)
+            {
+                var e = airs[i];
+                if (e.kind != AirEventKind.TakeoffAssist)
+                    continue;
+                if (e.unitId < 0 || e.unitId >= units.Length)
+                    continue;
+                var unit = units[e.unitId];
+                var view = views[e.unitId];
+                if (unit == null || unit.def == null || view == null)
+                    continue;
+                var def = unit.def;
+                float nozzleBack = -def.lengthM * 0.3f - Mathf.Max(0f, def.prototypeBarrelLengthM);
+                var rotation = Quaternion.Euler(-e.pitch * Mathf.Rad2Deg, e.yaw * Mathf.Rad2Deg, e.roll * Mathf.Rad2Deg);
+                var nozzle = new Vector3(e.x, e.y, e.z) + rotation * new Vector3(0f, def.heightM * 0.55f, nozzleBack);
+                var backward = rotation * Vector3.back;
+                var plume = new GameObject("Takeoff assist plume " + e.unitId);
+                plume.AddComponent<MeshFilter>();
+                plume.AddComponent<MeshRenderer>().sharedMaterial = AssistPlumeMaterial();
+                plume.AddComponent<RocketPlumeView>().Initialize(
+                    nozzle, backward, (uint)e.unitId, Mathf.Max(0f, def.prototypeBarrelLengthM), e.y);
+            }
+        }
+
+        static Material assistPlumeMaterial;
+
+        static Material AssistPlumeMaterial()
+        {
+            if (assistPlumeMaterial == null)
+            {
+                var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Standard")
+                    ?? Shader.Find("Universal Render Pipeline/Lit");
+                assistPlumeMaterial = new Material(shader);
+            }
+            return assistPlumeMaterial;
+        }
+
+        // Consume the death pose before SyncViews removes the unit's view.
+        // Warhead detonations reuse the ground-burst flash and dirt plume.
+        void SpawnAirBursts()
+        {
+            var airs = world.AirEvents;
+            if (airs.Count == 0)
+                return;
+            for (int i = 0; i < airs.Count; i++)
+            {
+                var e = airs[i];
+                if (e.kind == AirEventKind.Destroyed || e.kind == AirEventKind.Crashed)
+                {
+                    SpawnAircraftBreakup(e);
+                    continue;
+                }
+                if (e.kind != AirEventKind.Detonated)
+                    continue;
+                float radius = 6f;
+                if (e.unitId >= 0 && e.unitId < units.Length && units[e.unitId] != null &&
+                    units[e.unitId].def != null && units[e.unitId].def.airWarhead != null)
+                    radius = Mathf.Max(1f, units[e.unitId].def.airWarhead.casualtyRadiusM);
+                var position = new Vector3(e.x, e.y, e.z);
+                var flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Object.Destroy(flash.GetComponent<Collider>());
+                flash.name = "Air burst " + e.unitId;
+                flash.GetComponent<Renderer>().sharedMaterial = AirBurstMaterial();
+                flash.transform.SetPositionAndRotation(position, Quaternion.identity);
+                flash.transform.localScale = Vector3.one;
+                flash.AddComponent<IndirectBurstView>().radius = radius;
+                airBursts.RemoveAll(existing => existing == null);
+                airBursts.Add(flash);
+                float ground = position.y;
+                if (scene.Terrain != null)
+                {
+                    int gx = Mathf.FloorToInt(position.x), gz = Mathf.FloorToInt(position.z);
+                    if (gx >= 0 && gz >= 0 && gx < scene.Terrain.Width && gz < scene.Terrain.Height)
+                        ground = scene.Terrain.Read(gx, gz).Elevation;
+                }
+                if (position.y - ground <= radius + 2f)
+                {
+                    var plume = new GameObject("Air burst dirt plume " + e.unitId);
+                    plume.transform.position = new Vector3(position.x, ground + 0.15f, position.z);
+                    plume.AddComponent<MeshFilter>();
+                    plume.AddComponent<MeshRenderer>().sharedMaterial = AirDustMaterial();
+                    plume.AddComponent<DirtPlumeView>().Initialize(radius,
+                        (ulong)(e.unitId + 1) * 7919u + (ulong)world.Tick);
+                    airBursts.Add(plume);
+                }
+            }
+        }
+
+        void SpawnAircraftBreakup(AirEvent death)
+        {
+            var unit = units[death.unitId];
+            if (unit == null || unit.def == null)
+                return;
+            var hull = views[death.unitId].GetComponentInChildren<MeshRenderer>();
+            var breakup = new GameObject("Aircraft breakup " + death.unitId);
+            breakup.AddComponent<IndirectBurstView>().InitializeAircraftBreakup(death, unit.def,
+                hull != null ? hull.sharedMaterial : null, AirBurstMaterial(), scene.Terrain);
+            airBursts.RemoveAll(existing => existing == null);
+            airBursts.Add(breakup);
+        }
+
+        static Material AirBurstMaterial()
+        {
+            if (airBurstMaterial == null)
+            {
+                var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Standard")
+                    ?? Shader.Find("Universal Render Pipeline/Lit");
+                airBurstMaterial = new Material(shader) { color = new Color(1f, 0.45f, 0.1f) };
+            }
+            return airBurstMaterial;
+        }
+
+        static Material AirDustMaterial()
+        {
+            if (airDustMaterial == null)
+            {
+                const int size = 32;
+                airDustTexture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                var pixels = new Color32[size * size];
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    var offset = new Vector2((x + 0.5f) / size - 0.5f, (y + 0.5f) / size - 0.5f);
+                    float alpha = Mathf.Clamp01(1f - 2f * offset.magnitude);
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)(255f * alpha * alpha));
+                }
+                airDustTexture.SetPixels32(pixels);
+                airDustTexture.Apply(false, true);
+                airDustMaterial = new Material(AirBurstMaterial().shader) { mainTexture = airDustTexture };
+            }
+            return airDustMaterial;
         }
 
         void SpawnFiredTracers()
@@ -298,9 +458,20 @@ namespace OCP
                 }
             }
             Transform mount = prototypeMounts[id];
-            mount.rotation = Quaternion.Euler(0f, yaw * Mathf.Rad2Deg, 0f);
+            float pitch = units[id].def.prototypeVehicleShape == PrototypeVehicleShape.Mech
+                ? -Sim.VisualMountPitch(id, 0) * Mathf.Rad2Deg : 0f;
+            mount.rotation = Quaternion.Euler(pitch, yaw * Mathf.Rad2Deg, 0f);
+            if (browningGuns[id] != null)
+                UnitFactory.PoseBrowning(browningGuns[id], Sim.VisualMountYaw(id, 1, hullYaw) * Mathf.Rad2Deg,
+                    Sim.VisualMountPitch(id, 1) * Mathf.Rad2Deg);
             if (units[id].def.prototypeVehicleShape == PrototypeVehicleShape.Tank && mount.childCount != 0)
-                mount.GetChild(0).localRotation = Quaternion.Euler(-Sim.VisualMountPitch(id, 0) * Mathf.Rad2Deg, 0f, 0f);
+            {
+                var barrel = mount.GetChild(0);
+                barrel.localRotation = Quaternion.Euler(-Sim.VisualMountPitch(id, 0) * Mathf.Rad2Deg, 0f, 0f);
+                float remaining = Mathf.Clamp01((recoilUntil[id] - Time.time) / 0.42f);
+                var rest = PrototypeVehicleGeometry.For(units[id].def).barrelOffset;
+                barrel.localPosition = rest - barrel.localRotation * Vector3.forward * (0.38f * remaining * remaining);
+            }
         }
 
         // Return the first contact within playable terrain.

@@ -7,7 +7,8 @@ namespace Sim.Protocol
         Spawn, SetVelocity, Remove, GroupMove, DirectMove, QueueDirectMove, Stop, HoldFire, Chase, QueueChase,
         // GameplayOrder uses a scenario unit ID, order type, and queue bit in Z.
         // X/Y are centimeters for point orders. X is a scenario ID for Chase and Board.
-        GameplayOrder, Unload
+        // SetAirPreference carries a PreferredHeight index in X.
+        GameplayOrder, Unload, SetAmmoPolicy, SetAirPreference
     }
     public enum CommandResult : byte { Accepted, Invalid, UnknownUnit, WrongPlayer, Capacity }
 

@@ -20,17 +20,38 @@ namespace OCP
         const int Tx = 10000 - SheetX0; // town x (5000, centered)
         const int Tz = 10000 - SheetZ0; // town z (4100, 900m north of center)
 
-        // The Crucible: 10km x 10km close-quarters bowl. Rim rises to ~35m with
-        // thick vegetation and rough footing on the steep band; the middle is
-        // flat and clear. No roads, no water, nothing impassable: the pain
-        // comes from the bowl (short sight lines uphill, exposure downhill),
-        // not from the ground itself.
+        // The Crucible: 10km x 10km close-quarters bowl. A circular rim at 150m
+        // starts declining 100m in from each wall midpoint and falls over 500m
+        // into a flat 0m bowl. Each corner holds a rounded 2000m square cutout
+        // at 0m, set 100m off the edges and reaching into the flat, with an
+        // abrupt cliff where it meets high ground, ringed there by a 2m
+        // impassable lip 2m below the high ground so units can see and shoot
+        // over it but cannot path down. Smooth hills (to 20m) and gullies (to
+        // 5m deep) scatter across the flat bowl only. Base ground
+        // is Even, clear, soft, dry; deterministic light/thick vegetation
+        // patches scatter first, then rough patches that may overlap veg. No
+        // roads, no water: the pain comes from the bowl (short sight lines
+        // uphill, exposure downhill), not from the ground itself.
         public static MapData CreateCrucible()
         {
             var map = new MapData(CrucibleSize, CrucibleSize);
             PaintCrucible(map);
             return map;
         }
+
+        public static Sim.Core.Simulation BuildAuthored(AuthoredMap document, uint seed, int capacity, out MapData paint)
+        {
+            MapData baseline = document.Preset == "Crucible" ? CreateCrucible() :
+                document.Preset == "Gettysburg" ? CreateGettysburg() : null;
+            return document.Build(seed, out paint, baseline, capacity);
+        }
+
+        // Rim profile: circular rim at 150m starting 100m in from each wall
+        // midpoint (r=4900m), smootherstep decline over 500m, flat 0m bowl
+        // inside r=4400m. r is meters from the map center.
+        const float CrucibleRimRadius = CrucibleSize * 0.5f - 100f;
+        const int CrucibleSlopeWidth = 500;
+        const short CrucibleRimHeight = 150;
 
         static void PaintCrucible(MapData map)
         {
@@ -42,28 +63,256 @@ namespace OCP
                     var dx = x + 0.5f - c;
                     var dz = z + 0.5f - c;
                     var r = (float)System.Math.Sqrt(dx * dx + dz * dz);
-                    var t = Clamp01((r - 3000f) / 2000f);
-                    var h = (short)System.Math.Round(35f * t * t * t * (t * (t * 6f - 15f) + 10f));
-                    if (r > 3000f)
+                    short h;
+                    if (r >= CrucibleRimRadius)
                     {
-                        // Deterministic +/-1m tooth so the rim is not a glass table.
+                        h = CrucibleRimHeight;
+                    }
+                    else if (r >= CrucibleRimRadius - CrucibleSlopeWidth)
+                    {
+                        var t = Clamp01((CrucibleRimRadius - r) / CrucibleSlopeWidth);
+                        var s = t * t * t * (t * (t * 6f - 15f) + 10f);
+                        h = (short)System.Math.Round(CrucibleRimHeight * (1f - s));
+                    }
+                    else
+                    {
+                        h = 0;
+                    }
+                    if (r >= CrucibleRimRadius - CrucibleSlopeWidth)
+                    {
+                        // Deterministic +/-1m tooth so the rim and slope are not a glass table.
                         uint n = (uint)(x * 374761393 + z * 668265263);
                         n = (n ^ (n >> 13)) * 1274126177u;
                         h = (short)System.Math.Max(0, h + (int)(n % 3u) - 1);
                     }
-                    var ground = TerrainType.Even;
-                    var veg = VegLevel.None;
-                    if (r >= 2800f && r < 3600f)
-                        veg = VegLevel.Light;
-                    else if (r >= 3600f)
+                    // Base: Even, clear, soft, dry everywhere. Patches below add cover and footing.
+                    map.SetCell(x, z, TerrainType.Even, h, true, false);
+                }
+            }
+            // Deterministic cover/footing patches (fixed seed, no per-run RNG).
+            // Vegetation first so rough patches may overlap it.
+            uint rng = 0x1A2B3C4Du;
+            ScatterVegPatches(map, ref rng, VegLevel.Light, 250, 40, 140);
+            ScatterVegPatches(map, ref rng, VegLevel.Thick, 170, 30, 110);
+            ScatterRoughPatches(map, ref rng, 220, 35, 130);
+            // Bowl relief: smooth hills and gullies confined to the flat so
+            // rim, slope, lips, cutouts, and the map center stay as painted.
+            // Cutouts are carved after, clearing any relief beneath them.
+            ScatterBumps(map, ref rng, 60, 80, 250, 5, 20);
+            ScatterBumps(map, ref rng, 80, 40, 150, -5, -2);
+            // Ridges: elongated hills (100-700m long) at random angles, under
+            // the same 20m cap and bowl confinement as the hills.
+            ScatterRidges(map, ref rng, 10, 100, 700, 40, 120, 5, 20);
+            // Corner cliff cutouts last so they clear patches beneath them.
+            CarveAllCutouts(map);
+        }
+
+        static void ScatterRidges(MapData map, ref uint rng, int count, int minLength, int maxLength, int minWidth, int maxWidth, int minPeak, int maxPeak)
+        {
+            var placed = 0;
+            for (var attempt = 0; attempt < count * 100 && placed < count; attempt++)
+            {
+                var cx = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var cz = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var length = minLength + (int)(NextCrucibleRandom(ref rng) % (uint)(maxLength - minLength + 1));
+                var width = minWidth + (int)(NextCrucibleRandom(ref rng) % (uint)(maxWidth - minWidth + 1));
+                var peak = minPeak + (int)(NextCrucibleRandom(ref rng) % (uint)(maxPeak - minPeak + 1));
+                var angle = System.Math.PI * (NextCrucibleRandom(ref rng) % 180u) / 180.0;
+                var halfLen = length / 2;
+                if (!BowlSpotFree(cx, cz, halfLen))
+                    continue;
+                ApplyRidge(map, cx, cz, halfLen, width / 2, peak, angle);
+                placed++;
+            }
+        }
+
+        // Elliptical cosine ridge along angle, fading to zero at the rim.
+        static void ApplyRidge(MapData map, int cx, int cz, int halfLen, int halfWid, int peak, double angle)
+        {
+            var cos = System.Math.Cos(angle);
+            var sin = System.Math.Sin(angle);
+            for (var z = cz - halfLen; z <= cz + halfLen; z++)
+            {
+                for (var x = cx - halfLen; x <= cx + halfLen; x++)
+                {
+                    var dx = x - cx;
+                    var dz = z - cz;
+                    var lx = (dx * cos + dz * sin) / halfLen;
+                    var lz = (-dx * sin + dz * cos) / halfWid;
+                    var q = lx * lx + lz * lz;
+                    if (q > 1.0)
+                        continue;
+                    var f = 0.5 * (1.0 + System.Math.Cos(System.Math.PI * System.Math.Sqrt(q)));
+                    map.AddHeight(x, z, (short)System.Math.Round(peak * f));
+                }
+            }
+        }
+
+        static void ScatterBumps(MapData map, ref uint rng, int count, int minRadius, int maxRadius, int minPeak, int maxPeak)
+        {
+            var placed = 0;
+            for (var attempt = 0; attempt < count * 100 && placed < count; attempt++)
+            {
+                var cx = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var cz = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var radius = minRadius + (int)(NextCrucibleRandom(ref rng) % (uint)(maxRadius - minRadius + 1));
+                var peak = minPeak + (int)(NextCrucibleRandom(ref rng) % (uint)(maxPeak - minPeak + 1));
+                if (!BowlSpotFree(cx, cz, radius))
+                    continue;
+                ApplyBump(map, cx, cz, radius, peak);
+                placed++;
+            }
+        }
+
+        // A relief patch must sit fully inside the flat bowl (rim, slope, and
+        // lips untouched), clear of the map center gate sample, and clear of
+        // every corner cutout square.
+        static bool BowlSpotFree(int cx, int cz, int radius)
+        {
+            const float c = CrucibleSize * 0.5f;
+            var dx = cx + 0.5f - c;
+            var dz = cz + 0.5f - c;
+            if ((float)System.Math.Sqrt(dx * dx + dz * dz) + radius >= 4400f)
+                return false;
+            var ox = cx - 5000;
+            var oz = cz - 5000;
+            if (ox * ox + oz * oz < (radius + 5) * (radius + 5))
+                return false;
+            int[] lo = { CrucibleCutoutMargin, CrucibleSize - CrucibleCutoutMargin - CrucibleCutout };
+            foreach (var x0 in lo)
+            {
+                foreach (var z0 in lo)
+                {
+                    var nx = cx < x0 ? x0 - cx : cx >= x0 + CrucibleCutout ? cx - (x0 + CrucibleCutout - 1) : 0;
+                    var nz = cz < z0 ? z0 - cz : cz >= z0 + CrucibleCutout ? cz - (z0 + CrucibleCutout - 1) : 0;
+                    if (nx * nx + nz * nz < (radius + 1) * (radius + 1))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        // Cosine bump (peak > 0) or dip (peak < 0), fading to zero at the edge.
+        static void ApplyBump(MapData map, int cx, int cz, int radius, int peak)
+        {
+            for (var z = cz - radius; z <= cz + radius; z++)
+            {
+                for (var x = cx - radius; x <= cx + radius; x++)
+                {
+                    var dx = x - cx;
+                    var dz = z - cz;
+                    var d2 = dx * dx + dz * dz;
+                    if (d2 > radius * radius)
+                        continue;
+                    var f = 0.5 * (1.0 + System.Math.Cos(System.Math.PI * System.Math.Sqrt(d2) / radius));
+                    map.AddHeight(x, z, (short)System.Math.Round(peak * f));
+                }
+            }
+        }
+
+        // Each cutout square sits 100m off the map edges so a rim strip stays
+        // behind it.
+        const int CrucibleCutoutMargin = 100;
+        static void CarveAllCutouts(MapData map)
+        {
+            CarveCornerCutout(map, CrucibleCutoutMargin, CrucibleCutoutMargin);
+            CarveCornerCutout(map, CrucibleSize - CrucibleCutoutMargin - CrucibleCutout, CrucibleCutoutMargin);
+            CarveCornerCutout(map, CrucibleCutoutMargin, CrucibleSize - CrucibleCutoutMargin - CrucibleCutout);
+            CarveCornerCutout(map, CrucibleSize - CrucibleCutoutMargin - CrucibleCutout,
+                CrucibleSize - CrucibleCutoutMargin - CrucibleCutout);
+        }
+
+        // Corner cutout: a rounded square at 0m reaching into the flat bowl so
+        // each corner opens to the flat. Low walls (neighboring ground at or
+        // below 40m) get a 12m graded ramp so units can walk between the slope
+        // and the cutout floor; higher walls get the abrupt cliff with a 2m
+        // impassable lip 2m below the high ground, which blocks movement but
+        // sits low enough to see and shoot over. Where the cutout meets the
+        // flat there is no lip. The 40m line is judgement: below it a short
+        // shoulder still reads as a climbable bank.
+        const int CrucibleCutout = 2000;
+        const int CrucibleCutoutRadius = 200;
+        const int CrucibleLipWidth = 2;
+        const int CrucibleRampWidth = 12;
+        const int CrucibleRampMax = 40;
+
+        static void CarveCornerCutout(MapData map, int x0, int z0)
+        {
+            const float half = CrucibleCutout * 0.5f;
+            var cx = x0 + half;
+            var cz = z0 + half;
+            var inner = half - CrucibleCutoutRadius;
+            for (var z = z0 - CrucibleRampWidth - 1; z < z0 + CrucibleCutout + CrucibleRampWidth + 1; z++)
+            {
+                for (var x = x0 - CrucibleRampWidth - 1; x < x0 + CrucibleCutout + CrucibleRampWidth + 1; x++)
+                {
+                    // Signed distance to the rounded square: negative inside.
+                    var qx = System.Math.Abs(x + 0.5f - cx) - inner;
+                    var qz = System.Math.Abs(z + 0.5f - cz) - inner;
+                    var ox = System.Math.Max(qx, 0f);
+                    var oz = System.Math.Max(qz, 0f);
+                    var d = (float)System.Math.Sqrt(ox * ox + oz * oz)
+                        + System.Math.Min(System.Math.Max(qx, qz), 0f)
+                        - CrucibleCutoutRadius;
+                    if (d <= 0f)
+                        map.SetCell(x, z, TerrainType.Even, 0, true, false);
+                    else if (d <= CrucibleRampWidth)
+                        PaintBoundary(map, x, z, d);
+                }
+            }
+        }
+
+        static void PaintBoundary(MapData map, int x, int z, float d)
+        {
+            if (!map.InBounds(x, z) || map.TerrainAt(x, z) == TerrainType.Impassable)
+                return;
+            var baseH = map.HeightAt(x, z);
+            if (baseH < 10)
+                return;
+            if (baseH <= CrucibleRampMax)
+                map.SetCell(x, z, TerrainType.Even, (short)System.Math.Round(baseH * d / CrucibleRampWidth), true, false);
+            else if (d <= CrucibleLipWidth)
+                map.SetCell(x, z, TerrainType.Impassable, (short)(baseH - 2));
+        }
+
+        static uint NextCrucibleRandom(ref uint state)
+        {
+            state = state * 1664525u + 1013904223u;
+            return state;
+        }
+
+        static void ScatterVegPatches(MapData map, ref uint rng, VegLevel veg, int count, int minRadius, int maxRadius)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var cx = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var cz = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var radius = minRadius + (int)(NextCrucibleRandom(ref rng) % (uint)(maxRadius - minRadius + 1));
+                map.OverlayCircle(cx, cz, radius, false, veg);
+            }
+        }
+
+        static void ScatterRoughPatches(MapData map, ref uint rng, int count, int minRadius, int maxRadius)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var cx = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var cz = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var radius = minRadius + (int)(NextCrucibleRandom(ref rng) % (uint)(maxRadius - minRadius + 1));
+                var r2 = radius * radius;
+                for (var z = cz - radius; z <= cz + radius; z++)
+                {
+                    for (var x = cx - radius; x <= cx + radius; x++)
                     {
-                        veg = VegLevel.Thick;
-                        if (r < 4700f && ((x * 31 + z * 17) & 7) < 5)
-                            ground = TerrainType.Rough;
+                        var dx = x - cx;
+                        var dz = z - cz;
+                        if (dx * dx + dz * dz > r2)
+                            continue;
+                        if (!map.InBounds(x, z))
+                            continue;
+                        // Keep whatever vegetation the veg pass painted here.
+                        map.SetOverlays(x, z, true, map.VegAt(x, z), map.HasTracks(x, z));
                     }
-                    map.SetCell(x, z, ground, h);
-                    if (veg != VegLevel.None)
-                        map.SetOverlays(x, z, ground == TerrainType.Rough, veg, false);
                 }
             }
         }
