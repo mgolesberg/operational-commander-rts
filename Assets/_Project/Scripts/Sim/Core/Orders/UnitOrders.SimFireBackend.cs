@@ -268,10 +268,8 @@ namespace Sim.Core
                 return (long)Math.Round((double)m * 1000000.0);
             }
 
-            internal void ResolveCombat(float now)
+            int PrepareDirectBodies(long nowUs)
             {
-                if (phase.shotCount == 0)
-                    return;
                 var count = 0;
                 for (var slot = 0; slot < tracker.Count; slot++)
                 {
@@ -294,7 +292,7 @@ namespace Sim.Core
                     b.topY = (EffTopUm(id) + 500L) / 1000L;
                     simBodies[s] = b;
                     simHeightsMm[s] = b.baseY;
-                    crestFlags[s] = combatMemory.IsCrested(id, phase.nowUs);
+                    crestFlags[s] = combatMemory.IsCrested(id, nowUs);
                     if (hasArmor[id])
                         SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(u)), out simFxQ[s], out simFzQ[s]);
                     else
@@ -302,11 +300,85 @@ namespace Sim.Core
                     simMinRedQ[s] = armorMinQ[id];
                     simMaxRedQ[s] = armorMaxQ[id];
                 }
-                var occ = shotOcclusion;
-                long ceilingBaseMm = nativeShotTerrain != null ? nativeShotTerrain.MaximumElevationCm * 10L
-                    : occ == null ? terrain.MaxElevation * 1000L : MmRound(Math.Max(terrain.MaxElevation, occ.MaximumElevationM));
-                long skyMm = ceilingBaseMm + 500000L;
-                bool useDatum = occ == null;
+                return count;
+            }
+
+            long DirectFireCeilingMm()
+            {
+                long terrainMm = nativeShotTerrain != null ? nativeShotTerrain.MaximumElevationCm * 10L
+                    : shotOcclusion == null ? terrain.MaxElevation * 1000L
+                    : MmRound(Math.Max(terrain.MaxElevation, shotOcclusion.MaximumElevationM));
+                return terrainMm + 500000L;
+            }
+
+            SimResolveHit TraceDirectShot(in GameplayShot fired, int count, long skyMm, bool useGrid,
+                ref SimShot shot)
+            {
+                if (nativeShotTerrain != null)
+                    shot.maxDistMm = nativeShotTerrain.ClipShotMm(shot,
+                        SimDirectResolve.ShotLimit(shot, skyMm, false), terrain.Width * 100, terrain.Height * 100);
+                else
+                {
+                    var legacy = fired.ToLegacyRay();
+                    if (terrain.RayTerrain(legacy.ox, legacy.oy, legacy.oz, legacy.dx, legacy.dy, legacy.dz,
+                        legacy.maxDistance, out float distance))
+                        shot.maxDistMm = MmRound(distance);
+                }
+                if (shot.excludeIndex >= 0)
+                    shot.excludeIndex = bodyByTrackerSlot[shot.excludeIndex];
+
+                bool useDatum = shotOcclusion == null;
+                SimResolveHit hit = useGrid
+                    ? SimDirectResolve.ResolveGrid(shot, simBodies, count, simHeightsMm,
+                        simGrid, skyMm, useDatum, ref simRng)
+                    : SimDirectResolve.ResolveBrute(shot, simBodies, count, simHeightsMm,
+                        skyMm, useDatum, ref simRng);
+
+                if (hit.BodyIndex >= 0 && shotOcclusion != null && nativeShotTerrain == null)
+                {
+                    // Check the terrain provider at the resolved body distance.
+                    float limitM = Math.Min(hit.DistanceMm, hit.LimitMm) / 1000f;
+                    float blocker = shotOcclusion.FirstBlocker(fired.ToLegacyRay(), limitM);
+                    if (!float.IsPositiveInfinity(blocker))
+                    {
+                        long blockerMm = MmRound(blocker);
+                        if (blockerMm <= hit.DistanceMm && blockerMm < hit.LimitMm)
+                        {
+                            hit.BodyIndex = -1;
+                            hit.DistanceMm = blockerMm;
+                        }
+                    }
+                }
+                return hit;
+            }
+
+            void ResolveDirectionalWarhead(SimShot shot, int maxDamageMhp, float now)
+            {
+                if (maxDamageMhp <= 0)
+                    return;
+                long nowUs = (long)Math.Round(now * 1000000d);
+                int count = PrepareDirectBodies(nowUs);
+                var fired = new GameplayShot
+                {
+                    Ray = shot,
+                    // Direct fire rolls up to 150% of base damage.
+                    Damage = (int)((2L * maxDamageMhp + 1) / 3)
+                };
+                var hit = TraceDirectShot(fired, count, DirectFireCeilingMm(), useGrid: false, ref shot);
+                if (hit.BodyIndex < 0)
+                    return;
+                int victim = slotIds[hit.BodyIndex];
+                int flank = SimFlankFor(victim, shot, simBodies[hit.BodyIndex], nowUs / 1000L);
+                int damage = ResolveShotDamage(fired, shot, hit, hit.BodyIndex, flank, ref simRng);
+                ApplyDirectDamage(victim, Math.Min(damage, maxDamageMhp), now);
+            }
+
+            internal void ResolveCombat(float now)
+            {
+                if (phase.shotCount == 0)
+                    return;
+                int count = PrepareDirectBodies(phase.nowUs);
+                long skyMm = DirectFireCeilingMm();
                 bool useGrid = (long)phase.shotCount * count > SimDirectResolve.BruteThreshold;
                 if (useGrid)
                     SimDirectResolve.BuildGrid(simBodies, count, ref simGrid);
@@ -315,39 +387,7 @@ namespace Sim.Core
                 {
                     var fired = phase.shots[i];
                     SimShot shot = fired.Ray;
-                    if (nativeShotTerrain != null)
-                        shot.maxDistMm = nativeShotTerrain.ClipShotMm(shot,
-                            SimDirectResolve.ShotLimit(shot, skyMm, false), terrain.Width * 100, terrain.Height * 100);
-                    else
-                    {
-                        var legacy = fired.ToLegacyRay();
-                        if (terrain.RayTerrain(legacy.ox, legacy.oy, legacy.oz, legacy.dx, legacy.dy, legacy.dz,
-                            legacy.maxDistance, out float distance))
-                            shot.maxDistMm = MmRound(distance);
-                    }
-                    if (shot.excludeIndex >= 0)
-                        shot.excludeIndex = bodyByTrackerSlot[shot.excludeIndex];
-                    SimResolveHit h = useGrid
-                        ? SimDirectResolve.ResolveGrid(shot, simBodies, count, simHeightsMm,
-                            simGrid, skyMm, useDatum, ref simRng)
-                        : SimDirectResolve.ResolveBrute(shot, simBodies, count, simHeightsMm,
-                            skyMm, useDatum, ref simRng);
-                    if (h.BodyIndex >= 0 && occ != null && nativeShotTerrain == null)
-                    {
-                        // Check the terrain provider at the resolved body distance.
-                        float bdF = h.DistanceMm / 1000f;
-                        float limF = h.LimitMm / 1000f;
-                        float blk = occ.FirstBlocker(fired.ToLegacyRay(), Math.Min(bdF, limF));
-                        if (!float.IsPositiveInfinity(blk))
-                        {
-                            long blkMm = MmRound(blk);
-                            if (blkMm <= h.DistanceMm && blkMm < h.LimitMm)
-                            {
-                                h.BodyIndex = -1;
-                                h.DistanceMm = blkMm;
-                            }
-                        }
-                    }
+                    var h = TraceDirectShot(fired, count, skyMm, useGrid, ref shot);
                     if (h.BodyIndex >= 0)
                     {
                         var victim = slotIds[h.BodyIndex];

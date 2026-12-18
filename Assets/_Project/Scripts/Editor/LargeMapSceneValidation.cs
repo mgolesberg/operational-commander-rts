@@ -66,7 +66,7 @@ namespace OCP.Editor
         public static void ValidateScene(string path)
         {
             var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
-            driver = Object.FindFirstObjectByType<ScenarioBootstrap>();
+            driver = Object.FindAnyObjectByType<ScenarioBootstrap>();
             if (!scene.IsValid() || driver == null)
             {
                 Debug.LogError("LARGE-MAP-VALIDATION: FAIL load " + path);
@@ -105,10 +105,10 @@ namespace OCP.Editor
         {
             startPositions.Clear();
             orderedIds.Clear();
-            driver = Object.FindFirstObjectByType<ScenarioBootstrap>();
+            driver = Object.FindAnyObjectByType<ScenarioBootstrap>();
             driver.simSpeed = 10f;
             enteredAt = EditorApplication.timeSinceStartup;
-            var units = Object.FindObjectsOfType<Unit>();
+            var units = Object.FindObjectsByType<Unit>();
             Debug.Log("LARGE-MAP-VALIDATION: units found=" + units.Length);
             if (driver.scenario == ScenarioBootstrap.DemoScenario.TrenchRat)
             {
@@ -251,7 +251,7 @@ namespace OCP.Editor
 
         static Unit FindUnit(int id)
         {
-            foreach (var unit in Object.FindObjectsOfType<Unit>())
+            foreach (var unit in Object.FindObjectsByType<Unit>())
             {
                 if (unit != null && unit.unitId == id)
                     return unit;

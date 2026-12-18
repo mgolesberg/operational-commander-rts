@@ -49,6 +49,8 @@ namespace Sim.Core
             readonly int[] warheadFrag;
             readonly int[] warheadLethalCm;
             readonly int[] warheadCasualtyCm;
+            readonly int[] warheadForwardReachCm;
+            readonly int[] warheadMaxDirectMhp;
             readonly int[] hardpoints;
             readonly float[] minSpeedMS;
             readonly float[] taxiMS;
@@ -167,6 +169,8 @@ namespace Sim.Core
                 warheadFrag[id] = Math.Max(0, a.warheadFragMhp);
                 warheadLethalCm[id] = Math.Max(0, a.warheadLethalCm);
                 warheadCasualtyCm[id] = Math.Max(0, a.warheadCasualtyCm);
+                warheadForwardReachCm[id] = Math.Max(0, a.warheadForwardReachCm);
+                warheadMaxDirectMhp[id] = Math.Max(0, a.warheadMaxDirectMhp);
                 hardpoints[id] = Math.Max(0, a.hardpoints);
                 minSpeedMS[id] = air && a.airClass == AirMovementClass.ForwardOnly ? Math.Max(0f, a.minSpeedMS) : 0f;
                 taxiMS[id] = air && a.taxiSpeedMS > 0f ? a.taxiSpeedMS : DefaultTaxiMS;
@@ -1292,7 +1296,7 @@ namespace Sim.Core
                 }
             }
 
-            readonly System.Collections.Generic.Queue<(int Id, PointCm Source, float Time)> airWarheads = new();
+            readonly System.Collections.Generic.Queue<(int Id, PointCm Source, SimShot Ray, float Time)> airWarheads = new();
             bool resolvingAirWarheads;
 
             void QueueAirWarhead(int id, TrackedUnit u, float now)
@@ -1300,9 +1304,31 @@ namespace Sim.Core
                 // Remove the munition from blast geometry before processing any queued bursts.
                 vaporize[id] = true;
                 EmitAirEvent(id, AirEventKind.Detonated, u);
-                if (warheadCasualtyCm[id] > 0)
-                    airWarheads.Enqueue((id, new PointCm((int)Math.Round(u.x * 100d), (int)Math.Round(u.z * 100d),
-                        (int)Math.Round((BaseY(id) + TopHeightM(id) * 0.5f) * 100d)), now));
+                if (warheadForwardReachCm[id] <= 0 && warheadCasualtyCm[id] <= 0)
+                    return;
+                var source = new PointCm((int)Math.Round(u.x * 100d), (int)Math.Round(u.z * 100d),
+                    (int)Math.Round((BaseY(id) + TopHeightM(id) * 0.5f) * 100d));
+                var ray = warheadForwardReachCm[id] > 0 ? MakeWarheadRay(u, source) : default;
+                airWarheads.Enqueue((id, source, ray, now));
+            }
+
+            SimShot MakeWarheadRay(TrackedUnit unit, PointCm center)
+            {
+                int id = unit.id;
+                SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(unit)), out long yawSin, out long yawCos);
+                SimDirectAim.SinCosFull(Angle(pitchRad[id]), out long pitchSin, out long pitchCos);
+                long dx = yawSin * pitchCos / SimFixed.OneQ30;
+                long dz = yawCos * pitchCos / SimFixed.OneQ30;
+                long noseMm = hitboxHalfLengthMm[id];
+                return new SimShot
+                {
+                    ox = center.X * 10L + dx * noseMm / SimFixed.OneQ30,
+                    oy = center.Z * 10L + pitchSin * noseMm / SimFixed.OneQ30,
+                    oz = center.Y * 10L + dz * noseMm / SimFixed.OneQ30,
+                    dx = dx, dy = pitchSin, dz = dz,
+                    maxDistMm = warheadForwardReachCm[id] * 10L,
+                    excludeIndex = -1
+                };
             }
 
             internal void ResolveAirWarheads()
@@ -1312,14 +1338,19 @@ namespace Sim.Core
                 resolvingAirWarheads = true;
                 try
                 {
-                    var scene = new ExplosionScene(airWorld, terrain);
-                    // A blast can kill more armed aircraft. Finish applying the current blast
-                    // and then drain the new warheads in the same deterministic order.
+                    ExplosionScene scene = null;
+                    // Finish each payload before resolving the warheads of any units it kills.
                     while (airWarheads.TryDequeue(out var warhead))
                     {
                         int id = warhead.Id;
+                        if (warhead.Ray.maxDistMm > 0)
+                        {
+                            ResolveDirectionalWarhead(warhead.Ray, warheadMaxDirectMhp[id], warhead.Time);
+                            continue;
+                        }
                         var eq = new ExplosionEquations(warheadLethalCm[id], warheadCasualtyCm[id],
                             warheadBlast[id], warheadFrag[id]);
+                        scene ??= new ExplosionScene(airWorld, terrain);
                         scene.Resolve(warhead.Source, eq, (uint)(airWorld.Tick + 1), warhead.Time);
                     }
                 }

@@ -17,7 +17,7 @@ namespace OCP
 
         void Update()
         {
-            if (Input.GetKeyDown(toggleKey))
+            if (RtsInput.KeyDown(toggleKey))
                 isOpen = !isOpen;
         }
 

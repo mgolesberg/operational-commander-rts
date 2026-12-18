@@ -168,6 +168,8 @@ namespace OCP
         public int warheadFragMhp;
         public int warheadLethalCm;
         public int warheadCasualtyCm;
+        public int warheadForwardReachCm;
+        public int warheadMaxDirectMhp;
         public EngageMode engageMode;
         public bool takeoffAssist;
         // Placeholder hardpoints and gravity-bomb handling (F-037): stored

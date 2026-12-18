@@ -20,7 +20,7 @@ namespace Sim.Tests
             TerrainRayChecks.Run();
             GroupRouteChecks.Run();
             LiveTerrainCombatChecks.Run();
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || UNITY_ENABLE_CHECKS
             UnityChecks.Run();
             string terrainCsv = UnityEngine.Resources.Load<UnityEngine.TextAsset>("TerrainSpeed").text;
             TerrainContentChecks.Run(terrainCsv);

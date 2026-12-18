@@ -31,22 +31,22 @@ namespace OCP
 
         void LateUpdate()
         {
-            if (Input.GetMouseButton(1))
+            if (RtsInput.MouseHeld(1))
             {
-                yaw += Input.GetAxis("Mouse X") * mouseSensitivity;
-                pitch -= Input.GetAxis("Mouse Y") * mouseSensitivity;
+                yaw += RtsInput.MouseDelta.x * mouseSensitivity;
+                pitch -= RtsInput.MouseDelta.y * mouseSensitivity;
                 pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
             }
-            var scroll = Input.GetAxis("Mouse ScrollWheel");
+            var scroll = RtsInput.MouseScroll;
             if (scroll != 0f)
                 distance = Mathf.Clamp(distance * (1f - scroll * zoomSpeed), minDistance, maxDistance);
-            if (Input.GetMouseButton(2))
+            if (RtsInput.MouseHeld(2))
             {
                 var yawOnly = Quaternion.Euler(0f, yaw, 0f);
                 var right = yawOnly * Vector3.right;
                 var step = panSpeed * distance * 0.01f;
-                target -= right * Input.GetAxis("Mouse X") * step;
-                target += Vector3.up * Input.GetAxis("Mouse Y") * step;
+                target -= right * RtsInput.MouseDelta.x * step;
+                target += Vector3.up * RtsInput.MouseDelta.y * step;
             }
             var rotation = Quaternion.Euler(pitch, yaw, 0f);
             transform.position = target + rotation * new Vector3(0f, 0f, -distance);

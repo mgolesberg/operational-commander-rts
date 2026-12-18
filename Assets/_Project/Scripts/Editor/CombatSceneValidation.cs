@@ -33,7 +33,7 @@ namespace OCP.Editor
         {
             if (state != PlayModeStateChange.EnteredPlayMode || !SessionState.GetBool(Key, false)) return;
             SessionState.EraseBool(Key);
-            driver = Object.FindFirstObjectByType<ScenarioBootstrap>();
+            driver = Object.FindAnyObjectByType<ScenarioBootstrap>();
             driver.simSpeed = 0;
             start = EditorApplication.timeSinceStartup;
             EditorApplication.update += StartCheck;
@@ -43,7 +43,7 @@ namespace OCP.Editor
         {
             if (EditorApplication.timeSinceStartup - start > 60) Finish(false, "timeout");
             if (done || driver.Match == null || driver.simSpeed > 0) return;
-            var units = Object.FindObjectsByType<Unit>(FindObjectsSortMode.None);
+            var units = Object.FindObjectsByType<Unit>();
             bool range = driver.scenario == ScenarioBootstrap.DemoScenario.GroundburstTest;
             if (units.Length != (range ? 64 : AmbushCount + 1)) { Finish(false, "spawn count " + units.Length); return; }
             if (!range)
@@ -70,7 +70,7 @@ namespace OCP.Editor
             if (count > impacts)
             {
                 if (count != impacts + 1 || Mathf.Abs(time - (4 + impacts * 7)) > .01f ||
-                    Object.FindFirstObjectByType<IndirectBurstView>() == null)
+                    Object.FindAnyObjectByType<IndirectBurstView>() == null)
                 { Finish(false, "impact timing or presentation"); return; }
                 impacts++;
             }

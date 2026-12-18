@@ -94,7 +94,7 @@ namespace OCP
 
         internal void SelectFromClick()
         {
-            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+            if (RtsInput.EitherHeld(KeyCode.LeftShift, KeyCode.RightShift))
                 selected = !selected;
             else if (UnitSelection.IsDoubleClick(this, Time.time))
                 UnitSelection.SelectLike(this);

@@ -87,43 +87,43 @@ namespace OCP
                 return;
             if (ConfirmingDelete)
             {
-                if (Input.GetKeyDown(KeyCode.Escape))
+                if (RtsInput.KeyDown(KeyCode.Escape))
                     CancelDelete();
                 return;
             }
-            if (Input.GetKeyDown(deleteKey))
+            if (RtsInput.KeyDown(deleteKey))
             {
                 Activate(Command.Delete);
                 return;
             }
-            if (Input.GetKeyDown(attackMoveKey))
+            if (RtsInput.KeyDown(attackMoveKey))
                 Activate(Command.AttackMove);
-            else if (Input.GetKeyDown(moveOrderKey))
+            else if (RtsInput.KeyDown(moveOrderKey))
                 Activate(Command.PriorityMove);
-            else if (Input.GetKeyDown(attackGroundKey))
+            else if (RtsInput.KeyDown(attackGroundKey))
                 Activate(Command.AttackGround);
-            else if (Input.GetKeyDown(KeyCode.Escape))
+            else if (RtsInput.KeyDown(KeyCode.Escape))
             {
                 pending = PendingOrder.None;
                 holdFireTapAt = float.NegativeInfinity;
             }
-            if (Input.GetKeyDown(KeyCode.Quote))
+            if (RtsInput.KeyDown(KeyCode.Quote))
                 JumpToSelection();
-            if (Input.GetKeyDown(unloadKey))
+            if (RtsInput.KeyDown(unloadKey))
                 Activate(Command.Unload);
-            if (Input.GetKeyDown(flightHeightKey))
+            if (RtsInput.KeyDown(flightHeightKey))
                 Activate(Command.FlightHeight);
-            if (Input.GetKeyDown(stopKey))
+            if (RtsInput.KeyDown(stopKey))
                 Activate(Command.Stop);
-            if (Input.GetKeyDown(holdFireKey))
+            if (RtsInput.KeyDown(holdFireKey))
                 Activate(Command.HoldFire);
             CompleteHoldFireTap(Time.unscaledTime);
-            if (Input.GetMouseButtonDown(0))
+            if (RtsInput.MouseDown(0))
             {
                 leftArmed = !CommandHud.PointerOver;
-                leftDownPos = Input.mousePosition;
+                leftDownPos = RtsInput.MousePosition;
             }
-            if (Input.GetMouseButtonUp(0) && leftArmed)
+            if (RtsInput.MouseUp(0) && leftArmed)
             {
                 leftArmed = false;
                 if (!CommandHud.PointerOver)
@@ -147,12 +147,12 @@ namespace OCP
                     }
                 }
             }
-            if (Input.GetMouseButtonDown(1))
+            if (RtsInput.MouseDown(1))
             {
                 rightArmed = !CommandHud.PointerOver;
-                rightDownPos = Input.mousePosition;
+                rightDownPos = RtsInput.MousePosition;
             }
-            if (Input.GetMouseButtonUp(1) && rightArmed)
+            if (RtsInput.MouseUp(1) && rightArmed)
             {
                 rightArmed = false;
                 if (CommandHud.PointerOver || !IsClick(rightDownPos))
@@ -459,19 +459,19 @@ namespace OCP
 
         bool IsClick(Vector3 downPos)
         {
-            return (Input.mousePosition - downPos).magnitude < clickThresholdPx;
+            return (RtsInput.MousePosition - downPos).magnitude < clickThresholdPx;
         }
 
         static bool Queueing()
         {
-            return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            return RtsInput.EitherHeld(KeyCode.LeftShift, KeyCode.RightShift);
         }
 
         void OnGUI()
         {
             if (indirectRangeLabel != null)
             {
-                var mouse = Input.mousePosition;
+                var mouse = RtsInput.MousePosition;
                 var x = Mathf.Clamp(mouse.x + 16f, 0f, Mathf.Max(0f, Screen.width - 270f));
                 var y = Mathf.Clamp(Screen.height - mouse.y + 18f, 0f, Mathf.Max(0f, Screen.height - 24f));
                 GUI.Box(new Rect(x, y, 270f, 24f), indirectRangeLabel);
@@ -479,7 +479,7 @@ namespace OCP
             if (!leftArmed || pending != PendingOrder.None || IsClick(leftDownPos))
                 return;
             var a = leftDownPos;
-            var b = Input.mousePosition;
+            var b = RtsInput.MousePosition;
             var rect = new Rect(Mathf.Min(a.x, b.x), Screen.height - Mathf.Max(a.y, b.y),
                 Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y));
             GUI.Box(rect, "");
@@ -491,12 +491,12 @@ namespace OCP
             if (cam == null)
                 return;
             var a = leftDownPos;
-            var b = Input.mousePosition;
+            var b = RtsInput.MousePosition;
             var x0 = Mathf.Min(a.x, b.x);
             var x1 = Mathf.Max(a.x, b.x);
             var y0 = Mathf.Min(a.y, b.y);
             var y1 = Mathf.Max(a.y, b.y);
-            var add = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            var add = RtsInput.EitherHeld(KeyCode.LeftShift, KeyCode.RightShift);
             if (!add)
                 UnitSelection.Clear();
             var n = UnitSelection.CopyAll(pool);
@@ -512,14 +512,14 @@ namespace OCP
             }
         }
 
-        Unit PickUnit() => driver.Presentation.PickUnit(cam, Input.mousePosition);
+        Unit PickUnit() => driver.Presentation.PickUnit(cam, RtsInput.MousePosition);
 
         bool PickGround(out Vector3 point)
         {
             point = new Vector3();
             if (cam == null)
                 return false;
-            return driver.Presentation.GroundPoint(cam, Input.mousePosition, out point);
+            return driver.Presentation.GroundPoint(cam, RtsInput.MousePosition, out point);
         }
 
         int SelectedUnits()

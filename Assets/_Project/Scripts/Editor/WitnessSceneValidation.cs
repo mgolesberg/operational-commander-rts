@@ -43,7 +43,7 @@ namespace OCP.Editor
         {
             if (state != PlayModeStateChange.EnteredPlayMode || !SessionState.GetBool(Key, false)) return;
             SessionState.EraseBool(Key);
-            driver = Object.FindFirstObjectByType<ScenarioBootstrap>();
+            driver = Object.FindAnyObjectByType<ScenarioBootstrap>();
             if (driver == null) { Finish(false, "missing scenario driver"); return; }
             driver.simSpeed = 0f;
             start = EditorApplication.timeSinceStartup;
@@ -56,7 +56,7 @@ namespace OCP.Editor
         {
             if (EditorApplication.timeSinceStartup - start > 120) Finish(false, "timeout");
             if (done || driver.Match == null || driver.simSpeed > 0) return;
-            var units = Object.FindObjectsByType<Unit>(FindObjectsSortMode.None);
+            var units = Object.FindObjectsByType<Unit>();
             if (units.Length != 14) { Finish(false, "spawn count " + units.Length); return; }
             extraFound = 0;
             foreach (var unit in units)
@@ -124,7 +124,7 @@ namespace OCP.Editor
 
         static GameObject FindView(int id)
         {
-            foreach (var unit in Object.FindObjectsByType<Unit>(FindObjectsSortMode.None))
+            foreach (var unit in Object.FindObjectsByType<Unit>())
                 if (unit.unitId == id) return unit.gameObject;
             return null;
         }
@@ -181,9 +181,9 @@ namespace OCP.Editor
                 driver.Match.IssueOrder(lander, UnitOrder.PriorityMove, 5300f, 5900f);
             }
             if (plumeOrdered && !plumeSeen &&
-                Object.FindFirstObjectByType<RocketPlumeView>() != null)
+                Object.FindAnyObjectByType<RocketPlumeView>() != null)
                 plumeSeen = true;
-            if (plumeSeen && Object.FindFirstObjectByType<RocketPlumeView>() == null)
+            if (plumeSeen && Object.FindAnyObjectByType<RocketPlumeView>() == null)
                 plumeGone = true;
             if (plumeOrdered && !plumeSeen && time - plumeOrderTime > 60f)
             { Finish(false, "assist plume never appeared"); return; }

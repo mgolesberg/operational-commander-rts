@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using OCP;
@@ -69,6 +70,7 @@ internal static class AirChecks
         DeleteOrder();
         WarheadOnDeath();
         WarheadOnDirectHit();
+        DirectionalWarheads();
         LandingAndTakeoff();
         TakeoffAssistOnce();
         AirPreferenceCommand();
@@ -630,6 +632,101 @@ internal static class AirChecks
         Require(!sim.View.IsAlive(target) && sim.firedTotal > 0, "lethal direct hit destroys the parked aircraft");
         var burst = sim.world.AirEvents.Single();
         Require(burst.kind == AirEventKind.Detonated && burst.unitId == target, "lethal direct hit fires one warhead");
+    }
+
+    static void DirectionalWarheads()
+    {
+        foreach (string name in new[] { "Small Shaped Charge", "Explosively Formed Penetrator" })
+        {
+            var card = File.ReadAllLines($"../docs-rts/Weapons/Propelled/Directional/{name}.md");
+            string Field(string key) => card.Single(line => line.StartsWith(key + "::", StringComparison.Ordinal))
+                .Split("::")[1].Trim();
+            float reachM = float.Parse(Field("forward_damage_reach"), CultureInfo.InvariantCulture);
+            int maxDamageMhp = int.Parse(Field("max_damage"), CultureInfo.InvariantCulture) * 1000;
+            var asset = File.ReadAllLines($"Assets/_Project/Data/Weapons/Explosives/{Field("game_asset")}.asset");
+            float AssetNumber(string key) => float.Parse(
+                asset.Single(line => line.StartsWith("  " + key + ":", StringComparison.Ordinal)).Split(':')[1],
+                CultureInfo.InvariantCulture);
+            Require(AssetNumber("forwardDamageReachM") == reachM &&
+                AssetNumber("maxDirectionalDamage") * 1000 == maxDamageMhp &&
+                AssetNumber("flight") == 3f &&
+                AssetNumber("maximumRangeM") == 0f &&
+                AssetNumber("casualtyRadiusM") == 0f &&
+                AssetNumber("maxBlastDamage") == 0f &&
+                AssetNumber("maxFragDamage") == 0f, name + " matches its static payload card");
+
+            const int health = 100000;
+            const float noseM = 101.5f;
+            var charge = Owa(100, 100, 0);
+            charge.startLanded = true;
+            charge.warheadForwardReachCm = (int)Math.Round(reachM * 100f);
+            charge.warheadMaxDirectMhp = maxDamageMhp;
+            // Use the stock OWA's radial settings as well to detect any accidental splash.
+            int Fire(float gapM, int directArmor = 0, bool blocked = false, bool intercept = false, bool replay = false)
+            {
+                var sim = GameplaySim.Flat(300, 300, 1234, 6);
+                int carrier = sim.Spawn(charge);
+                int target = sim.Spawn(GroundBase(100, noseM + gapM + 3.5f, 1, health, directArmor, 99999));
+                int beside = sim.Spawn(GroundBase(104, 102, 1, health, 0, 0));
+                int behind = sim.Spawn(GroundBase(100, 96, 1, health, 0, 0));
+                int friendly = -1;
+                if (intercept)
+                {
+                    var ally = GroundBase(100, 102, 0, health, 0, 0);
+                    ally.radius = 0.2f;
+                    ally.hitboxWidth = ally.hitboxLength = 0.4f;
+                    friendly = sim.Spawn(ally);
+                }
+                if (blocked)
+                    Require(sim.world.TryConstructTerrain(new[]
+                    {
+                        new SurfacePatch(1, FeatureKind.Berm, 0, 0, SurfaceFlags.BlocksRays,
+                            9990, 10190, 10010, 10210, 10, new[] { 0, 0, 0, 0, 200, 0, 0, 0, 0 })
+                    }), name + " cover fixture builds");
+
+                sim.Step();
+                using var checkpoint = new MemoryStream();
+                if (replay) sim.world.WriteCheckpoint(checkpoint);
+                Require(sim.Order(carrier, UnitOrder.Delete) == CommandResult.Accepted, name + " delete accepted");
+                Require(sim.world.AirEvents.Count == 1 && sim.world.AirEvents[0].kind == AirEventKind.Detonated,
+                    name + " detonates once");
+                Require(sim.View.HP(beside) == health && sim.View.HP(behind) == health, name + " has no splash");
+                if (intercept)
+                    Require(sim.View.HP(friendly) < health, name + " hits the nearest ally");
+                int damage = health - sim.View.HP(target);
+                if (replay)
+                {
+                    checkpoint.Position = 0;
+                    var restored = Simulation.ReadCheckpoint(checkpoint, sim.world.BaseTerrain);
+                    var order = new Command(0, 0, CommandKind.GameplayOrder, (uint)carrier, type: (ushort)UnitOrder.Delete);
+                    Require(restored.Step(new[] { order })[0] == CommandResult.Accepted &&
+                        restored.Gameplay.HP(target) == health - damage &&
+                        restored.AirEvents.Count == 1, name + " keeps reach and damage on checkpoint replay");
+                }
+                return damage;
+            }
+
+            float inside = reachM - 0.05f;
+            int hit = Fire(inside, replay: true);
+            Require(hit > 0 && hit <= maxDamageMhp, name + " hits a near face within reach and respects its HP cap");
+            Require(Fire(reachM + 0.05f) == 0, name + " stops before a face past reach");
+            Require(Fire(inside, directArmor: 5000) == hit - 5000, name + " uses direct armor");
+            Require(Fire(inside, blocked: true) == 0, name + " stops at terrain blockers");
+            Require(Fire(inside, intercept: true) == 0, name + " stops on the first body");
+
+            var collision = GameplaySim.Flat(300, 300, 1234, 3);
+            charge.startLanded = false;
+            charge.spawnAltM = 0.5f;
+            charge.yaw = MathF.PI / 2f;
+            int aircraft = collision.Spawn(charge);
+            var contactTarget = GroundBase(103.5f, 100, 1, health, 0, 0);
+            int contacted = collision.Spawn(contactTarget);
+            collision.Step();
+            Require(!collision.View.IsAlive(aircraft) && collision.View.HP(contacted) < health &&
+                collision.world.AirEvents.Count == 1, name + " hits on airframe contact");
+            Console.WriteLine($"  {name}: {reachM} m forward reach, {hit / 1000f:F3} HP on seeded hit, " +
+                "range, first body, cover, direct armor, contact and checkpoint passed");
+        }
     }
 
     static void AirPreferenceCommand()

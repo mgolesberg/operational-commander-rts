@@ -65,7 +65,7 @@ namespace OCP
                     return false;
                 if (active.input.ConfirmingDelete)
                     return true;
-                var mouse = Input.mousePosition;
+                var mouse = RtsInput.MousePosition;
                 return Panel.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
             }
         }

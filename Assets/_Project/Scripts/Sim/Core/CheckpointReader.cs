@@ -19,9 +19,10 @@ namespace Sim.Core
         {
             using var reader = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true);
             uint schema = reader.ReadUInt32();
-            if (schema != Schema && schema != GameplayCheckpointSchema && schema != PreviousGameplayCheckpointSchema)
+            bool gameplay = schema == GameplayCheckpointSchema || schema == RadialWarheadCheckpointSchema ||
+                schema == LegacyLandingCheckpointSchema;
+            if (schema != Schema && !gameplay)
                 throw new InvalidDataException("Unsupported checkpoint schema.");
-            bool gameplay = schema == GameplayCheckpointSchema || schema == PreviousGameplayCheckpointSchema;
             ulong tick = reader.ReadUInt64();
             ulong seed = reader.ReadUInt64();
             int width = reader.ReadInt32();

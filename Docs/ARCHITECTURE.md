@@ -23,7 +23,7 @@ dotnet run --project Tools/Sim/Sim.csproj -c Release
 dotnet run --project Tools/Sim/Sim.csproj -c Release -- benchmark 80 100000
 ```
 
-With Unity 6000.6.11f1, run `Sim.Tests.DeterminismChecks.Verify` through
+With Unity 6000.7.1f1, run `Sim.Tests.DeterminismChecks.Verify` through
 `-executeMethod` in batch mode. To exercise the Windows Mono player, run
 `Sim.Tests.VerificationBuild.BuildWindows` through the same option, then
 launch `Build/SimVerification/SimVerification.exe -batchmode -nographics`.

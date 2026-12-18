@@ -198,6 +198,8 @@ namespace OCP
                     a.braking = a.topSpeed / def.secondsToBrake;
                 if (a.detonates && def.airWarhead != null)
                 {
+                    a.warheadForwardReachCm = Mathf.RoundToInt(def.airWarhead.forwardDamageReachM * 100f);
+                    a.warheadMaxDirectMhp = checked(def.airWarhead.maxDirectionalDamage * 1000);
                     a.warheadBlastMhp = checked(def.airWarhead.maxBlastDamage * 1000);
                     a.warheadFragMhp = checked(def.airWarhead.maxFragDamage * 1000);
                     a.warheadLethalCm = Mathf.RoundToInt(def.airWarhead.lethalRadiusM * 100f);

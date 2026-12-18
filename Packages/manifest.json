@@ -1,7 +1,11 @@
 {
   "dependencies": {
+    "com.unity.inputsystem": "6.7.0",
     "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.localizationruntime": "1.0.0",
     "com.unity.modules.physics": "1.0.0",
-    "com.unity.modules.screencapture": "1.0.0"
+    "com.unity.modules.screencapture": "1.0.0",
+    "com.unity.modules.smartstrings": "1.0.0",
+    "com.unity.modules.spritemask": "1.0.0"
   }
 }

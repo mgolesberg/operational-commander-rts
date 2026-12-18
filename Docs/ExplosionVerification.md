@@ -37,7 +37,7 @@ The Play Mode entry points `OCP.Editor.CombatSceneValidation.Range` and `OCP.Edi
 Run the ground-only check with a licensed editor from PowerShell.
 
 ~~~powershell
-& 'D:\Program Files\Unity\Hub\Editor\6000.6.11f1\Editor\Unity.exe' -batchmode -nographics -projectPath $PWD.Path -executeMethod OCP.Editor.ExplosionValidation.Run -logFile -
+& 'D:\Program Files\Unity\Hub\Editor\6000.7.1f1\Editor\Unity.exe' -batchmode -nographics -projectPath $PWD.Path -executeMethod OCP.Editor.ExplosionValidation.Run -logFile -
 ~~~
 
 Expect `EXPLOSION PLAY MODE PASS damageMhp=25360`. The fixture clones the authored ground asset and zeroes spread. It checks one impact, one health change and one flash at the ground point. The scene and validator scan found no remaining elevated burst checks.

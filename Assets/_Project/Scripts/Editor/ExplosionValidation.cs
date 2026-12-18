@@ -66,7 +66,7 @@ namespace OCP.Editor
                 uint seed = SimXorShift.MixSeed(SimXorShift.MixSeed(1234u ^ 1u) ^ (uint)target);
                 int expected = new ExplosionEquations(700, 3400, 3000, 24000)
                     .ResolveMhp(0, 10000, new int[9], 0, false, false, 0, 0, seed);
-                var flashes = UnityEngine.Object.FindObjectsByType<IndirectBurstView>(FindObjectsSortMode.None);
+                var flashes = UnityEngine.Object.FindObjectsByType<IndirectBurstView>();
                 if (changes != 1 || battery.ImpactCount != 1 || world.Gameplay.HP(target) != 100000 - expected ||
                     flashes.Length != 1 || flashes[0].transform.position != new Vector3(200, 0, 100))
                     throw new InvalidOperationException("Unexpected burst count, position or damage.");

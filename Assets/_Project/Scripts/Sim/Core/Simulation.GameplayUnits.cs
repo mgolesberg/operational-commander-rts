@@ -181,6 +181,8 @@ namespace Sim.Core
                 warheadFrag = new int[maxUnits];
                 warheadLethalCm = new int[maxUnits];
                 warheadCasualtyCm = new int[maxUnits];
+                warheadForwardReachCm = new int[maxUnits];
+                warheadMaxDirectMhp = new int[maxUnits];
                 hardpoints = new int[maxUnits];
                 minSpeedMS = new float[maxUnits];
                 taxiMS = new float[maxUnits];

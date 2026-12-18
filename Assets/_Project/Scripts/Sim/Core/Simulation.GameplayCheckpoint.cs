@@ -6,8 +6,9 @@ namespace Sim.Core
 {
     public sealed partial class Simulation
     {
-        private const uint PreviousGameplayCheckpointSchema = 0x47504C03;
-        private const uint GameplayCheckpointSchema = 0x47504C04;
+        private const uint LegacyLandingCheckpointSchema = 0x47504C03;
+        private const uint RadialWarheadCheckpointSchema = 0x47504C04;
+        private const uint GameplayCheckpointSchema = 0x47504C05;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -46,7 +47,7 @@ namespace Sim.Core
                 (paint != null && (paint.Width != width || paint.Height != height)))
                 throw new InvalidDataException("Gameplay checkpoint does not match the supplied terrain content.");
             BindGameplay(new SimTerrainQueries(this, width, height, paint), speeds);
-            gameplayOrders.ReadGameplayState(reader, schema == PreviousGameplayCheckpointSchema);
+            gameplayOrders.ReadGameplayState(reader, schema);
             int buildings = reader.ReadInt32();
             if (buildings < 0) throw new InvalidDataException("Invalid building count.");
             for (int i = 0; i < buildings; i++)
@@ -85,14 +86,14 @@ namespace Sim.Core
                 }
             }
 
-            internal void ReadGameplayState(BinaryReader reader, bool legacyLanding)
+            internal void ReadGameplayState(BinaryReader reader, uint schema)
             {
                 simRng = new SimXorShift(reader.ReadUInt32());
                 simTransport = new SimXorShift(reader.ReadUInt32());
                 for (int id = 0; id < maxUnits; id++)
                 {
                     spawned[id] = reader.ReadBoolean();
-                    if (spawned[id]) ReadGameplayUnit(reader, id, legacyLanding);
+                    if (spawned[id]) ReadGameplayUnit(reader, id, schema);
                     else if (tracker.SlotOf(id) >= 0)
                         throw new InvalidDataException("Missing gameplay unit state.");
                 }
@@ -156,6 +157,8 @@ namespace Sim.Core
                 writer.Write(warheadFrag[id]);
                 writer.Write(warheadLethalCm[id]);
                 writer.Write(warheadCasualtyCm[id]);
+                writer.Write(warheadForwardReachCm[id]);
+                writer.Write(warheadMaxDirectMhp[id]);
                 writer.Write(hardpoints[id]);
                 writer.Write(minSpeedMS[id]);
                 writer.Write(taxiMS[id]);
@@ -204,8 +207,9 @@ namespace Sim.Core
                 }
             }
 
-            private void ReadGameplayUnit(BinaryReader reader, int id, bool legacyLanding)
+            private void ReadGameplayUnit(BinaryReader reader, int id, uint schema)
             {
+                bool legacyLanding = schema == LegacyLandingCheckpointSchema;
                 float heading = reader.ReadSingle();
                 hp[id] = reader.ReadInt32();
                 maxHp[id] = reader.ReadInt32();
@@ -270,6 +274,11 @@ namespace Sim.Core
                 warheadFrag[id] = reader.ReadInt32();
                 warheadLethalCm[id] = reader.ReadInt32();
                 warheadCasualtyCm[id] = reader.ReadInt32();
+                if (schema == GameplayCheckpointSchema)
+                {
+                    warheadForwardReachCm[id] = reader.ReadInt32();
+                    warheadMaxDirectMhp[id] = reader.ReadInt32();
+                }
                 hardpoints[id] = reader.ReadInt32();
                 minSpeedMS[id] = reader.ReadSingle();
                 taxiMS[id] = reader.ReadSingle();

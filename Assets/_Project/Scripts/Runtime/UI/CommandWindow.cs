@@ -23,7 +23,7 @@ namespace OCP
 
         void Update()
         {
-            if (Input.GetKeyDown(KeyCode.C))
+            if (RtsInput.KeyDown(KeyCode.C))
                 visible = !visible;
         }
 

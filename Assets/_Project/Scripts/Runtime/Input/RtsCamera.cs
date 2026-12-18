@@ -98,54 +98,54 @@ namespace OCP
 
         void LateUpdate()
         {
-            var fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)
+            var fast = RtsInput.EitherHeld(KeyCode.LeftShift, KeyCode.RightShift)
                 ? fastMultiplier : 1f;
-            if (Input.GetMouseButtonDown(1))
+            if (RtsInput.MouseDown(1))
             {
-                rightDownPos = Input.mousePosition;
+                rightDownPos = RtsInput.MousePosition;
                 rightRotating = false;
                 rightStartedOnHud = CommandHud.PointerOver;
             }
-            if (Input.GetMouseButton(1) && !rightStartedOnHud)
+            if (RtsInput.MouseHeld(1) && !rightStartedOnHud)
             {
                 if (!rightRotating
-                    && (Input.mousePosition - rightDownPos).magnitude >= clickThresholdPx)
+                    && (RtsInput.MousePosition - rightDownPos).magnitude >= clickThresholdPx)
                     rightRotating = true;
                 if (rightRotating)
                 {
-                    yaw += Input.GetAxis("Mouse X") * rotateSpeed;
-                    pitch -= Input.GetAxis("Mouse Y") * rotateSpeed;
+                    yaw += RtsInput.MouseDelta.x * rotateSpeed;
+                    pitch -= RtsInput.MouseDelta.y * rotateSpeed;
                 }
             }
-            if (Input.GetKey(KeyCode.Q) || Input.GetKey(KeyCode.J))
+            if (RtsInput.KeyHeld(KeyCode.Q) || RtsInput.KeyHeld(KeyCode.J))
                 yaw -= keyYawSpeed * fast * Time.deltaTime;
-            if (Input.GetKey(KeyCode.E) || Input.GetKey(KeyCode.L))
+            if (RtsInput.KeyHeld(KeyCode.E) || RtsInput.KeyHeld(KeyCode.L))
                 yaw += keyYawSpeed * fast * Time.deltaTime;
-            if (Input.GetKey(KeyCode.R) || Input.GetKey(KeyCode.I))
+            if (RtsInput.KeyHeld(KeyCode.R) || RtsInput.KeyHeld(KeyCode.I))
                 pitch += keyPitchSpeed * fast * Time.deltaTime;
-            if (Input.GetKey(KeyCode.K))
+            if (RtsInput.KeyHeld(KeyCode.K))
                 pitch -= keyPitchSpeed * fast * Time.deltaTime;
 
-            var scroll = Input.GetAxis("Mouse ScrollWheel");
+            var scroll = RtsInput.MouseScroll;
             if (scroll != 0f && !CommandHud.PointerOver)
             {
                 Vector3 before;
-                var anchored = GroundPoint(Input.mousePosition, out before);
+                var anchored = GroundPoint(RtsInput.MousePosition, out before);
                 distance = Mathf.Clamp(
                     distance * Mathf.Exp(-scroll * zoomSpeed), minDistance, maxDistance);
                 ApplyTransform();
                 Vector3 after;
-                if (anchored && GroundPoint(Input.mousePosition, out after))
+                if (anchored && GroundPoint(RtsInput.MousePosition, out after))
                     focus += before - after;
             }
 
             var yawOnly = Quaternion.Euler(0f, yaw, 0f);
             // Arrows only: the WASD letters belong to order hotkeys, and
             // sharing the axes made A/S both pan the camera and issue.
-            var kx = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f)
-                - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
-            var kz = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f)
-                - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
+            var kx = (RtsInput.KeyHeld(KeyCode.RightArrow) ? 1f : 0f)
+                - (RtsInput.KeyHeld(KeyCode.LeftArrow) ? 1f : 0f);
+            var kz = (RtsInput.KeyHeld(KeyCode.UpArrow) ? 1f : 0f)
+                - (RtsInput.KeyHeld(KeyCode.DownArrow) ? 1f : 0f);
             if (kx != 0f || kz != 0f)
             {
                 var step = yawOnly * new Vector3(kx, 0f, kz);
@@ -165,10 +165,10 @@ namespace OCP
 
         void TickBookmarks()
         {
-            var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            var ctrl = RtsInput.EitherHeld(KeyCode.LeftControl, KeyCode.RightControl);
             for (var i = 0; i < BookmarkKeys.Length; i++)
             {
-                if (!Input.GetKeyDown(BookmarkKeys[i]))
+                if (!RtsInput.KeyDown(BookmarkKeys[i]))
                     continue;
                 if (ctrl)
                 {
@@ -192,22 +192,22 @@ namespace OCP
         {
             if (orderInput != null && orderInput.isActiveAndEnabled && orderInput.Ready)
                 return;
-            if (Input.GetMouseButtonDown(0))
+            if (RtsInput.MouseDown(0))
             {
                 clickArmed = !CommandHud.PointerOver;
-                clickDownPos = Input.mousePosition;
+                clickDownPos = RtsInput.MousePosition;
                 return;
             }
-            if (!Input.GetMouseButtonUp(0) || !clickArmed)
+            if (!RtsInput.MouseUp(0) || !clickArmed)
                 return;
             clickArmed = false;
             var suppressed = suppressEmptyClick;
             suppressEmptyClick = false;
             if (suppressed || CommandHud.PointerOver)
                 return;
-            if ((Input.mousePosition - clickDownPos).magnitude >= clickThresholdPx)
+            if ((RtsInput.MousePosition - clickDownPos).magnitude >= clickThresholdPx)
                 return;
-            var picked = UnitSelection.PickLocal(cam.ScreenPointToRay(Input.mousePosition), cam.farClipPlane);
+            var picked = UnitSelection.PickLocal(cam.ScreenPointToRay(RtsInput.MousePosition), cam.farClipPlane);
             if (picked != null) picked.SelectFromClick();
             else UnitSelection.Clear();
         }
@@ -216,9 +216,9 @@ namespace OCP
         {
             if (!edgePan || CommandHud.PointerOver)
                 return;
-            if (Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2))
+            if (RtsInput.MouseHeld(0) || RtsInput.MouseHeld(1) || RtsInput.MouseHeld(2))
                 return;
-            var m = Input.mousePosition;
+            var m = RtsInput.MousePosition;
             if (m.x < 0f || m.y < 0f || m.x > Screen.width || m.y > Screen.height)
                 return;
             var ex = 0f;
@@ -239,20 +239,20 @@ namespace OCP
 
         void PanGrab()
         {
-            if (Input.GetMouseButtonDown(2))
+            if (RtsInput.MouseDown(2))
             {
                 grabPanning = !CommandHud.PointerOver;
-                lastPanMouse = Input.mousePosition;
+                lastPanMouse = RtsInput.MousePosition;
                 return;
             }
-            if (Input.GetMouseButtonUp(2))
+            if (RtsInput.MouseUp(2))
             {
                 grabPanning = false;
                 return;
             }
             if (!grabPanning)
                 return;
-            var now = Input.mousePosition;
+            var now = RtsInput.MousePosition;
             Vector3 a;
             Vector3 b;
             if (GroundPoint(lastPanMouse, out a) && GroundPoint(now, out b))

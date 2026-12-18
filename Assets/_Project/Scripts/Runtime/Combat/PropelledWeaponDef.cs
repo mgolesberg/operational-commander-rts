@@ -32,6 +32,12 @@ namespace OCP
         [Tooltip("Meters")] public float craterRadiusM;
         [Tooltip("Meters")] public float craterDepthM;
 
+        [Header("Directional warhead")]
+        [Min(0f), Tooltip("Forward ray length in meters. Zero selects blast and fragmentation.")]
+        public float forwardDamageReachM;
+        [Min(0), Tooltip("Maximum direct damage in whole HP")]
+        public int maxDirectionalDamage;
+
         [Header("Unguided indirect fire")]
         [Min(0f)] public float minimumCepM = 1f;
         [Min(0f)] public float maximumCepM = 18f;
