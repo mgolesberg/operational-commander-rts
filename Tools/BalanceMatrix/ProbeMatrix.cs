@@ -52,6 +52,8 @@ namespace OCP
         const float TankHeightM = 2.26f;
         // Aircraft dimensions and altitude are recorded for the flight fixtures.
         internal const float SantiagoWidthM = 5f, SantiagoMinFlightM = 10f;
+        internal const float WitnessRotationDegS = 24f, WitnessMinimumKmh = 150f;
+        internal const float RetributionRotationDegS = 24f, RetributionMinimumKmh = 400f;
         internal const int BuggyBlastArmor = 2000, TankBlastArmor = 24000;
         const int BuggyDirectArmor = 2000;
         const int TankDirectArmor = 14000;
@@ -248,6 +250,7 @@ namespace OCP
             text.AppendLine("Simulation armor checks passed (seed 1234, flat, frontal and zero floor).");
 
             text.AppendLine("Carrier motion: " + MortarForwardSpeed + " m/s forward, " + MortarReverseSpeed + " m/s reverse, " + MortarTurnRate + " deg/s yaw.");
+            text.AppendLine($"OWA flight fixtures: Witness {WitnessRotationDegS} deg/s, {WitnessMinimumKmh} km/h minimum; Retribution {RetributionRotationDegS} deg/s, {RetributionMinimumKmh} km/h minimum.");
             text.AppendLine($"Santiago flight fixture: {SantiagoWidthM} m span, {SantiagoMinFlightM} m minimum AGL.");
             text.AppendLine("Braking (m/s^2), recorded separately from combat: infantry " + InfantryBraking
                 + ", buggy " + BuggyBraking + ", tank " + TankBraking + ", mortar carrier " + MortarBraking + ".");

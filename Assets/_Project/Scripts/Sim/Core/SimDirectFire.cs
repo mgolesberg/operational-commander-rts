@@ -78,7 +78,7 @@ namespace Sim.Core
             // Half-up rounding on every narrowing step: plain truncation
             // biases damage down ~0.5 mhp per shot, which twin HP tracks
             // accumulate into visible drift over a firefight.
-            long d = (baseDamageMhp * ((SimFixed.OneQ30 >> 1) + rollQ30) + (1L << 29)) >> 30;
+            long d = RollDamageMhp(baseDamageMhp, rollQ30);
             d = Math.Max(0L, d - directArmorMhp - resistanceMhp);
             d = (d * elevPerMille * flankPerMille + 500000L) / 1000000L;
             if ((minRedQ30 > 0 || maxRedQ30 > 0) &&
@@ -93,6 +93,9 @@ namespace Sim.Core
             hit.DamageMhp = (int)Math.Min(int.MaxValue, d);
             return hit;
         }
+
+        internal static long RollDamageMhp(int baseDamageMhp, long rollQ30) =>
+            (baseDamageMhp * ((SimFixed.OneQ30 >> 1) + rollQ30) + (1L << 29)) >> 30;
 
         // Turret traverse and elevation integrator, mirroring AimTurret:
         // clamp-then-slew the turret toward the desired bearing at the

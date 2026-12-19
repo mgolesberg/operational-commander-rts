@@ -18,6 +18,7 @@ namespace OCP
         public UnitDef witnessDef;
         public UnitDef retributionDef;
         public UnitDef santiagoDef;
+        public UnitDef sharkDef;
         public int playerSide;
         public uint seed = 1234;
         public DemoScenario scenario;
@@ -39,7 +40,8 @@ namespace OCP
             TankDuel,
             BigBrother,
             CrucibleSmall,
-            Witness
+            Witness,
+            WitnessSovereigns
         }
 
         public PropelledWeaponDef[] testBursts;
@@ -61,7 +63,7 @@ namespace OCP
 
         public static TextAsset LargeMapAsset(DemoScenario scenario)
         {
-            string name = IsCrucible(scenario) || scenario == DemoScenario.Witness ? "Crucible" : "Gettysburg";
+            string name = IsCrucible(scenario) || scenario == DemoScenario.Witness || scenario == DemoScenario.WitnessSovereigns ? "Crucible" : "Gettysburg";
             return Resources.Load<TextAsset>("OcpMaps/" + name)
                 ?? throw new System.InvalidOperationException("Missing authored map " + name);
         }
@@ -77,7 +79,7 @@ namespace OCP
 
         void Start()
         {
-            if (IsCrucible(scenario) || scenario == DemoScenario.Witness)
+            if (IsCrucible(scenario) || scenario == DemoScenario.Witness || scenario == DemoScenario.WitnessSovereigns)
                 mapSize = LargeMapPresets.CrucibleSize;
             else if (scenario == DemoScenario.Gettysburg)
                 mapSize = LargeMapPresets.GettysburgSize;
@@ -120,12 +122,15 @@ namespace OCP
                 case DemoScenario.CrucibleSmall:
                 case DemoScenario.Gettysburg:
                 case DemoScenario.Witness:
+                case DemoScenario.WitnessSovereigns:
                     var asset = LargeMapAsset(scenario);
                     var document = AuthoredMap.Parse(asset.text);
                     if (document.Preset != asset.name) throw new System.FormatException("Mismatched scenario map " + asset.name);
                     int capacity = scenario == DemoScenario.CrucibleSmall ? CrucibleBattle.SmallCapacity :
                         scenario == DemoScenario.Crucible ? CrucibleBattle.Capacity : MaxUnits;
-                    terrainWorld = LargeMapPresets.BuildAuthored(document, seed, capacity, out movementPaint);
+                    terrainWorld = scenario == DemoScenario.Witness
+                        ? WitnessPracticePlan.BuildWorld(document, seed, capacity, out movementPaint)
+                        : LargeMapPresets.BuildAuthored(document, seed, capacity, out movementPaint);
                     RebuildBakedTerrain = bakedMapHash != Hash128.Compute(asset.text).ToString();
                     break;
                 case DemoScenario.OrdersDemo:
@@ -179,7 +184,12 @@ namespace OCP
                     "forward-vtol" => AirMovementClass.ForwardVtol,
                     _ => throw new System.ArgumentException($"{def.name} has an invalid air movement class.")
                 };
+                a.wings = string.IsNullOrWhiteSpace(def.wings)
+                    ? a.airClass == AirMovementClass.ForwardOnly
+                    : string.Equals(def.wings, "true", System.StringComparison.OrdinalIgnoreCase);
+                a.stallSpeedMS = def.stallSpeedMS;
                 a.minSpeedMS = def.minimumSpeedForwardMS;
+                a.turnRadius = 0f;
                 a.maxHeightM = def.maximumHeightM;
                 a.minFlightHeightM = def.minimumFlightHeightM;
                 a.minLandingDistanceM = def.minimumLandingDistanceM < 0f ? (float?)null : def.minimumLandingDistanceM;
@@ -252,11 +262,12 @@ namespace OCP
         }
 
         internal int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false,
-            int? initialHealth = null, float? initialYaw = null, bool startLanded = false)
+            int? initialHealth = null, float? initialYaw = null, bool startLanded = false, float initialAltitudeM = 0f)
         {
             var yaw = initialYaw ?? (side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f);
             var a = MovementArgs(def, side, x, z, yaw, interiorFixture);
             a.startLanded = startLanded;
+            a.spawnAltM = initialAltitudeM;
             a.armorMin = 0f;
             a.armorMax = 0f;
             a.armorDirect = def.directArmor;

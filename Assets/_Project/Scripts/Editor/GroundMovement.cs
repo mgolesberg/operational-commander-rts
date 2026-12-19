@@ -50,6 +50,8 @@ namespace OCP.Editor
         public readonly float MinSpeedMS, TopSpeedMS, ForwardAcceleration, Braking;
         public readonly float TurnRadiusM, RotationDegS;
         public readonly string AirClass;
+        public readonly bool Wings;
+        public readonly float StallSpeedMS;
         public readonly float MaxHeightM, MinTakeoffM, MinFlightM;
         public readonly float MinLandM;
         public readonly bool TakeoffAssist, Detonates;
@@ -104,20 +106,17 @@ namespace OCP.Editor
             }
 
             AirClass = Text("air_movement_class");
-            bool quad = AirClass == "quad-plus";
+            bool forward = AirClass == "forward-only";
+            Wings = Text("wings") == "true";
+            StallSpeedMS = HasKey("stall_speed_km_h") ? (float)(Required("stall_speed_km_h") / 3.6) : 0f;
             double topKmh = Required("top_speed_forward_km_h");
-            // F-038: quad-plus has no minimum speed (it hovers and backs
-            // up) and no brake stat (max decel equals max accel), so the
-            // template and cards omit both keys and the parser fills them.
-            double minKmh = quad && !HasKey("minimum_speed_forward_km_h")
-                ? 0.0 : Required("minimum_speed_forward_km_h");
             TopSpeedMS = (float)(topKmh / 3.6);
-            MinSpeedMS = (float)(minKmh / 3.6);
+            MinSpeedMS = forward ? (float)(Required("minimum_speed_forward_km_h") / 3.6) : 0f;
             ForwardAcceleration = (float)(TopSpeedMS / Required("s_to_top_speed_foward"));
-            Braking = quad && !HasKey("s_to_break_from_top_speed")
-                ? ForwardAcceleration
-                : (float)(TopSpeedMS / Required("s_to_break_from_top_speed"));
-            TurnRadiusM = (float)Required("turn_radius_m");
+            // Kept for existing assets and ground handling. In-flight braking is defined by the airframe.
+            Braking = HasKey("s_to_break_from_top_speed")
+                ? (float)(TopSpeedMS / Required("s_to_break_from_top_speed")) : ForwardAcceleration;
+            TurnRadiusM = 0f;
             RotationDegS = (float)Required("rotation_deg_s");
             MaxHeightM = (float)Required("maximum_height_m");
             MinTakeoffM = (float)Required("minimum_takeoff_distance_m");

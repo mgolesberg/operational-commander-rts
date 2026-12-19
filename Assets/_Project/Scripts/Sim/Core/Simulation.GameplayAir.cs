@@ -1,16 +1,10 @@
 using System;
 using OCP;
+using System.Numerics;
 
 namespace Sim.Core
 {
-    // F-036 general aircraft behavior + F-037 forward-only flight handling.
-    // Air units live in the same gameplay slots as ground units (snapshots,
-    // spatial index, hitboxes, checkpoints) but steer in 3D: momentum on the
-    // horizontal plane plus an independent vertical speed, all integrated on
-    // the fixed 0.1 s tick. Rotary classes (QuadPlus, BasicHelo,
-    // ForwardVtol) can hover and turn in place; ForwardOnly keeps momentum,
-    // turns at its yaw rate, and holds at least its minimum forward speed
-    // while airborne. Provisional constants are recorded in FEATURES.md.
+    // Order guidance and the explicit runway profiles feed the fixed-tick flight integrator.
     public sealed partial class Simulation
     {
         public partial class GameplayUnits
@@ -27,12 +21,16 @@ namespace Sim.Core
             internal const float PrefHighMaxM = 9000f;
             internal const float DefaultMinFlightM = 15f;
             internal const float DefaultTaxiMS = 5f;
-            internal const float DefaultGravityAssistMS2 = 4f;
+            // OWA terminal dive bands: height above the aim point (m).
+            internal const float OwaDiveHighM = 500f;
+            internal const float OwaDiveMidM = 200f;
+            const int OwaForecastTicks = 240;
+            const int OwaMaxNoseDown = -89000000;
             internal const float TakeoffAssistDurationS = 2f;
             const float TakeoffAssistMinLiftMS2 = 40f;
-            const float DiveAccelerationMS2 = 40f;
             internal const float EdgeMarginM = 300f;
             internal const float EdgeMarginFraction = 0.15f;
+            internal const int AirCheckInterval = 3;
 
             readonly bool[] isAir;
             readonly AirMovementClass[] airClass;
@@ -54,24 +52,38 @@ namespace Sim.Core
             readonly int[] hardpoints;
             readonly float[] minSpeedMS;
             readonly float[] taxiMS;
-            readonly float[] vertAccelMS2;
-            readonly float[] gravAssistMS2;
-            readonly float[] velXMS;
-            readonly float[] velZMS;
-            readonly float[] vertMS;
-            readonly float[] pitchRad;
-            readonly float[] rollRad;
-            // F-038: previous-tick horizontal velocity for the quad-plus
-            // thrust-tilt pose (pitch/roll from acceleration, not speed).
-            readonly float[] quadPrevVelX;
-            readonly float[] quadPrevVelZ;
-            // F-038 quad-plus pose limits and responsiveness. The tilt maps
-            // horizontal acceleration to radians so full accel leans hard
-            // without ever reaching inversion; the smoothing rate keeps
-            // pitch/roll visibly faster than the yaw rate.
-            internal const float QuadTiltPerAccel = 0.017f;
-            internal const float QuadTiltMaxRad = 1.5f;
-            internal const float QuadTiltSmoothPerS = 12f;
+            readonly FlightMotion[] flight;
+            readonly FlightLimits[] flightLimits;
+            readonly OwaApproach[] owaApproaches;
+            readonly byte[] airCheckPhase;
+            AirControl flightControl;
+            float forecastFlightFloor;
+
+            struct AirControl
+            {
+                internal float Bearing, Speed, VerticalSpeed;
+                internal bool Face, OwaTerminal, GroundProfile;
+                internal float OrbitYawRate;
+                internal int OwaPitch;
+            }
+
+            struct OwaApproach
+            {
+                internal byte Angle;
+                internal int Target, Pitch, Speed;
+                internal float X, Z, SetupAltitude, ExtensionX, ExtensionZ;
+                internal bool Deck, Committed, Extending;
+            }
+
+            struct OwaIntercept
+            {
+                internal int Pitch, Speed;
+                internal float Angle;
+                internal bool Reachable, LastChance, FallsShort, Blocked;
+            }
+
+            const float GravityMS2 = FlightMotion.Gravity * SimMath.TickRate / 1000f;
+
             readonly bool[] landed;
             readonly int[] orbitSide;
             readonly bool[] vaporize;
@@ -89,12 +101,35 @@ namespace Sim.Core
                 aglM <= BandLowMaxM ? AltitudeBand.Low :
                 aglM <= BandMediumMaxM ? AltitudeBand.Medium : AltitudeBand.High;
 
+            internal static byte OwaDiveAngle(float heightAboveAim) =>
+                heightAboveAim > OwaDiveHighM ? (byte)60 : heightAboveAim > OwaDiveMidM ? (byte)45 : (byte)15;
+
             internal bool IsAir(int id) => (uint)id < (uint)maxUnits && isAir[id];
             internal bool IsLanded(int id) => (uint)id < (uint)maxUnits && landed[id];
             internal bool CanLand(int id) => IsAir(id) && minLandM[id] >= 0f;
             internal bool IsLandingFinal(int id) => IsAir(id) && landings[id].Duration > 0f;
             internal bool AirWeaponsLocked(int id) => IsAir(id) && (landed[id] || orders[id].order == UnitOrder.Land);
             internal void ResetLandingApproach(int id) => landings[id] = default;
+            internal void ResetOwaApproach(int id) => owaApproaches[id] = default;
+
+            internal static byte PickAirCheckPhase(ulong seed, int id)
+            {
+                // Each aircraft has a stable stream independent of the combat RNG.
+                var random = new Pcg32(seed, 0x41495200UL + (uint)id);
+                return (byte)(random.Next() % AirCheckInterval);
+            }
+
+            bool AirCheckDue(int id) => airWorld.Tick % AirCheckInterval == airCheckPhase[id];
+
+            void CaptureIdlePoint(int id, float x, float z)
+            {
+                airHoldPoints[id] = new AirHoldPoint { Set = true, X = x, Z = z };
+                var order = orders[id];
+                order.destX = x;
+                order.destZ = z;
+                orders[id] = order;
+                orbitSide[id] = 0;
+            }
 
             internal void SetAirHold(int id)
             {
@@ -105,12 +140,44 @@ namespace Sim.Core
                 orbitSide[id] = 0;
             }
 
+            internal bool TryGetAirHoldPoint(int id, out float x, out float z)
+            {
+                if ((uint)id < (uint)maxUnits && isAir[id] && airHoldPoints[id].Set)
+                {
+                    x = airHoldPoints[id].X;
+                    z = airHoldPoints[id].Z;
+                    return true;
+                }
+                x = z = 0f;
+                return false;
+            }
+
             internal float AirAGL(int id, TrackedUnit u) => BaseY(id) - terrain.HeightAt((int)u.x, (int)u.z);
 
             internal AltitudeBand AirBand(int id, TrackedUnit u) => BandForAltitude(AirAGL(id, u));
 
-            internal float PitchOf(int id) => pitchRad[id];
-            internal float RollOf(int id) => rollRad[id];
+            internal float PitchOf(int id) => flight[id].Pitch * FlightMotion.RadiansPerMicrodegree;
+            internal float RollOf(int id) => -flight[id].Roll * FlightMotion.RadiansPerMicrodegree;
+            float VerticalMS(int id) => flight[id].Velocity.Z / 1000f;
+            Vector3 AirVelocity(int id)
+            {
+                var v = flight[id].Velocity;
+                return new Vector3(v.X, v.Z, v.Y) / 1000f;
+            }
+
+            void SetAirVelocity(int id, float x, float y, float z) =>
+                flight[id].Velocity = new FlightVector(FlightLimits.ToVelocity(x),
+                    FlightLimits.ToVelocity(z), FlightLimits.ToVelocity(y));
+
+            void SetVerticalMS(int id, float speed)
+            {
+                var v = flight[id].Velocity;
+                flight[id].Velocity = new FlightVector(v.X, v.Y, FlightLimits.ToVelocity(speed));
+            }
+
+            void PrepareFlightLimits(int id, bool wings, float stallSpeed) =>
+                flightLimits[id] = new FlightLimits(airClass[id], wings, topSpeed[id], minSpeedMS[id],
+                    stallSpeed, forwardAcceleration[id], rotRad[id]);
 
             internal float AirPrefAlt(int id)
             {
@@ -174,28 +241,19 @@ namespace Sim.Core
                 hardpoints[id] = Math.Max(0, a.hardpoints);
                 minSpeedMS[id] = air && a.airClass == AirMovementClass.ForwardOnly ? Math.Max(0f, a.minSpeedMS) : 0f;
                 taxiMS[id] = air && a.taxiSpeedMS > 0f ? a.taxiSpeedMS : DefaultTaxiMS;
-                float va = air && a.verticalAccelMS2 > 0f ? a.verticalAccelMS2 : a.forwardAcceleration;
-                // F-038: quad-plus ignores the gravity tax (vertical accel
-                // and decel are symmetric) and has no separate brake stat:
-                // max decel equals max accel. The symmetric rate keeps the
-                // legacy sink authority so close-aboard vertical evasion
-                // still opens the same miss distance.
-                bool quadPlus = air && a.airClass == AirMovementClass.QuadPlus;
-                vertAccelMS2[id] = Math.Max(1f, va);
-                gravAssistMS2[id] = quadPlus ? 0f
-                    : air && a.gravityAssistMS2 > 0f ? a.gravityAssistMS2 : DefaultGravityAssistMS2;
-                if (air && a.airClass == AirMovementClass.QuadPlus && braking[id] <= 0f)
-                    braking[id] = forwardAcceleration[id];
-                velXMS[id] = velZMS[id] = vertMS[id] = 0f;
-                pitchRad[id] = rollRad[id] = 0f;
+                if (air) PrepareFlightLimits(id, a.wings, a.stallSpeedMS);
+                flight[id] = default;
+                if (air) flight[id].SetAttitude(FlightMotion.Angle(a.yaw), 0, 0);
                 landed[id] = false;
                 orbitSide[id] = 0;
                 vaporize[id] = false;
                 boostUntil[id] = 0f;
                 landings[id] = default;
-                airHoldPoints[id] = default;
+                airHoldPoints[id] = air ? new AirHoldPoint { Set = true, X = a.x, Z = a.z } : default;
+                owaApproaches[id] = default;
                 if (air)
                 {
+                    airCheckPhase[id] = PickAirCheckPhase(airWorld.Seed, id);
                     airSlots.Add(id);
                     float ground = terrain.HeightAt((int)a.x, (int)a.z);
                     if (a.startLanded)
@@ -207,43 +265,60 @@ namespace Sim.Core
                     {
                         float alt = a.spawnAltM > 0f ? a.spawnAltM : minFlightM[id];
                         SetBaseY(id, ground + alt);
+                        if (IsForwardOnly(id))
+                            flight[id].Velocity = flight[id].Attitude.Nose.Scale(flightLimits[id].Minimum, SimFixed.OneQ30);
                     }
                 }
             }
 
-            // ---- per-tick behavior ----
+            // Select the order intent. AirIntegrate resolves edge and
+            // separation advisories before rotating, applying forces and moving.
             internal void AirAct(int id, ref TrackedUnit u, float dt, float now)
             {
                 float terrainH = terrain.HeightAt((int)u.x, (int)u.z);
                 float pref = AirPrefAlt(id);
-                float speed = (float)Math.Sqrt(velXMS[id] * velXMS[id] + velZMS[id] * velZMS[id]);
+                float speed = CurrentSpeed(id);
                 movementFractionQ[id] = topSpeed[id] > 0f
                     ? SimFixed.RatioQ30((int)Math.Min(speed * 1000d, 1000000000d), (int)(topSpeed[id] * 1000d))
                     : 0;
                 var order = orders[id].order;
+                flightControl = new AirControl { Bearing = u.yaw, Speed = IsForwardOnly(id) ? minSpeedMS[id] : 0f };
+                airSteering = default;
+                forecastFlightFloor = float.NegativeInfinity;
                 if (order != UnitOrder.Land)
                     ResetLandingApproach(id);
                 if (now < boostUntil[id])
                 {
+                    airAdvisories[id] = default;
                     AssistedTakeoff(id, ref u, dt, terrainH);
                     return;
                 }
                 if (landed[id])
                 {
+                    airAdvisories[id] = default;
                     LandedAct(id, ref u, dt, now, terrainH, order);
-                    if (now >= boostUntil[id]) AirUpdatePose(id, dt);
                     return;
                 }
                 if (order == UnitOrder.Board)
                 {
+                    airAdvisories[id] = default;
                     FinishOrder(id);
+                    DecelerateAir(id, ref u, dt);
                     return;
                 }
-                // Compute one advisory from the tick-start poses. Waypoint and
+                int autoTarget = (order == UnitOrder.AttackMove || order == UnitOrder.Idle && queued[id].Count == 0)
+                    && AirMayAutoEngage(id) ? AirAcquire(id, u, now) : -1;
+                // Use the advisory from the latest scheduled scan. Waypoint and
                 // separation steering share a turn, while edge avoidance may
                 // apply its own additional yaw/bank step.
-                bool explicitDive = detonates[id] && (order == UnitOrder.Chase || order == UnitOrder.AttackGround);
-                airSteering = IsLandingFinal(id) || explicitDive ? default : PredictAirSeparation(id, u);
+                bool dive = detonates[id] &&
+                    (order == UnitOrder.Chase || order == UnitOrder.AttackGround || autoTarget >= 0);
+                if (!dive)
+                    ResetOwaApproach(id);
+                if (IsLandingFinal(id))
+                    airAdvisories[id] = default;
+                else if (!dive)
+                    UpdateAirAdvisory(id, u);
                 if (order == UnitOrder.Land)
                 {
                     AirLanding(id, ref u, dt, now);
@@ -257,12 +332,12 @@ namespace Sim.Core
                     if (queued[id].Count > 0)
                     {
                         FinishOrder(id);
+                        AirClimbToward(id, terrainH + pref, dt);
+                        AirIntegrate(id, ref u, dt);
                         return;
                     }
-                    bool engage = order == UnitOrder.Idle && AirMayAutoEngage(id);
-                    int target = engage ? AirAcquire(id, u, now) : -1;
-                    if (target >= 0)
-                        AirEngage(id, ref u, target, dt, now, terrainH, pref);
+                    if (autoTarget >= 0)
+                        AirEngage(id, ref u, autoTarget, dt, now, terrainH, pref);
                     else
                         AirHold(id, ref u, dt, now, terrainH, pref);
                 }
@@ -285,10 +360,8 @@ namespace Sim.Core
                 }
                 else if (order == UnitOrder.AttackMove)
                 {
-                    int target = AirMayAutoEngage(id)
-                        ? AirAcquire(id, u, now) : -1;
-                    if (target >= 0)
-                        AirEngage(id, ref u, target, dt, now, terrainH, pref);
+                    if (autoTarget >= 0)
+                        AirEngage(id, ref u, autoTarget, dt, now, terrainH, pref);
                     else if (AirTravel(id, ref u, orders[id].destX, orders[id].destZ, pref, topSpeed[id], dt, now))
                     {
                         FinishOrder(id);
@@ -301,6 +374,7 @@ namespace Sim.Core
                     TrackedUnit t;
                     if (target < 0 || !IsAlive(target) || IsInside(target) || !tracker.TryGet(target, out t))
                     {
+                        ResetOwaApproach(id);
                         DecelerateAir(id, ref u, dt);
                         FinishOrder(id);
                         return;
@@ -310,8 +384,8 @@ namespace Sim.Core
                 else if (order == UnitOrder.AttackGround)
                 {
                     if (detonates[id])
-                        AirDiveToPoint(id, ref u, orders[id].attackX,
-                            terrain.HeightAt((int)orders[id].attackX, (int)orders[id].attackZ), orders[id].attackZ, dt, now);
+                        AirDiveToTarget(id, ref u, orders[id].attackX,
+                            terrain.HeightAt((int)orders[id].attackX, (int)orders[id].attackZ), orders[id].attackZ, dt);
                     else
                     {
                         float range = MaxRangeOf(id);
@@ -322,8 +396,8 @@ namespace Sim.Core
                                 AirOrbitPoint(id, ref u, orders[id].attackX, orders[id].attackZ, pref, dt);
                             else
                             {
+                                FaceAirBearing(MathF.Atan2(dx, dz));
                                 AirHold(id, ref u, dt, now, terrainH, pref);
-                                FaceAirBearing(id, ref u, MathF.Atan2(dx, dz), dt);
                             }
                             FireAtPoint(id, ref u, orders[id].attackX, orders[id].attackZ, dt, now);
                         }
@@ -331,7 +405,6 @@ namespace Sim.Core
                             AirTravel(id, ref u, orders[id].attackX, orders[id].attackZ, pref, topSpeed[id], dt, now);
                     }
                 }
-                AirUpdatePose(id, dt);
             }
 
             bool AirMayAutoEngage(int id)
@@ -372,16 +445,19 @@ namespace Sim.Core
             // Steady station-keeping: rotary hover, forward-only orbit.
             void AirHold(int id, ref TrackedUnit u, float dt, float now, float terrainH, float pref)
             {
+                // Older saves can contain an idle order without a saved point.
+                if (orders[id].order == UnitOrder.Idle && !airHoldPoints[id].Set)
+                    CaptureIdlePoint(id, u.x, u.z);
                 if (IsForwardOnly(id))
                     AirOrbitPoint(id, ref u, orders[id].destX, orders[id].destZ, pref, dt);
-                else if (orders[id].order == UnitOrder.HoldFire)
+                else if (orders[id].order == UnitOrder.Idle || orders[id].order == UnitOrder.HoldFire)
                     AirTravel(id, ref u, orders[id].destX, orders[id].destZ, pref, topSpeed[id], dt, now);
                 else
                 {
-                    AirBrakeTo(id, 0f, dt);
+                    AirBrakeTo(0f);
                     AirClimbToward(id, terrainH + pref, dt);
-                    AirSeparate(id, ref u, dt);
-                    AirAvoidEdge(id, ref u, dt);
+
+
                     AirIntegrate(id, ref u, dt);
                 }
             }
@@ -396,7 +472,7 @@ namespace Sim.Core
                 if (detonates[id])
                 {
                     float aimY = BaseY(target) + TopHeightM(target) * 0.5f;
-                    AirDiveToTarget(id, ref u, t.x, aimY, t.z, dt, now, target);
+                    AirDiveToTarget(id, ref u, t.x, aimY, t.z, dt, target);
                     return;
                 }
                 float range = MaxRangeOf(id);
@@ -421,125 +497,358 @@ namespace Sim.Core
                 }
                 else
                 {
-                    AirBrakeTo(id, 0f, dt);
+                    AirBrakeTo(0f);
                     AirClimbToward(id, wantY, dt);
-                    FaceAirBearing(id, ref u, MathF.Atan2(dx, dz), dt);
-                    AirSeparate(id, ref u, dt);
-                    AirAvoidEdge(id, ref u, dt);
+                    FaceAirBearing(MathF.Atan2(dx, dz));
+
+
                     AirIntegrate(id, ref u, dt);
                 }
                 FireAt(id, ref u, target, dt, now);
             }
 
-            // Point the nose at a 3D point and fly into it. Used by detonates
-            // (AttackGround dives and Chase dives share it through callers).
-            void AirDiveToPoint(int id, ref TrackedUnit u, float px, float groundY, float pz, float dt, float now)
+            // Chase and Attack Ground share the same setup and terminal pilot.
+            void AirDiveToTarget(int id, ref TrackedUnit u, float px, float py, float pz, float dt, int target = -1)
             {
-                AirDiveToTarget(id, ref u, px, groundY, pz, dt, now);
-            }
-
-            void AirDiveToTarget(int id, ref TrackedUnit u, float px, float py, float pz, float dt, float now, int target = -1)
-            {
+                var aim = new Vector3(px, py, pz);
+                var start = new Vector3(u.x, BaseY(id), u.z);
                 float dx = px - u.x, dz = pz - u.z;
-                float dist = (float)Math.Sqrt(dx * dx + dz * dz);
-                float bearing = (float)Math.Atan2(dx, dz);
+                float distance = MathF.Sqrt(dx * dx + dz * dz);
+                float bearing = MathF.Atan2(dx, dz);
+                float headingError = Math.Abs(WrapPiLocal(bearing - u.yaw));
+                float ground = terrain.HeightAt((int)u.x, (int)u.z);
                 bool deck = IsDeckFlight(id);
-                float closingSpeed = (velXMS[id] * dx + velZMS[id] * dz) / Math.Max(dist, 0.01f);
-                float interceptTime = MathF.Sqrt(2f * Math.Abs(BaseY(id) - py) / DiveAccelerationMS2);
-                bool deckFinal = deck && (dist <= 1f || (closingSpeed > CurrentSpeed(id) * 0.75f &&
-                    dist <= closingSpeed * (interceptTime + 0.25f)));
-                airSteering = PredictAirSeparation(id, u, target, new System.Numerics.Vector2(px, pz),
-                    maintainTerrainClearance: deck && !deckFinal);
-                TurnAirToward(id, ref u, SteerAirBearing(bearing), dt);
-                float thrust = forwardAcceleration[id] * dt;
-                if (thrust <= 0f) thrust = Math.Max(topSpeed[id], 10f) * dt;
-                velXMS[id] += (float)Math.Sin(u.yaw) * thrust;
-                velZMS[id] += (float)Math.Cos(u.yaw) * thrust;
-                float speed = (float)Math.Sqrt(velXMS[id] * velXMS[id] + velZMS[id] * velZMS[id]);
-                if (speed > topSpeed[id] && topSpeed[id] > 0f)
+                ref var plan = ref owaApproaches[id];
+                if (plan.Angle == 0 || plan.Deck != deck || plan.Target != target ||
+                    target < 0 && (plan.X != px || plan.Z != pz))
                 {
-                    velXMS[id] *= topSpeed[id] / speed;
-                    velZMS[id] *= topSpeed[id] / speed;
-                    speed = topSpeed[id];
-                }
-                // Attack glidepath into the aim point: the floor drops with
-                // distance so a high munition dives steeply while a low one
-                // comes in mostly horizontal, tracking the target height
-                // itself in the final stretch. Only detonates dive, so
-                // ground contact there is the detonation itself.
-                // An aligned dive holds max speed all the way in. Off-axis
-                // it sheds to the speed the yaw rate can turn onto the
-                // target at this distance; a fast munition that held max
-                // speed while sideways to the target would overshoot into
-                // a stable orbit and never descend to the detonation.
-                bool terminal = dist < 60f;
-                float terrainH = terrain.HeightAt((int)u.x, (int)u.z);
-                float maxY = maxHeightM[id] > 0f ? terrainH + maxHeightM[id] : float.MaxValue;
-                float floor;
-                if (terminal)
-                    floor = py;
-                else
-                {
-                    floor = py + Math.Max(0f, (dist - 30f) * 0.35f);
-                    if (dist > 30f && (dist - 30f) * 0.35f >= minFlightM[id])
-                        floor = Math.Max(floor, terrainH + minFlightM[id]);
-                }
-                floor = Math.Min(floor, maxY);
-                {
-                    // Gate on the velocity direction, not the nose: in a
-                    // pursuit orbit the nose tracks the target while the
-                    // velocity runs tangential, and releasing on nose
-                    // alignment alone lets the munition re-accelerate into
-                    // a stable orbit every pass instead of converging.
-                    float velBearing = speed > 5f
-                        ? (float)Math.Atan2(velXMS[id], velZMS[id])
-                        : bearing;
-                    float verr = Math.Abs(WrapPiLocal(bearing - velBearing));
-                    float wantH = float.MaxValue;
-                    if (verr > 0.35f)
-                        wantH = Math.Max(8f, 0.7f * Math.Max(rotRad[id], 0.05f) * dist);
-                    if (speed > wantH && speed > 0f && wantH < float.MaxValue)
+                    float height = start.Y - py;
+                    plan = new OwaApproach
                     {
-                        float cut = Math.Min(speed - wantH, Math.Max(braking[id], 4f) * dt * 3f);
-                        velXMS[id] *= (speed - cut) / speed;
-                        velZMS[id] *= (speed - cut) / speed;
-                        speed -= cut;
+                        Angle = OwaDiveAngle(deck ? 0f : height),
+                        Target = target, X = px, Z = pz, SetupAltitude = start.Y, Deck = deck
+                    };
+                }
+
+                float slope = MathF.Tan(plan.Angle * (MathF.PI / 180f));
+                float speed = topSpeed[id];
+                bool forward = IsForwardOnly(id);
+                if (deck && IsQuadPlus(id))
+                {
+                    var surface = airWorld.GetSurface((int)(px * 100f), (int)(pz * 100f));
+                    if (surface.SurfaceId != 0 && airWorld.TryGetTerrainFeature(surface.SurfaceId, out var feature) &&
+                        feature.Kind == FeatureKind.Trench)
+                    {
+                        // Start braking before the lip so the quad has time
+                        // to follow the drop and still point the nose at the aim.
+                        const float trenchEntrySpeed = 6f;
+                        float brakingRun = Math.Max(0f, distance - 6f);
+                        float deceleration = Math.Max(1f, forwardAcceleration[id] * 0.3f);
+                        speed = Math.Min(speed, MathF.Sqrt(trenchEntrySpeed * trenchEntrySpeed +
+                            2f * deceleration * brakingRun));
                     }
                 }
-                if (deck && !deckFinal)
+                if (plan.Extending && (flight[id].AvoidingEdge ||
+                    Vector2.DistanceSquared(new Vector2(u.x, u.z), new Vector2(plan.ExtensionX, plan.ExtensionZ)) < 10000f))
+                    plan.Extending = false;
+                if (forward && !plan.Extending && AirCheckDue(id) && !flight[id].AvoidingEdge)
                 {
-                    AirClimbToward(id, AirClampAlt(id, terrainH, terrainH + minFlightM[id]), dt);
+                    var limits = flightLimits[id];
+                    float pitchRate = Math.Max(0.1f, limits.Pitch / 1000000f * SimMath.TickRate);
+                    float lead = speed * (85f / pitchRate + 4f);
+                    if (headingError < 1.05f && (plan.Committed || distance <= 1.5f * Math.Max(0f, start.Y - py) / slope + lead))
+                    {
+                        int terminalSpeed = plan.Committed ? plan.Speed : limits.Top;
+                        var intercept = FindOwaIntercept(id, start, aim, terminalSpeed, plan.Committed, plan.Pitch);
+                        if (!plan.Committed && limits.Minimum > 0 && limits.Minimum < limits.Top &&
+                            (!intercept.Reachable || intercept.Angle > plan.Angle + 1f))
+                        {
+                            var slowed = FindOwaIntercept(id, start, aim, limits.Minimum, false, 0);
+                            intercept.FallsShort &= slowed.FallsShort;
+                            if (slowed.Reachable && (!intercept.Reachable ||
+                                Math.Abs(slowed.Angle - plan.Angle) < Math.Abs(intercept.Angle - plan.Angle)))
+                                intercept = slowed;
+                        }
+                        if (intercept.Reachable)
+                        {
+                            // Wait while the forecast can still steepen to the selected profile.
+                            // A legal intercept already steeper than requested is a late entry.
+                            float entryAngle = plan.Angle - (plan.Angle == 15 && !deck ? 3f : 2f);
+                            if (plan.Committed || start.Y <= py || intercept.LastChance || intercept.Angle >= entryAngle)
+                            {
+                                plan.Committed = true;
+                                plan.Pitch = intercept.Pitch;
+                                plan.Speed = intercept.Speed;
+                            }
+                        }
+                        else if (plan.Committed && intercept.Blocked)
+                            plan.Committed = false;
+                        else if (!plan.Committed && intercept.FallsShort && headingError <= 0.35f)
+                            ExtendOwaApproach(id, ref plan, aim, bearing, lead, slope);
+                    }
+                    else if (headingError >= 1.05f)
+                    {
+                        // The aim has passed outside the direct approach. Establish
+                        // a new approach at the current altitude before trying again.
+                        plan.Committed = false;
+                    }
                 }
-                else if (deckFinal)
+                else if (!forward)
                 {
-                    // Solve for the vertical acceleration needed to reach the aim height
-                    // as the current horizontal motion reaches the target.
-                    float tgo = Math.Max(dt, dist / Math.Max(closingSpeed, 8f));
-                    float remaining = py - BaseY(id) - vertMS[id] * tgo;
-                    float accel = 2f * remaining / (tgo * (tgo + dt));
-                    vertMS[id] += Math.Clamp(accel, -DiveAccelerationMS2, DiveAccelerationMS2) * dt;
+                    float run = Math.Max(0f, start.Y - py) / slope;
+                    plan.Committed = (plan.Committed || distance <= Math.Max(3f, run)) &&
+                        OwaPathClear(id, start, aim, aim, 0f, 3f);
                 }
-                else
+
+                if (flight[id].AvoidingEdge)
+                    plan.Committed = false;
+                UpdateAirAdvisory(id, u, target, new Vector2(px, pz), maintainTerrainClearance: !plan.Committed);
+                flightControl.Bearing = plan.Extending
+                    ? InterceptBearing(id, u, plan.ExtensionX - u.x, plan.ExtensionZ - u.z)
+                    : plan.Committed || !forward ? bearing : InterceptBearing(id, u, dx, dz);
+                flightControl.Speed = forward && !plan.Committed && headingError > 0.35f
+                    ? Math.Clamp(distance * TurnRateAt(id, CurrentSpeed(id)), minSpeedMS[id], speed) : speed;
+                // A hovering quad can translate sideways before its nose has
+                // turned. Align in place before accelerating on a short run.
+                bool alignRotary = !forward && headingError > 0.2f && distance < 20f && CurrentSpeed(id) < 3f;
+                if (alignRotary)
                 {
-                    // Higher approaches follow the existing steep-to-shallow glidepath.
-                    float tgo = dist / Math.Max(speed, 8f);
-                    float need = (floor - BaseY(id)) / Math.Max(Math.Min(tgo, 1.5f), 0.3f);
-                    need = Math.Max(-60f, Math.Min(20f, need));
-                    float dv = need - vertMS[id];
-                    float vstep = DiveAccelerationMS2 * dt;
-                    vertMS[id] += Math.Max(-vstep, Math.Min(vstep, dv));
-                    vertMS[id] = Math.Max(-60f, Math.Min(20f, vertMS[id]));
+                    flightControl.Face = true;
+                    flightControl.Speed = 0f;
                 }
-                if (!deck && terminal && BaseY(id) - py < 5f)
+                else if (plan.Committed && !forward)
                 {
-                    // Committed: never level off at the aim height into an
-                    // orbit. Punch through to the target or the ground so
-                    // the detonation always resolves.
-                    vertMS[id] = Math.Min(vertMS[id], -15f);
+                    flightControl.Face = true;
+                    float rise = py - start.Y - TopHeightM(id) * 0.5f;
+                    float range = Math.Max(0.01f, MathF.Sqrt(distance * distance + rise * rise));
+                    float closing = Math.Min(2f, speed / range);
+                    flightControl.Speed = distance * closing;
+                    // A body-center intercept can spend its vertical margin
+                    // correcting for the slower descent response near contact.
+                    flightControl.VerticalSpeed = rise * closing * (target >= 0 ? 1.25f : 1f);
+                    // Let the rotor attitude track the intercept velocity
+                    // until the final ticks, when the warhead needs to point
+                    // at the aim to meet it on contact.
+                    flightControl.OwaTerminal = range <= Math.Max(3f, AirVelocity(id).Length() * dt * 5f);
+                    flightControl.OwaPitch = FlightMotion.Bearing((long)(rise * 1000f),
+                        Math.Max(1L, (long)(distance * 1000f)));
                 }
-                AirSeparate(id, ref u, dt);
-                AirAvoidEdge(id, ref u, dt);
+                else if (plan.Committed)
+                {
+                    flightControl.OwaTerminal = true;
+                    flightControl.OwaPitch = plan.Pitch;
+                    flightControl.Speed = plan.Speed / 1000f;
+                }
+                if (!plan.Committed)
+                {
+                    float approach = deck ? ground + minFlightM[id] : Math.Min(start.Y, plan.SetupAltitude);
+                    AirClimbToward(id, AirClampAlt(id, ground, approach), dt);
+                }
                 AirIntegrate(id, ref u, dt);
+            }
+
+            void ExtendOwaApproach(int id, ref OwaApproach plan, Vector3 aim, float bearing, float lead, float slope)
+            {
+                // Continue through the aim and turn back from a waypoint
+                // beyond the needed setup distance. This escapes a turn
+                // circle that cannot contain a usable terminal entry.
+                float margin = Math.Min(EdgeMarginM, EdgeMarginFraction * Math.Min(terrain.Width, terrain.Height)) + 100f;
+                float turnRoom = MinOrbitM(id) * 1.5f;
+                float wanted = Math.Max(0f, plan.SetupAltitude - aim.Y) / slope + lead + turnRoom;
+                float best = 0f;
+                for (int i = 0; i < 5; i++)
+                {
+                    float course = i == 0 ? bearing : (i - 1) * (MathF.PI * 0.5f);
+                    float x = MathF.Sin(course), z = MathF.Cos(course);
+                    float availableX = Math.Abs(x) < 0.001f ? float.PositiveInfinity
+                        : ((x > 0f ? terrain.Width - margin : margin) - aim.X) / x;
+                    float availableZ = Math.Abs(z) < 0.001f ? float.PositiveInfinity
+                        : ((z > 0f ? terrain.Height - margin : margin) - aim.Z) / z;
+                    float available = Math.Min(wanted, Math.Min(availableX, availableZ));
+                    if (available <= best) continue;
+                    best = available;
+                    plan.ExtensionX = aim.X + x * available;
+                    plan.ExtensionZ = aim.Z + z * available;
+                }
+                plan.Extending = best > 100f;
+                if (plan.Extending && !plan.Deck && best < wanted)
+                    plan.SetupAltitude = Math.Min(plan.SetupAltitude, aim.Y + Math.Max(0f, best - lead - turnRoom) * slope);
+            }
+
+            OwaIntercept FindOwaIntercept(int id, Vector3 start, Vector3 aim, int speed, bool committed, int previousPitch)
+            {
+                float dx = aim.X - start.X, dz = aim.Z - start.Z;
+                float run = MathF.Sqrt(dx * dx + dz * dz);
+                float xAxis = dx / Math.Max(0.01f, run), zAxis = dz / Math.Max(0.01f, run);
+                float width = Math.Max(4f, BodyLengthM(id));
+                var intercept = new OwaIntercept { Speed = speed };
+                if (committed)
+                {
+                    float previousMiss = ForecastOwa(id, start, aim, run, xAxis, zAxis, previousPitch, speed,
+                        true, out intercept.Angle, out float previousLateral);
+                    if (Math.Abs(previousMiss) <= Math.Clamp(run * 0.001f, 0.02f, 0.3f) && previousLateral <= width)
+                    {
+                        intercept.Pitch = previousPitch;
+                        intercept.Reachable = true;
+                        return intercept;
+                    }
+                    intercept.Blocked = float.IsPositiveInfinity(previousMiss);
+                }
+                int down = OwaMaxNoseDown;
+                int up = committed || start.Y <= aim.Y ? 45000000 : 0;
+                float low = ForecastOwa(id, start, aim, run, xAxis, zAxis, down, speed, false, out float lowAngle, out _);
+                float scanTravel = flight[id].Velocity.Length * (0.001f * AirCheckInterval / SimMath.TickRate);
+                float scanDrop = scanTravel * MathF.Tan(Math.Clamp(lowAngle, 0f, 80f) * (MathF.PI / 180f));
+                intercept.LastChance = -low <= scanDrop + 3f;
+                intercept.FallsShort = low > 0f;
+                if (intercept.FallsShort)
+                    return intercept;
+                // Solve for the pitch request whose projected path intersects
+                // the target plane at the aim elevation.
+                for (int i = 0; i < 12 && up - down > 20000; i++)
+                {
+                    int test = (down + up) / 2;
+                    float error = ForecastOwa(id, start, aim, run, xAxis, zAxis, test, speed, false, out _, out _);
+                    if (error < 0f) down = test;
+                    else up = test;
+                }
+                intercept.Pitch = (down + up) / 2;
+                float miss = ForecastOwa(id, start, aim, run, xAxis, zAxis, intercept.Pitch, speed,
+                    true, out intercept.Angle, out float lateral);
+                intercept.Blocked |= float.IsPositiveInfinity(miss);
+                intercept.Reachable = Math.Abs(miss) <= 4f && lateral <= width;
+                return intercept;
+            }
+
+            float ForecastOwa(int id, Vector3 start, Vector3 aim, float run, float xAxis, float zAxis,
+                int pitch, int speed, bool checkTerrain, out float angle, out float lateral)
+            {
+                var motion = flight[id];
+                var limits = flightLimits[id];
+                var last = start;
+                float along = 0f;
+                int forecastTicks = Math.Min(OwaForecastTicks, Math.Abs(pitch - motion.Pitch) / Math.Max(1, limits.Pitch) + 85);
+                for (int tick = 0; tick < forecastTicks; tick++)
+                {
+                    int yaw = FlightMotion.Angle(MathF.Atan2(aim.X - last.X, aim.Z - last.Z));
+                    StepOwaForward(ref motion, limits, yaw, pitch, speed, false);
+                    var v = motion.Velocity;
+                    var next = last + new Vector3(v.X, v.Z, v.Y) * (0.001f / SimMath.TickRate);
+                    float advance = (next.X - start.X) * xAxis + (next.Z - start.Z) * zAxis;
+                    if (advance >= run)
+                    {
+                        var hit = Vector3.Lerp(last, next, Math.Clamp((run - along) / Math.Max(0.001f, advance - along), 0f, 1f));
+                        return OwaForecastResult(id, aim, hit, last, v, checkTerrain, out angle, out lateral);
+                    }
+                    if (checkTerrain && !OwaPathClear(id, last, next, aim, run - advance, 0f))
+                    {
+                        angle = 0f;
+                        lateral = float.PositiveInfinity;
+                        return float.PositiveInfinity;
+                    }
+                    last = next;
+                    along = advance;
+                }
+
+                // Once the pitch transient has settled, project the remaining
+                // straight run. Recompute from the live state on the next scan.
+                var velocity = motion.Velocity;
+                float closing = (velocity.X * xAxis + velocity.Y * zAxis) / 1000f;
+                float time = (run - along) / Math.Max(0.1f, closing);
+                var end = last + new Vector3(velocity.X, velocity.Z, velocity.Y) * (time / 1000f);
+                return OwaForecastResult(id, aim, end, last, velocity, checkTerrain, out angle, out lateral);
+            }
+
+            float OwaForecastResult(int id, Vector3 aim, Vector3 end, Vector3 last, FlightVector velocity,
+                bool checkTerrain, out float angle, out float lateral)
+            {
+                angle = MathF.Atan2(-velocity.Z, MathF.Sqrt((float)velocity.X * velocity.X + (float)velocity.Y * velocity.Y))
+                    * (180f / MathF.PI);
+                lateral = new Vector2(aim.X - end.X, aim.Z - end.Z).Length();
+                if (checkTerrain && !OwaPathClear(id, last, end, aim, 0f, 4f))
+                    return float.PositiveInfinity;
+                return end.Y - aim.Y;
+            }
+
+            bool OwaPathClear(int id, Vector3 start, Vector3 end, Vector3 aim, float remaining, float exempt)
+            {
+                float length = new Vector2(end.X - start.X, end.Z - start.Z).Length();
+                int samples = Math.Max(1, (int)MathF.Ceiling(length * 2f));
+                for (int i = 1; i <= samples; i++)
+                {
+                    float fraction = i / (float)samples;
+                    if (remaining + (1f - fraction) * length <= exempt) break;
+                    Vector3 p = Vector3.Lerp(start, end, fraction);
+                    if (!terrain.InBounds((int)MathF.Floor(p.X), (int)MathF.Floor(p.Z)) ||
+                        p.Y <= terrain.HeightAt((int)p.X, (int)p.Z))
+                        return false;
+                }
+                if (airWorld.buildingRayIndex != null)
+                {
+                    float halfHeight = TopHeightM(id) * 0.5f;
+                    var body = new AirBox(start + Vector3.UnitY * halfHeight, HitboxHalfWidth(id),
+                        HitboxHalfLength(id), halfHeight, MathF.Atan2(end.X - start.X, end.Z - start.Z));
+                    airWorld.buildingRayIndex.Query(FlightBounds(start, end, body.Radius), airBuildings);
+                    foreach (uint key in airBuildings)
+                    {
+                        var building = BuildingAirBox(airWorld.buildingRayBoxes[key]);
+                        bool aimInside = building.DistanceSquaredToCorner(aim) == 0f &&
+                            Math.Abs(aim.Y - building.Center.Y) <= building.Height;
+                        if (!aimInside && SweepAirBoxes(body, building, end - start, out _))
+                            return false;
+                    }
+                }
+                return true;
+            }
+
+            static void StepOwaForward(ref FlightMotion motion, FlightLimits limits, int yaw, int pitch,
+                int speed, bool edge)
+            {
+                int turn = Math.Clamp(FlightMotion.Wrap(yaw - motion.Yaw), -limits.Yaw, limits.Yaw);
+                int heading = FlightMotion.Wrap(motion.Yaw + turn);
+                SimDirectAim.SinCosFull(heading, out long sx, out long cz);
+                const long q = SimFixed.OneQ30;
+                var v = motion.Velocity;
+                int side = (int)(v.Length * (turn * FlightMotion.RadiansPerMicrodegree) -
+                    (v.X * cz - v.Y * sx) / q / 22);
+                int roll = Math.Clamp(FlightMotion.Bearing(side, FlightMotion.Gravity), -26000000, 26000000);
+                motion.Turn(limits, yaw, pitch, roll, edge);
+                // Bias the force request vertically as the nose slews. The
+                // shared integrator projects it into the actual thrust cone.
+                var request = motion.Attitude.Nose.Scale(limits.Thrust, q);
+                int vertical = request.Z + Math.Clamp(pitch / 5000, -2 * FlightMotion.Gravity, 2 * FlightMotion.Gravity);
+                motion.Apply(limits, new FlightVector(request.X + (int)(cz * side / q),
+                    request.Y - (int)(sx * side / q), vertical), speed, false, preserveBrake: speed < limits.Top);
+            }
+
+            // Find the shorter of the two turn-then-straight approaches
+            // that can reach the point at the aircraft's current turn radius.
+            float InterceptBearing(int id, TrackedUnit unit, float dx, float dz)
+            {
+                float bearing = MathF.Atan2(dx, dz);
+                if (Math.Abs(WrapPiLocal(bearing - unit.yaw)) < 0.07f) return bearing;
+                float speed = Math.Max(minSpeedMS[id], CurrentSpeed(id));
+                float radius = speed / TurnRateAt(id, speed) * 1.05f;
+                float rightX = MathF.Cos(unit.yaw), rightZ = -MathF.Sin(unit.yaw);
+                float bestCourse = bearing, bestLength = float.MaxValue;
+                for (int turn = -1; turn <= 1; turn += 2)
+                {
+                    float x = dx - turn * rightX * radius;
+                    float z = dz - turn * rightZ * radius;
+                    float distance = MathF.Sqrt(x * x + z * z);
+                    if (distance < radius) continue;
+                    float straight = MathF.Sqrt(Math.Max(0f, distance * distance - radius * radius));
+                    float course = MathF.Atan2(x, z) + turn * MathF.Atan2(radius, straight);
+                    float arc = turn * WrapPiLocal(course - unit.yaw);
+                    if (arc < 0f) arc += 2f * MathF.PI;
+                    float length = radius * arc + straight;
+                    if (length >= bestLength) continue;
+                    bestLength = length;
+                    // A long arc can wrap beyond the controller's shortest
+                    // yaw delta, so explicitly start on the chosen side.
+                    bestCourse = unit.yaw + turn * Math.Min(arc, MathF.PI * 0.5f);
+                }
+                return bestCourse;
             }
 
             // Travel toward a ground point at the given AGL. Returns true on arrival.
@@ -547,229 +856,100 @@ namespace Sim.Core
             {
                 float ox = dx - u.x, oz = dz - u.z;
                 float dist = (float)Math.Sqrt(ox * ox + oz * oz);
-                // Forward-only aircraft cannot stop on the point: arriving
-                // means entering a stable orbit, so the disc covers the
-                // minimum orbit radius.
-                float arrivalR = Math.Max(ArrivalM, CurrentSpeed(id) * 0.5f);
+                float arrival = IsForwardOnly(id) ? Math.Max(ArrivalM, MinOrbitM(id) * 0.35f) : ArrivalM;
+                float bearing = MathF.Atan2(ox, oz);
                 if (IsForwardOnly(id))
-                    arrivalR = Math.Max(arrivalR, MinOrbitM(id) * 1.2f);
-                if (dist <= arrivalR)
                 {
-                    // F-038: quads creep the last metres instead of
-                    // braking to a stop outside the arrival disc.
-                    if (airClass[id] == AirMovementClass.QuadPlus && dist > ArrivalM)
-                        SteerAirVelocity(id, ref u, (float)Math.Atan2(ox, oz),
-                            Math.Min(8f, dist), dt, faceBearing: false);
-                    else if (IsRotary(id)) AirBrakeTo(id, 0f, dt);
-                    else if (airSteering.X != 0f || airSteering.Z != 0f)
-                        TurnAirToward(id, ref u, SteerAirBearing(u.yaw), dt);
-                    float terrainH = terrain.HeightAt((int)u.x, (int)u.z);
-                    float arriveGround = FollowsTerrain(id) ? terrainH : terrain.HeightAt((int)dx, (int)dz);
-                    AirClimbToward(id, arriveGround + agl, dt);
-                    AirSeparate(id, ref u, dt);
-                    AirAvoidEdge(id, ref u, dt);
-                    AirIntegrate(id, ref u, dt);
-                    return dist <= ArrivalM || (IsForwardOnly(id) && dist <= arrivalR);
-                }
-                // Cruise bleeds speed from ~340 m out. Inside 300 m the
-                // terminal phase holds a constant speed: a distance-coupled
-                // target settles into a self-sustaining orbit, while a
-                // constant speed spirals into the arrival disc.
-                // F-038: quad-plus flies the time-optimal stopping curve
-                // instead of the distance-coupled crawl, so the fastest way
-                // to the destination is actually fast.
-                bool quad = airClass[id] == AirMovementClass.QuadPlus;
-                float want;
-                if (IsForwardOnly(id) && dist < 300f && minSpeedMS[id] > 0f)
-                    want = Math.Min(speed, minSpeedMS[id]);
-                else if (quad)
-                    want = speed;
-                else
-                    want = Math.Min(speed, Math.Max(IsForwardOnly(id) ? minSpeedMS[id] : 0f, dist * 0.15f));
-                if (IsRotary(id))
-                {
-                    float bearing = (float)Math.Atan2(ox, oz);
-                    float approach = quad
-                        ? Math.Min(want, (float)Math.Sqrt(2f * Math.Max(forwardAcceleration[id], 1f) *
-                            Math.Max(0f, dist - ArrivalM)) + 1f)
-                        : Math.Min(want, dist * 1.0f);
-                    SteerAirVelocity(id, ref u, bearing, approach, dt,
-                        faceBearing: !quad);
+                    flightControl.Bearing = InterceptBearing(id, u, ox, oz);
+                    flightControl.Speed = Math.Min(speed, Math.Max(minSpeedMS[id], dist * TurnRateAt(id, CurrentSpeed(id))));
                 }
                 else
                 {
-                    float bearing = (float)Math.Atan2(ox, oz);
-                    TurnAirToward(id, ref u, SteerAirBearing(bearing), dt);
-                    float sp = CurrentSpeed(id);
-                    if (sp < want)
-                    {
-                        float add = forwardAcceleration[id] * dt;
-                        velXMS[id] += (float)Math.Sin(u.yaw) * add;
-                        velZMS[id] += (float)Math.Cos(u.yaw) * add;
-                    }
-                    else if (sp > want)
-                    {
-                        float cut = Math.Min(sp - want, Math.Max(braking[id], 1f) * dt);
-                        velXMS[id] *= (sp - cut) / sp;
-                        velZMS[id] *= (sp - cut) / sp;
-                    }
-                    AirAutoThrottle(id, ref u, dt);
+                    // The local fastest approach accelerates toward the waypoint
+                    // and reserves enough distance to brake through a thrust reversal.
+                    float usable = Math.Max(1f, forwardAcceleration[id] * 0.3f);
+                    float reversalTime = FlightMotion.QuarterTurn * FlightMotion.RadiansPerMicrodegree /
+                        Math.Max(0.1f, rotRad[id]);
+                    float lead = Math.Min(dist * 0.8f, reversalTime * CurrentSpeed(id));
+                    float stop = MathF.Sqrt(2f * usable * Math.Max(0f, dist - lead - ArrivalM));
+                    float limit = IsDeckFlight(id) ? Math.Min(speed, 24f) : speed;
+                    float approach = Math.Min(limit, Math.Min(stop + 0.5f, dist * 1.1f));
+                    SteerAirVelocity(bearing, approach, faceBearing: !IsQuadPlus(id));
                 }
-                float terrainH2 = terrain.HeightAt((int)u.x, (int)u.z);
-                float refGround = FollowsTerrain(id) ? terrainH2 : terrain.HeightAt((int)dx, (int)dz);
-                AirClimbToward(id, refGround + agl, dt);
-                AirSeparate(id, ref u, dt);
-                AirAvoidEdge(id, ref u, dt);
+                float ground = terrain.HeightAt((int)u.x, (int)u.z);
+                float refGround = FollowsTerrain(id) ? ground : terrain.HeightAt((int)dx, (int)dz);
+                AirClimbToward(id, AirClampAlt(id, ground, refGround + agl), dt);
                 AirIntegrate(id, ref u, dt);
-                return false;
+                return dist <= arrival && (IsForwardOnly(id) || CurrentSpeed(id) <= 0.65f);
             }
 
-            // Forward-only loiter circle around a ground point at the given
-            // AGL. Minimum orbit distance comes from the turn radius and the
-            // minimum speed: R >= max(turnRadius, minSpeed / yawRate).
-            internal float MinOrbitM(int id)
+            float TurnRateAt(int id, float speed)
             {
-                float r = turnRadius[id];
-                float w = rotRad[id] > 0f ? rotRad[id] : 0.5f;
-                return Math.Max(r, minSpeedMS[id] / w);
+                var limits = flightLimits[id];
+                float yawRate = limits.Yaw * FlightMotion.RadiansPerMicrodegree * SimMath.TickRate;
+                // A 30 degree coordinated bank and at most 15 degrees of
+                // thrust deflection bound the available lateral acceleration.
+                float lateral = (limits.Wings ? GravityMS2 * 0.5f : 0f)
+                    + limits.Thrust * (SimMath.TickRate / 1000f) * 0.258819f;
+                return Math.Max(0.00001f, Math.Min(yawRate, lateral / Math.Max(1f, speed)));
             }
 
+            internal float MinOrbitM(int id) => Math.Max(10f, minSpeedMS[id] / TurnRateAt(id, minSpeedMS[id]));
+
+            // Hold a tangent and lead radial error from the current motion.
             void AirOrbitPoint(int id, ref TrackedUnit u, float cx, float cz, float agl, float dt)
             {
                 float ox = cx - u.x, oz = cz - u.z;
-                float dist = (float)Math.Sqrt(ox * ox + oz * oz);
-                float bearing = (float)Math.Atan2(ox, oz);
+                float dist = MathF.Sqrt(ox * ox + oz * oz);
+                float bearing = dist > 0.01f ? MathF.Atan2(ox, oz) : u.yaw;
                 if (orbitSide[id] == 0)
                 {
-                    float right = WrapPiLocal(bearing + (float)Math.PI * 0.5f - u.yaw);
-                    float left = WrapPiLocal(bearing - (float)Math.PI * 0.5f - u.yaw);
+                    float right = WrapPiLocal(bearing + MathF.PI * 0.5f - u.yaw);
+                    float left = WrapPiLocal(bearing - MathF.PI * 0.5f - u.yaw);
                     orbitSide[id] = Math.Abs(right) <= Math.Abs(left) ? 1 : -1;
                 }
-                float r = Math.Max(MinOrbitM(id), 10f);
-                float off = 90f - Math.Max(-45f, Math.Min(45f, (dist - r) / r * 45f));
-                float desired = bearing + orbitSide[id] * off * (float)Math.PI / 180f;
-                TurnAirToward(id, ref u, SteerAirBearing(desired), dt);
-                float loiter = Math.Max(minSpeedMS[id], topSpeed[id] * 0.3f);
-                float sp = CurrentSpeed(id);
-                if (sp < loiter)
-                {
-                    float add = Math.Max(forwardAcceleration[id], 1f) * dt;
-                    velXMS[id] += (float)Math.Sin(u.yaw) * add;
-                    velZMS[id] += (float)Math.Cos(u.yaw) * add;
-                }
-                else if (sp > Math.Max(loiter, minSpeedMS[id]) * 1.5f && braking[id] > 0f)
-                {
-                    float cut = Math.Min(sp - loiter, braking[id] * dt);
-                    velXMS[id] *= (sp - cut) / sp;
-                    velZMS[id] *= (sp - cut) / sp;
-                }
-                AirAutoThrottle(id, ref u, dt);
-                float terrainH = terrain.HeightAt((int)u.x, (int)u.z);
-                float refGround = FollowsTerrain(id) ? terrainH : terrain.HeightAt((int)cx, (int)cz);
-                AirClimbToward(id, refGround + agl, dt);
-                AirSeparate(id, ref u, dt);
-                AirAvoidEdge(id, ref u, dt);
+                float loiter = Math.Max(minSpeedMS[id] * 1.2f, topSpeed[id] * 0.3f);
+                float rate = TurnRateAt(id, loiter) * 0.88f;
+                float radius = Math.Max(10f, loiter / rate);
+                float off = MathF.PI * 0.5f - Math.Clamp((dist - radius) / radius, -0.8f, 0.8f);
+                flightControl.Bearing = bearing + orbitSide[id] * off;
+                flightControl.Speed = loiter;
+                flightControl.OrbitYawRate = -orbitSide[id] * rate;
+                float ground = terrain.HeightAt((int)u.x, (int)u.z);
+                float refGround = FollowsTerrain(id) ? ground : terrain.HeightAt((int)cx, (int)cz);
+                AirClimbToward(id, AirClampAlt(id, ground, refGround + agl), dt);
                 AirIntegrate(id, ref u, dt);
             }
 
-            // F-038: quad-plus translates without turning. The nose (true
-            // forward for weapons and vision) keeps its yaw while the
-            // velocity steers freely, including backward and sideways.
-            // Other rotary classes keep the old nose-follows-travel
-            // behavior so existing helos are unaffected.
-            void SteerAirVelocity(int id, ref TrackedUnit unit, float bearing, float speed, float dt,
-                bool faceBearing = true)
+            float CurrentSpeed(int id)
             {
-                float ax = MathF.Sin(bearing) * speed - velXMS[id];
-                float az = MathF.Cos(bearing) * speed - velZMS[id];
-                float step = Math.Max(forwardAcceleration[id], 1f) * dt;
-                float length = MathF.Sqrt(ax * ax + az * az);
-                float scale = length > step ? step / length : 1f;
-                velXMS[id] += ax * scale;
-                velZMS[id] += az * scale;
-                if (faceBearing)
-                    FaceAirBearing(id, ref unit, bearing, dt);
+                var v = flight[id].Velocity;
+                return new FlightVector(v.X, v.Y, 0).Length / 1000f;
             }
 
-            void FaceAirBearing(int id, ref TrackedUnit unit, float bearing, float dt)
+            internal float AirSpeed3D(int id) => flight[id].Velocity.Length / 1000f;
+
+            void SteerAirVelocity(float bearing, float speed, bool faceBearing = true)
             {
-                TurnToward(ref unit.yaw, bearing, rotRad[id] * dt);
+                flightControl.Bearing = bearing;
+                flightControl.Speed = speed;
+                flightControl.Face = faceBearing;
+            }
+
+            void FaceAirBearing(float bearing)
+            {
+                flightControl.Bearing = bearing;
+                flightControl.Face = true;
+            }
+
+            void TurnOnGround(int id, ref TrackedUnit unit, float bearing)
+            {
+                ref var motion = ref flight[id];
+                int step = FlightMotion.Angle(rotRad[id] / SimMath.TickRate);
+                int yawDelta = FlightMotion.Wrap(FlightMotion.Angle(bearing) - motion.Yaw);
+                motion.SetAttitude(motion.Yaw + Math.Clamp(yawDelta, -step, step), 0, 0);
+                unit.yaw = motion.Yaw * FlightMotion.RadiansPerMicrodegree;
                 tracker.CommitPose(unit);
-            }
-
-            void AirThrustTo(int id, TrackedUnit unit, float speed, float dt)
-            {
-                float add = Math.Min(Math.Max(speed - CurrentSpeed(id), 0f), Math.Max(forwardAcceleration[id], 1f) * dt);
-                velXMS[id] += MathF.Sin(unit.yaw) * add;
-                velZMS[id] += MathF.Cos(unit.yaw) * add;
-            }
-
-            // Forward-only auto-throttle: hold at least minimum speed with
-            // longitudinal thrust, never by teleporting the velocity.
-            void AirAutoThrottle(int id, ref TrackedUnit u, float dt)
-            {
-                if (!IsForwardOnly(id)) return;
-                float sp = CurrentSpeed(id);
-                if (sp < minSpeedMS[id] && minSpeedMS[id] > 0f)
-                {
-                    float add = Math.Max(forwardAcceleration[id], 1f) * dt;
-                    velXMS[id] += (float)Math.Sin(u.yaw) * add;
-                    velZMS[id] += (float)Math.Cos(u.yaw) * add;
-                }
-            }
-
-            float CurrentSpeed(int id) =>
-                (float)Math.Sqrt(velXMS[id] * velXMS[id] + velZMS[id] * velZMS[id]);
-
-            internal float AirSpeed3D(int id)
-            {
-                float h = CurrentSpeed(id);
-                float v = vertMS[id];
-                return (float)Math.Sqrt(h * h + v * v);
-            }
-
-            // Yaw toward a bearing at the yaw rate, same at all airspeeds
-            // (F-037): no speed-scaled turn factor. Returns the applied rate.
-            float TurnAirToward(int id, ref TrackedUnit u, float desired, float dt)
-            {
-                float before = u.yaw;
-                float err = WrapPiLocal(desired - u.yaw);
-                float step = rotRad[id] * dt;
-                if (err > step) u.yaw += step;
-                else if (err < -step) u.yaw -= step;
-                else u.yaw = desired;
-                u.yaw = WrapPiLocal(u.yaw);
-                tracker.CommitPose(u);
-                float applied = WrapPiLocal(u.yaw - before) / Math.Max(dt, 1e-6f);
-                rollRad[id] = Math.Max(-0.5f, Math.Min(0.5f, -applied * CurrentSpeed(id) * 0.02f));
-                AirBankToward(id, dt);
-                return applied;
-            }
-
-            // Banked lift (F-037): a forward-only aircraft rolls into its
-            // turn and the lift vector pulls the momentum vector toward the
-            // nose, limited to BankAuthorityMps2 of lateral acceleration.
-            // Without this, longitudinal thrust alone cannot tighten an
-            // orbit: the required centripetal force exceeds it and the
-            // arrival disc is unreachable. Drift persists because the pull
-            // is capped and lags the yaw rate.
-            internal const float BankAuthorityMps2 = 8f;
-
-            void AirBankToward(int id, float dt)
-            {
-                float sp = CurrentSpeed(id);
-                if (sp < 0.5f) return;
-                TrackedUnit u;
-                if (!tracker.TryGet(id, out u)) return;
-                float velBearing = (float)Math.Atan2(velXMS[id], velZMS[id]);
-                float err = WrapPiLocal(u.yaw - velBearing);
-                float maxTurn = BankAuthorityMps2 * dt / sp;
-                float turn = Math.Max(-maxTurn, Math.Min(maxTurn, err));
-                float s = (float)Math.Sin(turn), c = (float)Math.Cos(turn);
-                float vx = velXMS[id] * c + velZMS[id] * s;
-                float vz = -velXMS[id] * s + velZMS[id] * c;
-                velXMS[id] = vx;
-                velZMS[id] = vz;
             }
 
             static float WrapPiLocal(float a)
@@ -779,23 +959,22 @@ namespace Sim.Core
                 return a;
             }
 
-            // Vertical speed toward an absolute altitude with the
-            // gravity-lift tax (F-037): climbs pay, descents benefit.
+            float ClimbAuthority(int id) => IsForwardOnly(id)
+                ? Math.Max(0.6f, forwardAcceleration[id] * 0.17f)
+                : Math.Max(1f, forwardAcceleration[id] * 0.75f);
+
             void AirClimbToward(int id, float wantY, float dt)
             {
-                float dy = wantY - BaseY(id);
-                float climb = Math.Max(1f, vertAccelMS2[id] - gravAssistMS2[id]);
-                float sink = vertAccelMS2[id] + gravAssistMS2[id];
-                float want = Math.Max(-sink * 10f, Math.Min(climb * 10f, dy * 2f));
-                float rate = dy > 0f ? climb : sink;
-                float step = rate * dt;
-                // Deck flight budgets for this tick's travel before braking on later ticks.
-                float stop = IsDeckFlight(id)
-                    ? (float)Math.Sqrt(step * step + 2f * rate * Math.Abs(dy)) - step
-                    : (float)Math.Sqrt(2f * rate * Math.Max(Math.Abs(dy) - 0.5f, 0f));
-                want = Math.Max(-stop, Math.Min(stop, want));
-                float dv = want - vertMS[id];
-                vertMS[id] += Math.Max(-step, Math.Min(step, dv));
+                float dy = Math.Max(wantY, forecastFlightFloor) - BaseY(id);
+                float climb = ClimbAuthority(id);
+                float braking = dy >= 0f && IsRotary(id) ? GravityMS2 : climb;
+                float step = braking * dt;
+                float remaining = Math.Max(0f, Math.Abs(dy) - (IsDeckFlight(id) ? 0f : 0.05f));
+                float stop = MathF.Sqrt(step * step + 2f * braking * remaining) - step;
+                float maxClimb = IsForwardOnly(id) ? Math.Max(3f, CurrentSpeed(id) * 0.14f) : 40f;
+                float maxSink = IsForwardOnly(id) ? Math.Max(4f, CurrentSpeed(id) * 0.30f) : 60f;
+                flightControl.VerticalSpeed = Math.Clamp(dy * (IsForwardOnly(id) ? 0.45f : 1.4f),
+                    -Math.Min(stop, maxSink), Math.Min(stop, maxClimb));
             }
 
             float AirClampAlt(int id, float terrainH, float wantY)
@@ -805,102 +984,168 @@ namespace Sim.Core
                 return Math.Max(wantY, floor);
             }
 
-            void AirBrakeTo(int id, float speed, float dt)
-            {
-                float sp = CurrentSpeed(id);
-                if (sp <= speed) return;
-                float cut = Math.Min(sp - speed, Math.Max(braking[id], 1f) * dt);
-                if (cut <= 0f || sp <= 0f) return;
-                velXMS[id] *= (sp - cut) / sp;
-                velZMS[id] *= (sp - cut) / sp;
-            }
+            void AirBrakeTo(float speed) => flightControl.Speed = speed;
 
             void DecelerateAir(int id, ref TrackedUnit u, float dt)
             {
-                if (IsRotary(id)) AirBrakeTo(id, 0f, dt);
-                else AirBrakeTo(id, minSpeedMS[id], dt);
+                AirBrakeTo(IsForwardOnly(id) ? minSpeedMS[id] : 0f);
                 AirIntegrate(id, ref u, dt);
             }
 
             void AirIntegrate(int id, ref TrackedUnit u, float dt)
             {
-                nativePositions.TryAdvanceAir(ref u, velXMS[id] * 1000d, velZMS[id] * 1000d, dt);
-                // Read back clamped axes so the momentum state cannot
-                // balloon while the position is pinned at the map edge.
-                velXMS[id] = nativePositions.VelXMS(id);
-                velZMS[id] = nativePositions.VelZMS(id);
-                float cap = Math.Max(topSpeed[id] * 1.5f, 30f);
-                float sp = CurrentSpeed(id);
-                if (sp > cap && sp > 0f)
+                ref var motion = ref flight[id];
+                var limits = flightLimits[id];
+                bool rotor = IsRotary(id) || flightControl.GroundProfile;
+                if (flightControl.GroundProfile)
                 {
-                    velXMS[id] *= cap / sp;
-                    velZMS[id] *= cap / sp;
+                    // Explicit vertical landing is a runway-profile capability,
+                    // including the legacy forward-only zero-length strip.
+                    limits = new FlightLimits(AirMovementClass.QuadPlus, false, topSpeed[id], 0f, 0f,
+                        forwardAcceleration[id], rotRad[id]);
                 }
-                SetBaseY(id, BaseY(id) + vertMS[id] * dt);
+                bool edge = !flightControl.GroundProfile && ResolveEdgeCourse(id, u);
+                float bearing = flightControl.Bearing;
+                float speed = flightControl.Speed;
+                if (motion.AvoidingEdge && !flightControl.GroundProfile)
+                {
+                    bearing = motion.EdgeBearing;
+                    speed = rotor ? Math.Max(5f, Math.Min(topSpeed[id], 25f)) : minSpeedMS[id];
+                }
+                else if (!rotor)
+                    bearing = SteerAirBearing(bearing);
+
+                int course = FlightMotion.Angle(WrapPiLocal(bearing));
+                if (!rotor && flightControl.OwaTerminal && !motion.AvoidingEdge)
+                {
+                    StepOwaForward(ref motion, limits, course, flightControl.OwaPitch,
+                        Math.Clamp(FlightLimits.ToVelocity(speed), 0, limits.Top), edge);
+                    AdvanceFlight(id, ref u);
+                    return;
+                }
+                SimDirectAim.SinCosFull(course, out long sin, out long cos);
+                long q = SimFixed.OneQ30;
+                // Reserve part of the total velocity limit for the requested climb.
+                int goalSpeed = Math.Clamp(FlightLimits.ToVelocity(speed), 0, limits.Top);
+                int goalUp = Math.Clamp(FlightLimits.ToVelocity(flightControl.VerticalSpeed), -limits.Top, limits.Top);
+                int horizontalCap = (int)SimBallistics.ISqrt((ulong)((long)limits.Top * limits.Top - (long)goalUp * goalUp));
+                int horizontalGoal = Math.Min(goalSpeed, horizontalCap);
+                var goal = new FlightVector((int)(sin * horizontalGoal / q), (int)(cos * horizontalGoal / q), goalUp);
+                int yaw = !rotor || flightControl.Face ? course : motion.Yaw;
+                FlightVector thrust = rotor
+                    ? GuideRotor(id, u, motion, limits, goal, yaw, dt, out int pitch, out int roll)
+                    : GuideForward(id, u, motion, limits, goalSpeed, horizontalGoal, goalUp, yaw, dt, out pitch, out roll);
+                if (rotor && flightControl.OwaTerminal && !motion.AvoidingEdge)
+                {
+                    // Keep the nose on the aim throughout the terminal run.
+                    yaw = course;
+                    pitch = flightControl.OwaPitch;
+                }
+                motion.Turn(limits, yaw, pitch, roll, edge);
+                motion.Apply(limits, thrust, goalSpeed, rotor,
+                    preserveBrake: !rotor && landings[id].OnFinalApproach && VerticalMS(id) >= -1.5f);
+                AdvanceFlight(id, ref u);
+            }
+
+            FlightVector GuideRotor(int id, TrackedUnit u, FlightMotion motion, FlightLimits limits,
+                FlightVector goal, int yaw, float dt, out int pitch, out int roll)
+            {
+                const long q = SimFixed.OneQ30;
+                FlightVector velocity = motion.Velocity;
+                int goalUp = goal.Z;
+                float dodge = forwardAcceleration[id] * dt * (IsQuadPlus(id) ? 2f : 1f);
+                Vector2 steer = new Vector2(airSteering.X, airSteering.Z);
+                if (steer.LengthSquared() > 1f) steer = Vector2.Normalize(steer);
+                if (motion.AvoidingEdge) steer = Vector2.Zero;
+                bool verticalLanding = orders[id].order == UnitOrder.Land && minLandM[id] == 0f;
+                var wanted = (goal - velocity).Scale(1, verticalLanding ? 15 : 5);
+                // Use the body tilt already in flight to damp reversals,
+                // especially for helicopters with a slow pitch axis.
+                var upAxis = motion.Attitude.Up;
+                int x = wanted.X + FlightLimits.ToVelocity(steer.X * dodge) - (int)(upAxis.X * 300 / q);
+                int y = wanted.Y + FlightLimits.ToVelocity(steer.Y * dodge) - (int)(upAxis.Y * 300 / q);
+                int z = (goalUp - velocity.Z) / 2 + ClearanceStep(id, u, dt);
+                int tiltAuthority = Math.Max(1, (limits.Thrust - limits.Hover) * 7 / 10);
+                var planar = new FlightVector(x, y, 0).Limit(tiltAuthority);
+                var request = new FlightVector(planar.X, planar.Y, Math.Clamp(z, -FlightMotion.Gravity, limits.Thrust));
+                // Resolve the desired thrust in the yaw frame. Limit
+                // tilt changes before applying thrust along the resulting up.
+                var thrust = request + new FlightVector(0, 0, limits.Hover);
+                SimDirectAim.SinCosFull(yaw, out long sx, out long cz);
+                long forward = (thrust.X * sx + thrust.Y * cz) / q;
+                long right = (thrust.X * cz - thrust.Y * sx) / q;
+                long up = Math.Max(1, thrust.Z);
+                pitch = Math.Clamp(-FlightMotion.Bearing(forward, up), -65000000, 65000000);
+                long verticalPlane = (long)SimBallistics.ISqrt((ulong)(forward * forward + up * up));
+                roll = Math.Clamp(FlightMotion.Bearing(right, verticalPlane), -65000000, 65000000);
+                return request;
+            }
+
+            FlightVector GuideForward(int id, TrackedUnit u, FlightMotion motion, FlightLimits limits,
+                int goalSpeed, int horizontalGoal, int goalUp, int yaw, float dt, out int pitch, out int roll)
+            {
+                const long q = SimFixed.OneQ30;
+                FlightVector velocity = motion.Velocity;
+                int headingDelta = Math.Clamp(FlightMotion.Wrap(yaw - motion.Yaw), -limits.Yaw, limits.Yaw);
+                float rate = Math.Abs(headingDelta) == limits.Yaw || motion.AvoidingEdge
+                    ? headingDelta * FlightMotion.RadiansPerMicrodegree / dt : flightControl.OrbitYawRate;
+                int vertical = Math.Clamp((goalUp - velocity.Z) / 10 + ClearanceStep(id, u, dt), -420, 260);
+                int travelPitch = FlightMotion.Bearing(velocity.Z, Math.Max(1000, FlightLimits.ToVelocity(CurrentSpeed(id))));
+                // Pitch follows the flight path plus a bounded control lead.
+                // When sinking too quickly the nose rotates up before the
+                // thrust can pull the velocity out of the descent.
+                pitch = Math.Clamp(travelPitch + vertical * 95000, -55000000, 55000000);
+                int yawForStep = FlightMotion.Wrap(motion.Yaw + headingDelta);
+                SimDirectAim.SinCosFull(yawForStep, out long sx, out long cz);
+                // Bank for the commanded turn and remove sideslip when the
+                // nose and the persistent travel vector disagree.
+                long sideways = (velocity.X * cz - velocity.Y * sx) / q;
+                int sideStep = FlightLimits.ToVelocity(CurrentSpeed(id) * rate * dt) - (int)(sideways / 22);
+                roll = Math.Clamp(FlightMotion.Bearing(sideStep, FlightMotion.Gravity), -26000000, 26000000);
+                int throttle = Math.Clamp((goalSpeed - velocity.Length) / 5, -limits.BrakeAt(velocity.Length), limits.Thrust);
+                int wantedLift = vertical + FlightMotion.Gravity - (int)(motion.Attitude.Up.Z * FlightMotion.Gravity / q);
+                if (wantedLift > 2)
+                    throttle = Math.Max(throttle, Math.Min(limits.Thrust, Math.Abs(wantedLift) * 3));
+                return new FlightVector((int)((sx * throttle + cz * sideStep) / q),
+                    (int)((cz * throttle - sx * sideStep) / q), vertical);
+            }
+
+            void AdvanceFlight(int id, ref TrackedUnit u)
+            {
+                ref var motion = ref flight[id];
+                u.yaw = motion.Yaw * FlightMotion.RadiansPerMicrodegree;
+                motion.Velocity = nativePositions.AdvanceFlight(ref u, motion.Velocity, ref motion.VerticalRemainder,
+                    maxHeightM[id], terrain);
                 tracker.CommitPose(u);
             }
 
-            void AirUpdatePose(int id, float dt)
+            int ClearanceStep(int id, TrackedUnit unit, float dt)
             {
-                if (airClass[id] == AirMovementClass.QuadPlus)
-                {
-                    // F-038 thrust-vector tilt: lean into horizontal
-                    // acceleration resolved in the nose frame, level when
-                    // unaccelerated. Positive pitch is nose-up, so forward
-                    // accel pitches the nose down; lateral accel banks into
-                    // the turn. Hard-clamped below inversion and smoothed
-                    // fast so the attitude leads the yaw rate.
-                    float step = Math.Max(dt, 1e-6f);
-                    float ax = (velXMS[id] - quadPrevVelX[id]) / step;
-                    float az = (velZMS[id] - quadPrevVelZ[id]) / step;
-                    TrackedUnit qp;
-                    float yaw = tracker.TryGet(id, out qp) ? qp.yaw : 0f;
-                    float sin = MathF.Sin(yaw), cos = MathF.Cos(yaw);
-                    float fwd = ax * sin + az * cos;
-                    float lat = ax * cos - az * sin;
-                    float k = Math.Min(1f, QuadTiltSmoothPerS * dt);
-                    float pitchT = Math.Max(-QuadTiltMaxRad,
-                        Math.Min(QuadTiltMaxRad, -fwd * QuadTiltPerAccel));
-                    float rollT = Math.Max(-QuadTiltMaxRad,
-                        Math.Min(QuadTiltMaxRad, -lat * QuadTiltPerAccel));
-                    pitchRad[id] += (pitchT - pitchRad[id]) * k;
-                    rollRad[id] += (rollT - rollRad[id]) * k;
-                    quadPrevVelX[id] = velXMS[id];
-                    quadPrevVelZ[id] = velZMS[id];
-                    return;
-                }
-                float hSpeed = CurrentSpeed(id);
-                if (hSpeed > 0.5f)
-                    pitchRad[id] = Math.Max(-0.6f, Math.Min(0.6f, (float)Math.Atan2(vertMS[id], hSpeed)));
-                else
-                    pitchRad[id] *= 0.9f;
+                float y = airSteering.Y;
+                if (y < 0f && AirAGL(id, unit) <= minFlightM[id] + 3f) return 0;
+                float gain = IsForwardOnly(id) ? 0.6f : ClimbAuthority(id);
+                return FlightLimits.ToVelocity(Math.Clamp(y, -1f, 1f) * gain * dt);
             }
 
-            // F-036: steer away from the map edge; the clamp below is a
-            // backstop and never counts as a collision.
-            void AirAvoidEdge(int id, ref TrackedUnit u, float dt)
+            // Keep the advisory between scans. Stagger them over the ten-tick
+            // period, and grant the extra D-085 turn only on the scan tick.
+            bool ResolveEdgeCourse(int id, TrackedUnit unit)
             {
+                if (!AirCheckDue(id)) return false;
                 float margin = Math.Min(EdgeMarginM, EdgeMarginFraction * Math.Min(terrain.Width, terrain.Height));
-                if (margin <= 1f) return;
-                float cx = terrain.Width * 0.5f, cz = terrain.Height * 0.5f;
-                bool near = u.x < margin || u.z < margin ||
-                    u.x > terrain.Width - margin || u.z > terrain.Height - margin;
-                if (!near) return;
-                if (IsRotary(id))
-                {
-                    float bearing = (float)Math.Atan2(cx - u.x, cz - u.z);
-                    float step = Math.Max(forwardAcceleration[id], 2f) * dt;
-                    velXMS[id] += (float)Math.Sin(bearing) * step;
-                    velZMS[id] += (float)Math.Cos(bearing) * step;
-                }
-                else
-                {
-                    float bearing = (float)Math.Atan2(cx - u.x, cz - u.z);
-                    float toCenter = (float)Math.Sqrt((cx - u.x) * (cx - u.x) + (cz - u.z) * (cz - u.z));
-                    if (toCenter > 1f)
-                        TurnAirToward(id, ref u, bearing, dt);
-                }
+                var v = AirVelocity(id);
+                float lead = Math.Min(margin * 0.5f, CurrentSpeed(id) * 2f);
+                bool near = unit.x + Math.Min(0f, v.X * 2f) < margin + lead ||
+                    unit.z + Math.Min(0f, v.Z * 2f) < margin + lead ||
+                    unit.x + Math.Max(0f, v.X * 2f) > terrain.Width - margin - lead ||
+                    unit.z + Math.Max(0f, v.Z * 2f) > terrain.Height - margin - lead;
+                flight[id].AvoidingEdge = near;
+                if (near) flight[id].EdgeBearing = InwardBearing(unit);
+                return near;
             }
+
+            float InwardBearing(TrackedUnit unit) =>
+                MathF.Atan2(terrain.Width * 0.5f - unit.x, terrain.Height * 0.5f - unit.z);
 
             // ---- landing and takeoff (F-036) ----
             bool LandingCell(int x, int z)
@@ -955,6 +1200,7 @@ namespace Sim.Core
                 {
                     plan.Planned = LandingFootprint(id, stopX, stopZ, unit.yaw);
                     plan.Heading = unit.yaw;
+                    plan.EntryAgl = Math.Max(minFlightM[id], AirAGL(id, unit));
                     return plan.Planned;
                 }
 
@@ -995,6 +1241,7 @@ namespace Sim.Core
                 if (!plan.Planned && !TryPlanLanding(id, unit, stopX, stopZ, out plan))
                 {
                     FinishOrder(id);
+                    DecelerateAir(id, ref unit, dt);
                     return;
                 }
 
@@ -1005,19 +1252,25 @@ namespace Sim.Core
                     if (minLandM[id] == 0f)
                     {
                         float dx = stopX - unit.x, dz = stopZ - unit.z;
-                        if (dx * dx + dz * dz <= 0.09f && CurrentSpeed(id) <= 0.5f &&
-                            agl <= minFlightM[id] + 0.8f)
+                        float distance = MathF.Sqrt(dx * dx + dz * dz);
+                        if (distance <= 0.5f && CurrentSpeed(id) <= 0.5f && agl <= minFlightM[id] + 0.8f)
                         {
                             StartLandingFinal(id, unit, agl, Math.Max(2f, agl / 3f));
                         }
                         else
                         {
-                            // A vertical landing is an explicit capability, even on a forward-only unit.
-                            float distance = MathF.Sqrt(dx * dx + dz * dz);
-                            float speed = Math.Min(topSpeed[id], distance);
-                            SteerAirVelocity(id, ref unit, MathF.Atan2(dx, dz), speed, dt);
-                            AirClimbToward(id, ground + minFlightM[id], dt);
-                            AirSeparate(id, ref unit, dt);
+                            // Enter a stable hover over the landing point
+                            // before descending from height. Keep the nose
+                            // on the footprint heading used to clear the pad.
+                            plan.OnFinalApproach |= distance <= 1f && CurrentSpeed(id) <= 1f;
+                            bool rotor = IsRotary(id);
+                            float usable = Math.Max(1f, forwardAcceleration[id] * 0.25f);
+                            float stopSpeed = MathF.Sqrt(2f * usable * distance);
+                            float speed = Math.Min(topSpeed[id], Math.Min(stopSpeed, distance * 0.42f));
+                            SteerAirVelocity(MathF.Atan2(dx, dz), speed, faceBearing: false);
+                            flightControl.GroundProfile = !rotor;
+                            float approachAgl = rotor && !plan.OnFinalApproach ? plan.EntryAgl : minFlightM[id];
+                            AirClimbToward(id, AirClampAlt(id, ground, ground + approachAgl), dt);
                             AirIntegrate(id, ref unit, dt);
                             return;
                         }
@@ -1042,16 +1295,19 @@ namespace Sim.Core
                 nativePositions.Place(id, x, z, plan.Heading);
                 tracker.TryGet(id, out unit);
                 float positionRate = 2f * remaining / plan.Duration;
-                velXMS[id] = (stopX - plan.EntryX) * positionRate;
-                velZMS[id] = (stopZ - plan.EntryZ) * positionRate;
-                vertMS[id] = (nextGround + height - BaseY(id)) / dt;
+                float vy = (nextGround + height - BaseY(id)) / dt;
+                SetAirVelocity(id, (stopX - plan.EntryX) * positionRate, vy, (stopZ - plan.EntryZ) * positionRate);
+                flight[id].SetAttitude(FlightMotion.Angle(plan.Heading),
+                    FlightMotion.Angle(MathF.Atan2(vy, Math.Max(1f, CurrentSpeed(id)))), 0);
                 SetBaseY(id, nextGround + height);
                 if (progress < 1f)
                     return;
 
-                velXMS[id] = velZMS[id] = vertMS[id] = 0f;
+                flight[id].Velocity = default;
                 landed[id] = true;
                 orbitSide[id] = 0;
+                flight[id].VerticalRemainder = 0;
+                flight[id].SetAttitude(FlightMotion.Angle(plan.Heading), 0, 0);
                 EmitAirEvent(id, AirEventKind.Landed, unit);
                 ResetLandingApproach(id);
                 FinishOrder(id);
@@ -1066,18 +1322,18 @@ namespace Sim.Core
                 float cross = dx * cos - dz * sin;
                 float speed = LandingEntrySpeed(id);
                 float corridor = Math.Max(2f, Math.Min(minLandM[id] * 0.06f, 5f));
-                float stagingDistance = Math.Max(30f, MinOrbitM(id) * 3f);
+                float stagingDistance = Math.Max(60f, MinOrbitM(id) * 2.5f);
                 if (along > corridor)
                     plan.OnFinalApproach = false;
-                if (!plan.OnFinalApproach && agl <= minFlightM[id] + 2f && along <= corridor &&
-                    Math.Abs(cross) <= Math.Max(corridor, -along * 0.5f))
-                    plan.OnFinalApproach = true;
-
                 float bearingError = Math.Abs(WrapPiLocal(plan.Heading - unit.yaw));
+                if (!plan.OnFinalApproach && along <= corridor && agl <= minFlightM[id] + 2f &&
+                    Math.Abs(cross) <= Math.Max(corridor, -along * 0.5f) &&
+                    (IsRotary(id) || bearingError < 0.65f))
+                    plan.OnFinalApproach = true;
                 if (plan.OnFinalApproach && along >= -corridor && along <= corridor &&
                     Math.Abs(cross) <= corridor && agl <= minFlightM[id] + 0.8f &&
                     (IsRotary(id) || bearingError <= 0.25f) &&
-                    CurrentSpeed(id) >= speed * 0.8f && CurrentSpeed(id) <= speed * 1.2f)
+                    CurrentSpeed(id) >= speed * 0.8f && CurrentSpeed(id) <= speed * 1.25f)
                 {
                     float dxStop = orders[id].destX - unit.x, dzStop = orders[id].destZ - unit.z;
                     float distance = MathF.Sqrt(dxStop * dxStop + dzStop * dzStop);
@@ -1085,30 +1341,38 @@ namespace Sim.Core
                     if (StripRun(id, unit.x, unit.z, heading, distance) >= distance)
                     {
                         plan.Heading = heading;
-                        StartLandingFinal(id, unit, agl, 2f * distance / speed);
+                        StartLandingFinal(id, unit, agl, 2f * distance / CurrentSpeed(id));
                         return true;
                     }
                 }
 
                 if (!plan.OnFinalApproach)
                 {
-                    AirTravel(id, ref unit, plan.EntryX - sin * stagingDistance, plan.EntryZ - cos * stagingDistance,
-                        minFlightM[id], speed, dt, now);
+                    float stagingX = plan.EntryX - sin * stagingDistance;
+                    float stagingZ = plan.EntryZ - cos * stagingDistance;
+                    // When the runway is already ahead, capture the
+                    // extended centerline instead of circling a staging point.
+                    if (along < -stagingDistance * 0.6f && bearingError < 1.3f)
+                    {
+                        stagingX = plan.EntryX;
+                        stagingZ = plan.EntryZ;
+                    }
+                    AirTravel(id, ref unit, stagingX, stagingZ, minFlightM[id], speed, dt, now);
                     return false;
                 }
 
-                float bearing = plan.Heading - MathF.Atan2(cross, Math.Max(15f, -along));
+                float bearing = plan.Heading - MathF.Atan2(cross * 1.5f,
+                    Math.Max(Math.Max(25f, MinOrbitM(id) * 0.3f), -along));
                 if (IsRotary(id))
-                    SteerAirVelocity(id, ref unit, bearing, speed, dt);
+                    SteerAirVelocity(bearing, speed);
                 else
                 {
-                    TurnAirToward(id, ref unit, SteerAirBearing(bearing), dt);
-                    AirBrakeTo(id, speed, dt);
-                    AirThrustTo(id, unit, speed, dt);
+                    flightControl.Bearing = bearing;
+                    flightControl.Speed = speed;
                 }
                 AirClimbToward(id, terrain.HeightAt((int)unit.x, (int)unit.z) + minFlightM[id], dt);
-                AirSeparate(id, ref unit, dt);
-                AirAvoidEdge(id, ref unit, dt);
+
+
                 AirIntegrate(id, ref unit, dt);
                 return false;
             }
@@ -1142,8 +1406,7 @@ namespace Sim.Core
                     order == UnitOrder.Board)
                 {
                     SetBaseY(id, terrainH);
-                    vertMS[id] = 0f;
-                    velXMS[id] = velZMS[id] = 0f;
+                    flight[id].Velocity = default;
                     if (queued[id].Count > 0 && order != UnitOrder.Board)
                         FinishOrder(id);
                     return;
@@ -1173,9 +1436,9 @@ namespace Sim.Core
                 // Rotary VTOL-style vertical liftoff when no strip is needed.
                 if (!assistAvailable && IsRotary(id) && minTakeoffM[id] <= 0f)
                 {
-                    float step = Math.Max(1f, vertAccelMS2[id] - gravAssistMS2[id]) * dt;
-                    vertMS[id] = Math.Min(vertMS[id] + step, 10f);
-                    SetBaseY(id, BaseY(id) + vertMS[id] * dt);
+                    float step = ClimbAuthority(id) * dt;
+                    SetVerticalMS(id, Math.Min(VerticalMS(id) + step, 10f));
+                    SetBaseY(id, BaseY(id) + VerticalMS(id) * dt);
                     if (AirAGL(id, u) >= minFlightM[id])
                     {
                         landed[id] = false;
@@ -1209,11 +1472,10 @@ namespace Sim.Core
                 {
                     // Holding short: stay glued to the ground.
                     SetBaseY(id, terrainH);
-                    vertMS[id] = 0f;
-                    velXMS[id] = velZMS[id] = 0f;
+                    flight[id].Velocity = default;
                     return;
                 }
-                TurnAirToward(id, ref u, bestHdg, dt);
+                TurnOnGround(id, ref u, bestHdg);
                 float align = Math.Abs(WrapPiLocal(bestHdg - u.yaw));
                 if (align < 0.2f)
                 {
@@ -1231,10 +1493,10 @@ namespace Sim.Core
                     {
                         // Still on the ground: roll, pinned to the strip.
                         SetBaseY(id, terrainH);
-                        vertMS[id] = 0f;
-                        velXMS[id] += (float)Math.Sin(u.yaw) * accel * dt;
-                        velZMS[id] += (float)Math.Cos(u.yaw) * accel * dt;
-                        tracker.TryAdvance(ref u, velXMS[id] * 1000d, velZMS[id] * 1000d, dt, terrain);
+                        float speed = Math.Min(topSpeed[id], CurrentSpeed(id) + accel * dt);
+                        SetAirVelocity(id, MathF.Sin(u.yaw) * speed, 0f, MathF.Cos(u.yaw) * speed);
+                        var v = flight[id].Velocity;
+                        tracker.TryAdvance(ref u, v.X, v.Y, dt, terrain);
                         tracker.CommitPose(u);
                         return;
                     }
@@ -1242,23 +1504,22 @@ namespace Sim.Core
                     {
                         // Rotating: ground roll (traverse-checked) plus the
                         // climb-out on BaseY.
-                        float step = Math.Max(1f, vertAccelMS2[id] - gravAssistMS2[id]) * dt;
-                        vertMS[id] = Math.Min(vertMS[id] + step, 10f);
-                        SetBaseY(id, BaseY(id) + vertMS[id] * dt);
+                        float step = ClimbAuthority(id) * dt;
+                        SetVerticalMS(id, Math.Min(VerticalMS(id) + step, 10f));
+                        SetBaseY(id, BaseY(id) + VerticalMS(id) * dt);
                     }
                 }
                 else
                 {
                     // Slow taxi toward alignment, on the ground.
                     SetBaseY(id, terrainH);
-                    vertMS[id] = 0f;
-                    velXMS[id] = (float)Math.Sin(u.yaw) * taxiMS[id];
-                    velZMS[id] = (float)Math.Cos(u.yaw) * taxiMS[id];
-                    tracker.TryAdvance(ref u, velXMS[id] * 1000d, velZMS[id] * 1000d, dt, terrain);
+                    SetAirVelocity(id, MathF.Sin(u.yaw) * taxiMS[id], 0f, MathF.Cos(u.yaw) * taxiMS[id]);
+                    var v = flight[id].Velocity;
+                    tracker.TryAdvance(ref u, v.X, v.Y, dt, terrain);
                     tracker.CommitPose(u);
                     return;
                 }
-                tracker.TryAdvance(ref u, velXMS[id] * 1000d, velZMS[id] * 1000d, dt, terrain);
+                tracker.TryAdvance(ref u, flight[id].Velocity.X, flight[id].Velocity.Y, dt, terrain);
                 tracker.CommitPose(u);
                 if (AirAGL(id, u) >= minFlightM[id] && CurrentSpeed(id) > 0.5f)
                 {
@@ -1272,51 +1533,56 @@ namespace Sim.Core
             {
                 float accel = Math.Max(forwardAcceleration[id], topSpeed[id] * 0.9f / TakeoffAssistDurationS);
                 float speed = Math.Min(topSpeed[id], CurrentSpeed(id) + accel * dt);
-                velXMS[id] = MathF.Sin(u.yaw) * speed;
-                velZMS[id] = MathF.Cos(u.yaw) * speed;
-
                 float clearance = AirClampAlt(id, terrainH, terrainH + minFlightM[id]);
                 float lift = Math.Max(TakeoffAssistMinLiftMS2, accel * 1.5f);
                 float step = lift * dt;
                 float rise = Math.Max(0f, clearance - BaseY(id));
                 // Accelerate up the ramp and brake into level flight at the clearance height.
                 float desired = MathF.Sqrt(step * step + 2f * lift * rise) - step;
-                vertMS[id] += Math.Clamp(desired - vertMS[id], -step, step);
-                pitchRad[id] = MathF.Atan2(vertMS[id], Math.Max(0.01f, speed));
-                rollRad[id] = 0f;
+                float vertical = VerticalMS(id) + Math.Clamp(desired - VerticalMS(id), -step, step);
+                SetAirVelocity(id, MathF.Sin(u.yaw) * speed, vertical, MathF.Cos(u.yaw) * speed);
+                flight[id].SetAttitude(flight[id].Yaw,
+                    FlightMotion.Angle(MathF.Atan2(vertical, Math.Max(0.01f, speed))), 0);
                 if (ignition) EmitAirEvent(id, AirEventKind.TakeoffAssist, u);
-                AirIntegrate(id, ref u, dt);
+                AdvanceFlight(id, ref u);
                 if (landed[id] && clearance - BaseY(id) <= 0.05f && speed >= minSpeedMS[id])
                 {
                     SetBaseY(id, clearance);
-                    vertMS[id] = 0f;
+                    SetVerticalMS(id, 0f);
                     landed[id] = false;
                     orbitSide[id] = 0;
                     EmitAirEvent(id, AirEventKind.TookOff, u);
                 }
             }
 
-            readonly System.Collections.Generic.Queue<(int Id, PointCm Source, SimShot Ray, float Time)> airWarheads = new();
+            readonly System.Collections.Generic.Queue<(int Id, PointCm Source, SimShot Ray, float Time, int TraceIndex)> airWarheads = new();
             bool resolvingAirWarheads;
 
-            void QueueAirWarhead(int id, TrackedUnit u, float now)
+            void QueueAirWarhead(int id, TrackedUnit u, float now, AirContactResult contact)
             {
                 // Remove the munition from blast geometry before processing any queued bursts.
                 vaporize[id] = true;
-                EmitAirEvent(id, AirEventKind.Detonated, u);
-                if (warheadForwardReachCm[id] <= 0 && warheadCasualtyCm[id] <= 0)
-                    return;
                 var source = new PointCm((int)Math.Round(u.x * 100d), (int)Math.Round(u.z * 100d),
                     (int)Math.Round((BaseY(id) + TopHeightM(id) * 0.5f) * 100d));
                 var ray = warheadForwardReachCm[id] > 0 ? MakeWarheadRay(u, source) : default;
-                airWarheads.Enqueue((id, source, ray, now));
+                AirDetonationTrace? trace = airWorld.TraceAirDetonations ? new AirDetonationTrace
+                {
+                    cause = contact.Cause,
+                    contactUnitId = contact.Hit ? contact.UnitId : -1,
+                    contactTickFraction = contact.Hit ? contact.Time : float.NaN,
+                    ray = ray,
+                    rayUnitId = -1
+                } : null;
+                int eventIndex = EmitAirEvent(id, AirEventKind.Detonated, u, trace);
+                if (ray.maxDistMm > 0 || warheadCasualtyCm[id] > 0)
+                    airWarheads.Enqueue((id, source, ray, now, trace.HasValue ? eventIndex : -1));
             }
 
             SimShot MakeWarheadRay(TrackedUnit unit, PointCm center)
             {
                 int id = unit.id;
                 SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(unit)), out long yawSin, out long yawCos);
-                SimDirectAim.SinCosFull(Angle(pitchRad[id]), out long pitchSin, out long pitchCos);
+                SimDirectAim.SinCosFull(Angle(PitchOf(id)), out long pitchSin, out long pitchCos);
                 long dx = yawSin * pitchCos / SimFixed.OneQ30;
                 long dz = yawCos * pitchCos / SimFixed.OneQ30;
                 long noseMm = hitboxHalfLengthMm[id];
@@ -1345,7 +1611,8 @@ namespace Sim.Core
                         int id = warhead.Id;
                         if (warhead.Ray.maxDistMm > 0)
                         {
-                            ResolveDirectionalWarhead(warhead.Ray, warheadMaxDirectMhp[id], warhead.Time);
+                            ResolveDirectionalWarhead(warhead.Ray, warheadMaxDirectMhp[id], warhead.Time,
+                                warhead.TraceIndex);
                             continue;
                         }
                         var eq = new ExplosionEquations(warheadLethalCm[id], warheadCasualtyCm[id],
@@ -1360,17 +1627,19 @@ namespace Sim.Core
                 }
             }
 
-            void EmitAirEvent(int id, AirEventKind kind, TrackedUnit u)
+            int EmitAirEvent(int id, AirEventKind kind, TrackedUnit u, AirDetonationTrace? trace = null)
             {
                 var list = airWorld != null ? airWorld.GameplayAirEvents() : null;
                 if (list == null)
-                    return;
+                    return -1;
+                var v = AirVelocity(id);
                 list.Add(new AirEvent
                 {
                     unitId = id, kind = kind, x = u.x, y = BaseY(id), z = u.z,
-                    vx = velXMS[id], vy = vertMS[id], vz = velZMS[id],
-                    yaw = u.yaw, pitch = pitchRad[id], roll = rollRad[id]
+                    vx = v.X, vy = v.Y, vz = v.Z,
+                    yaw = u.yaw, pitch = PitchOf(id), roll = RollOf(id), detonation = trace
                 });
+                return list.Count - 1;
             }
         }
     }

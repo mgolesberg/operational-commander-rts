@@ -65,7 +65,7 @@ namespace OCP
         [Tooltip("m/s^2")] public float accelerationReverseMS2 = 1f;
         [Tooltip("m/s^2 in both directions, independent of terrain. Zero uses immediate braking.")]
         [Min(0f)] public float brakingMS2;
-        [Tooltip("Meters, 0 = turn in place")] public float turnRadiusM;
+        [Tooltip("Ground turn radius in meters. Zero permits turning in place.")] public float turnRadiusM;
         [Tooltip("Degrees/second")] public float rotationDegS = 1f;
         [Tooltip("Maximum short rearward move distance in meters. Zero disables automatic reverse.")]
         public float reverseMoveDistanceM;
@@ -77,6 +77,8 @@ namespace OCP
         public float maximumHeightM;
         [Tooltip("Note key: minimum_speed_forward, m/s floor while airborne")]
         public float minimumSpeedForwardMS;
+        [Tooltip("Wing stall speed in m/s. Zero uses the forward-only minimum speed.")]
+        [Min(0f)] public float stallSpeedMS;
         [Tooltip("Note key: s_to_top_speed_forward")]
         public float secondsToTopSpeed;
         [Tooltip("Note key: s_to_break_from_top_speed")]

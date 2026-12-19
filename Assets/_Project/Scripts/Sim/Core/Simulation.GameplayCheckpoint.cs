@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Numerics;
 using OCP;
 
 namespace Sim.Core
@@ -8,7 +9,11 @@ namespace Sim.Core
     {
         private const uint LegacyLandingCheckpointSchema = 0x47504C03;
         private const uint RadialWarheadCheckpointSchema = 0x47504C04;
-        private const uint GameplayCheckpointSchema = 0x47504C05;
+        private const uint DirectionalWarheadCheckpointSchema = 0x47504C05;
+        private const uint FlightMotionCheckpointSchema = 0x47504C06;
+        private const uint ScheduledAirContactCheckpointSchema = 0x47504C07;
+        private const uint AirAdvisoryCheckpointSchema = 0x47504C08;
+        private const uint GameplayCheckpointSchema = 0x47504C09;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -97,7 +102,40 @@ namespace Sim.Core
                     else if (tracker.SlotOf(id) >= 0)
                         throw new InvalidDataException("Missing gameplay unit state.");
                 }
+                if (schema == ScheduledAirContactCheckpointSchema)
+                    SkipLegacyContactHistory(reader);
             }
+
+            void SkipLegacyContactHistory(BinaryReader reader)
+            {
+                // Schema 07 kept up to two completed movement segments for
+                // delayed contact checks. Current contacts use the active tick.
+                int history = reader.ReadByte();
+                if (history > 2 || (ulong)history > airWorld.Tick || (history > 0 && airSlots.Count == 0))
+                    throw new InvalidDataException("Invalid aircraft contact history.");
+                for (int age = 0; age < history; age++)
+                {
+                    reader.ReadSingle(); // Maximum movement.
+                    for (int id = 0; id < maxUnits; id++)
+                    {
+                        if (!IsAlive(id)) continue;
+                        ReadAirVector(reader); // Start.
+                        ReadAirVector(reader); // End.
+                        reader.ReadSingle(); // Yaw.
+                        reader.ReadBoolean(); // Grounded.
+                    }
+                }
+            }
+
+            static void WriteAirVector(BinaryWriter writer, Vector3 vector)
+            {
+                writer.Write(vector.X);
+                writer.Write(vector.Y);
+                writer.Write(vector.Z);
+            }
+
+            static Vector3 ReadAirVector(BinaryReader reader) =>
+                new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
 
             private void WriteGameplayUnit(BinaryWriter writer, int id)
             {
@@ -162,13 +200,42 @@ namespace Sim.Core
                 writer.Write(hardpoints[id]);
                 writer.Write(minSpeedMS[id]);
                 writer.Write(taxiMS[id]);
-                writer.Write(vertAccelMS2[id]);
-                writer.Write(gravAssistMS2[id]);
-                writer.Write(velXMS[id]);
-                writer.Write(velZMS[id]);
-                writer.Write(vertMS[id]);
-                writer.Write(pitchRad[id]);
-                writer.Write(rollRad[id]);
+                if (isAir[id])
+                {
+                    var limits = flightLimits[id];
+                    writer.Write(limits.Wings);
+                    writer.Write(limits.Stall);
+                    flight[id].Write(writer);
+                    if (flight[id].AvoidingEdge) writer.Write(flight[id].EdgeBearing);
+                    var advisory = airAdvisories[id];
+                    writer.Write(advisory.Valid);
+                    if (advisory.Valid)
+                    {
+                        writer.Write(advisory.Dive);
+                        writer.Write(advisory.TerrainClearance);
+                        writer.Write(advisory.Target);
+                        writer.Write(advisory.Aim.X);
+                        writer.Write(advisory.Aim.Y);
+                        WriteAirVector(writer, advisory.Steering);
+                        writer.Write(advisory.Floor);
+                    }
+                    var dive = owaApproaches[id];
+                    writer.Write(dive.Angle);
+                    if (dive.Angle != 0)
+                    {
+                        writer.Write(dive.Target);
+                        writer.Write(dive.Pitch);
+                        writer.Write(dive.Speed);
+                        writer.Write(dive.X);
+                        writer.Write(dive.Z);
+                        writer.Write(dive.SetupAltitude);
+                        writer.Write(dive.ExtensionX);
+                        writer.Write(dive.ExtensionZ);
+                        writer.Write(dive.Deck);
+                        writer.Write(dive.Committed);
+                        writer.Write(dive.Extending);
+                    }
+                }
                 writer.Write(landed[id]);
                 writer.Write(vaporize[id]);
                 var plan = landings[id];
@@ -258,7 +325,11 @@ namespace Sim.Core
                 domain[id] = (DirectFireDomain)reader.ReadByte();
                 airClass[id] = (AirMovementClass)reader.ReadByte();
                 isAir[id] = airClass[id] != AirMovementClass.None;
-                if (isAir[id]) airSlots.Add(id);
+                if (isAir[id])
+                {
+                    airSlots.Add(id);
+                    airCheckPhase[id] = PickAirCheckPhase(airWorld.Seed, id);
+                }
                 detonates[id] = reader.ReadBoolean();
                 engageAny[id] = reader.ReadBoolean();
                 takeoffAssist[id] = reader.ReadBoolean();
@@ -274,7 +345,7 @@ namespace Sim.Core
                 warheadFrag[id] = reader.ReadInt32();
                 warheadLethalCm[id] = reader.ReadInt32();
                 warheadCasualtyCm[id] = reader.ReadInt32();
-                if (schema == GameplayCheckpointSchema)
+                if (schema >= DirectionalWarheadCheckpointSchema)
                 {
                     warheadForwardReachCm[id] = reader.ReadInt32();
                     warheadMaxDirectMhp[id] = reader.ReadInt32();
@@ -282,13 +353,62 @@ namespace Sim.Core
                 hardpoints[id] = reader.ReadInt32();
                 minSpeedMS[id] = reader.ReadSingle();
                 taxiMS[id] = reader.ReadSingle();
-                vertAccelMS2[id] = reader.ReadSingle();
-                gravAssistMS2[id] = reader.ReadSingle();
-                velXMS[id] = reader.ReadSingle();
-                velZMS[id] = reader.ReadSingle();
-                vertMS[id] = reader.ReadSingle();
-                pitchRad[id] = reader.ReadSingle();
-                rollRad[id] = reader.ReadSingle();
+                if (schema >= FlightMotionCheckpointSchema)
+                {
+                    if (isAir[id])
+                    {
+                        bool wings = reader.ReadBoolean();
+                        int stall = reader.ReadInt32();
+                        PrepareFlightLimits(id, wings, stall / 1000f);
+                        flight[id].Read(reader);
+                        if (flight[id].AvoidingEdge)
+                        {
+                            if (schema >= ScheduledAirContactCheckpointSchema)
+                                flight[id].EdgeBearing = reader.ReadSingle();
+                            else if (tracker.TryGet(id, out var unit))
+                                flight[id].EdgeBearing = InwardBearing(unit);
+                        }
+                        if (schema >= ScheduledAirContactCheckpointSchema && reader.ReadBoolean())
+                        {
+                            airAdvisories[id] = new AirAdvisory
+                            {
+                                Valid = true, Dive = reader.ReadBoolean(), TerrainClearance = reader.ReadBoolean(),
+                                Target = reader.ReadInt32(), Aim = new Vector2(reader.ReadSingle(), reader.ReadSingle()),
+                                Steering = ReadAirVector(reader), Floor = reader.ReadSingle()
+                            };
+                        }
+                        if (schema >= GameplayCheckpointSchema)
+                        {
+                            byte angle = reader.ReadByte();
+                            if (angle != 0)
+                            {
+                                owaApproaches[id] = new OwaApproach
+                                {
+                                    Angle = angle, Target = reader.ReadInt32(), Pitch = reader.ReadInt32(), Speed = reader.ReadInt32(),
+                                    X = reader.ReadSingle(), Z = reader.ReadSingle(), SetupAltitude = reader.ReadSingle(),
+                                    ExtensionX = reader.ReadSingle(), ExtensionZ = reader.ReadSingle(),
+                                    Deck = reader.ReadBoolean(), Committed = reader.ReadBoolean(),
+                                    Extending = reader.ReadBoolean()
+                                };
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    // Older gameplay saves stored m/s and Euler angles.
+                    reader.ReadSingle(); // legacy vertical acceleration
+                    reader.ReadSingle(); // legacy gravity assist
+                    float east = reader.ReadSingle(), north = reader.ReadSingle(), up = reader.ReadSingle();
+                    float pitch = reader.ReadSingle(), roll = reader.ReadSingle();
+                    if (isAir[id])
+                    {
+                        PrepareFlightLimits(id, IsForwardOnly(id), 0f);
+                        SetAirVelocity(id, east, up, north);
+                        flight[id].SetAttitude(FlightMotion.Angle(nativePositions.Heading(id)),
+                            FlightMotion.Angle(pitch), -FlightMotion.Angle(roll));
+                    }
+                }
                 landed[id] = reader.ReadBoolean();
                 vaporize[id] = reader.ReadBoolean();
                 if (legacyLanding)

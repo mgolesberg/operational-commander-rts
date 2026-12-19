@@ -124,9 +124,13 @@ namespace Sim.Core
         float IGameplayOrderView.AirRoll(int id) => gameplayOrders.IsAir(id) ? gameplayOrders.RollOf(id) : 0f;
         PreferredHeight IGameplayOrderView.AirPreference(int id) =>
             gameplayOrders.IsAir(id) ? gameplayOrders.prefHeight[id] : PreferredHeight.Medium;
+        bool IGameplayOrderView.TryGetAirHoldPoint(int id, out float x, out float z) =>
+            gameplayOrders.TryGetAirHoldPoint(id, out x, out z);
 
         public IReadOnlyList<AirEvent> AirEvents => gameplayPhaseState != null
             ? (IReadOnlyList<AirEvent>)gameplayPhaseState.air : Array.Empty<AirEvent>();
+
+        public bool TraceAirDetonations { get; set; }
 
         internal List<AirEvent> GameplayAirEvents() => gameplayPhaseState?.air;
 
@@ -202,7 +206,7 @@ namespace Sim.Core
             switch (order)
             {
                 case UnitOrder.Idle:
-                    gameplayOrderState.SetOrder(id, UnitOrder.Idle);
+                    gameplayOrders.SetIdle(id);
                     break;
                 case UnitOrder.Hide:
                     gameplayOrderState.SetHide(id, gameplayTracker);
@@ -239,6 +243,7 @@ namespace Sim.Core
                     gameplayOrderState.SetBoard(id, command.X, append);
                     break;
             }
+            if (!append && gameplayOrders.IsAir(id)) gameplayOrders.ResetOwaApproach(id);
             return CommandResult.Accepted;
         }
     }
@@ -272,6 +277,7 @@ namespace OCP
         float AirPitch(int id);
         float AirRoll(int id);
         PreferredHeight AirPreference(int id);
+        bool TryGetAirHoldPoint(int id, out float x, out float z);
         float VisualMountYaw(int id, int slot, float yaw);
         float VisualMountPitch(int id, int slot);
         int QuickestKill(int id, float x, float z, int slot, float now);

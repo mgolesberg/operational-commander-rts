@@ -20,6 +20,8 @@ namespace Sim.Core
         public long hl;
         public long baseY;
         public long topY;
+        public long yawSinQ30;
+        public long yawCosQ30;
     }
 
     public struct SimShot
@@ -85,10 +87,20 @@ namespace Sim.Core
 
         static long RayBodyT(SimShot shot, SimBody body, long baseY)
         {
+            long x = shot.ox - body.x, z = shot.oz - body.z;
+            long dx = shot.dx, dz = shot.dz;
+            if (body.yawSinQ30 != 0)
+            {
+                long sin = body.yawSinQ30, cos = body.yawCosQ30;
+                x = ((shot.ox - body.x) * cos - (shot.oz - body.z) * sin) / QMULT;
+                z = ((shot.ox - body.x) * sin + (shot.oz - body.z) * cos) / QMULT;
+                dx = (shot.dx * cos - shot.dz * sin) / QMULT;
+                dz = (shot.dx * sin + shot.dz * cos) / QMULT;
+            }
             long entry = 0;
             long exit = INF;
-            if (Slab(shot.ox - body.x, shot.dx, -body.hw, body.hw, ref entry, ref exit)
-                && Slab(shot.oz - body.z, shot.dz, -body.hl, body.hl, ref entry, ref exit)
+            if (Slab(x, dx, -body.hw, body.hw, ref entry, ref exit)
+                && Slab(z, dz, -body.hl, body.hl, ref entry, ref exit)
                 && Slab(shot.oy, shot.dy, baseY, baseY + body.topY, ref entry, ref exit))
                 return entry;
             return -1;
@@ -126,28 +138,27 @@ namespace Sim.Core
             return limit;
         }
 
-        static bool UsesOverflow(SimBody body, SimGrid grid, long maxX, long maxZ)
+        static bool TryBodyCells(SimBody body, SimGrid grid, long maxX, long maxZ,
+            out int ix0, out int ix1, out int iz0, out int iz1, out long margin)
         {
-            return body.hw * 2 > grid.cell || body.hl * 2 > grid.cell
-                || body.x - body.hw < grid.minX || body.x + body.hw > maxX
-                || body.z - body.hl < grid.minZ || body.z + body.hl > maxZ;
-        }
-
-        static void BodyCells(SimBody body, SimGrid grid,
-            out int ix0, out int ix1, out int iz0, out int iz1)
-        {
-            ix0 = (int)((body.x - body.hw - grid.minX) / grid.cell);
-            ix1 = (int)((body.x + body.hw - grid.minX) / grid.cell);
-            iz0 = (int)((body.z - body.hl - grid.minZ) / grid.cell);
-            iz1 = (int)((body.z + body.hl - grid.minZ) / grid.cell);
-            if (ix0 < 0)
-                ix0 = 0;
-            if (iz0 < 0)
-                iz0 = 0;
-            if (ix1 >= grid.nx)
-                ix1 = grid.nx - 1;
-            if (iz1 >= grid.nz)
-                iz1 = grid.nz - 1;
+            long halfX = body.hw, halfZ = body.hl;
+            if (body.yawSinQ30 != 0)
+            {
+                long sin = Math.Abs(body.yawSinQ30), cos = Math.Abs(body.yawCosQ30);
+                // Round outward to cover quantization in the local ray test.
+                halfX = (body.hw * cos + body.hl * sin + QMULT - 1) / QMULT + 2;
+                halfZ = (body.hw * sin + body.hl * cos + QMULT - 1) / QMULT + 2;
+            }
+            margin = Math.Max(halfX, halfZ);
+            ix0 = ix1 = iz0 = iz1 = 0;
+            if (margin * 2 > grid.cell || body.x - halfX < grid.minX || body.x + halfX > maxX ||
+                body.z - halfZ < grid.minZ || body.z + halfZ > maxZ)
+                return false;
+            ix0 = (int)((body.x - halfX - grid.minX) / grid.cell);
+            ix1 = Math.Min(grid.nx - 1, (int)((body.x + halfX - grid.minX) / grid.cell));
+            iz0 = (int)((body.z - halfZ - grid.minZ) / grid.cell);
+            iz1 = Math.Min(grid.nz - 1, (int)((body.z + halfZ - grid.minZ) / grid.cell));
+            return true;
         }
 
         public static void BuildGrid(SimBody[] bodies, int bodyCount, ref SimGrid grid)
@@ -162,16 +173,12 @@ namespace Sim.Core
             for (int b = 0; b < bodyCount; b++)
             {
                 SimBody body = bodies[b];
-                if (UsesOverflow(body, grid, maxX, maxZ))
+                if (!TryBodyCells(body, grid, maxX, maxZ, out int ix0, out int ix1, out int iz0, out int iz1, out long margin))
                 {
                     grid.overflow[grid.overflowCount++] = b;
                     continue;
                 }
-                long m = body.hw > body.hl ? body.hw : body.hl;
-                if (m > grid.maxSmallR)
-                    grid.maxSmallR = m;
-                int ix0, ix1, iz0, iz1;
-                BodyCells(body, grid, out ix0, out ix1, out iz0, out iz1);
+                grid.maxSmallR = Math.Max(grid.maxSmallR, margin);
                 for (int iz = iz0; iz <= iz1; iz++)
                     for (int ix = ix0; ix <= ix1; ix++)
                         grid.cellStart[ix + iz * grid.nx + 1]++;
@@ -182,10 +189,8 @@ namespace Sim.Core
             for (int b = 0; b < bodyCount; b++)
             {
                 SimBody body = bodies[b];
-                if (UsesOverflow(body, grid, maxX, maxZ))
+                if (!TryBodyCells(body, grid, maxX, maxZ, out int ix0, out int ix1, out int iz0, out int iz1, out _))
                     continue;
-                int ix0, ix1, iz0, iz1;
-                BodyCells(body, grid, out ix0, out ix1, out iz0, out iz1);
                 for (int iz = iz0; iz <= iz1; iz++)
                     for (int ix = ix0; ix <= ix1; ix++)
                         grid.cellEntries[grid.cellCursor[ix + iz * grid.nx]++] = b;

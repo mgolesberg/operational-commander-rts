@@ -19,6 +19,6 @@ MonoBehaviour:
   casualtyRadiusM: 0
   maxBlastDamage: 0
   maxFragDamage: 0
-  forwardDamageReachM: 2
+  forwardDamageReachM: 1
   maxDirectionalDamage: 29
   flight: 3

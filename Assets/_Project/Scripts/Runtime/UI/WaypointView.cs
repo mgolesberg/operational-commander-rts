@@ -167,7 +167,7 @@ namespace OCP
             return terrain.Read(ix, iz).Elevation + 0.5f;
         }
 
-        bool LegEnd(OrderState st, Vector3 from, bool air, out Vector3 to, out bool cross)
+        bool LegEnd(OrderState st, Vector3 from, bool air, int unitId, out Vector3 to, out bool cross)
         {
             cross = false;
             switch (st.order)
@@ -177,6 +177,31 @@ namespace OCP
                 case UnitOrder.AttackMove:
                 case UnitOrder.Land:
                     to = new Vector3(st.destX, air ? GroundY(st.destX, st.destZ, from.y) : from.y, st.destZ);
+                    return true;
+                case UnitOrder.HoldFire:
+                    // Air holds orbit their point; show it like any other destination.
+                    if (!air)
+                    {
+                        to = from;
+                        return false;
+                    }
+                    to = new Vector3(st.destX, GroundY(st.destX, st.destZ, from.y), st.destZ);
+                    return true;
+                case UnitOrder.Idle:
+                    // Idling air circles its recorded holding point when one exists.
+                    if (!air)
+                    {
+                        to = from;
+                        return false;
+                    }
+                    float hx = st.destX, hz = st.destZ;
+                    if (driver != null && driver.Match != null &&
+                        driver.Match.Orders.TryGetAirHoldPoint(unitId, out hx, out hz))
+                    {
+                        to = new Vector3(hx, GroundY(hx, hz, from.y), hz);
+                        return true;
+                    }
+                    to = new Vector3(st.destX, GroundY(st.destX, st.destZ, from.y), st.destZ);
                     return true;
                 case UnitOrder.Chase:
                 case UnitOrder.Board:
@@ -221,7 +246,7 @@ namespace OCP
                 bool cross;
                 var air = driver.Match.Orders.IsAir(unit.unitId);
                 var current = driver.Match.Orders.GetOrderState(unit.unitId);
-                if (drawn < MaxLegs && LegEnd(current, from, air, out to, out cross))
+                if (drawn < MaxLegs && LegEnd(current, from, air, unit.unitId, out to, out cross))
                 {
                     legs.Add(new Leg
                     {
@@ -238,7 +263,7 @@ namespace OCP
                 var queued = driver.Match.Orders.CopyQueue(unit.unitId, scratch);
                 for (var i = 0; i < queued && drawn < MaxLegs; i++)
                 {
-                    if (!LegEnd(scratch[i], from, air, out to, out cross))
+                    if (!LegEnd(scratch[i], from, air, unit.unitId, out to, out cross))
                         continue;
                     legs.Add(new Leg
                     {

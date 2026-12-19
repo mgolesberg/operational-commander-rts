@@ -34,12 +34,13 @@ MonoBehaviour:
   topSpeedReverseMS: 0
   accelerationReverseMS2: 0
   brakingMS2: 15.277777
-  turnRadiusM: 800
-  rotationDegS: 4
+  turnRadiusM: 0
+  rotationDegS: 24
   reverseMoveDistanceM: 0
   airMovementClass: forward-only
   maximumHeightM: 9000
-  minimumSpeedForwardMS: 47.22222
+  minimumSpeedForwardMS: 111.111115
+  stallSpeedMS: 0
   secondsToTopSpeed: 10
   secondsToBrake: 10
   takeoffAssist: 1
@@ -60,7 +61,7 @@ MonoBehaviour:
   emSignature: 1
   commsRangeM: 1
   commsDirectional: 0
-  wings: 
+  wings: true
   internalSpots: 
   externalSpots: 
   carryValue: 

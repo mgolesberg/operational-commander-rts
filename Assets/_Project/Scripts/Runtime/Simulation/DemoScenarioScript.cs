@@ -43,6 +43,8 @@ namespace OCP
         internal void Tick(float time)
         {
             clock = time;
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.Witness)
+                TickWitness();
             CountDeaths();
             if (combat != null)
             {
@@ -54,8 +56,6 @@ namespace OCP
             PingPongRedBuggy();
             if (scene.scenario == ScenarioBootstrap.DemoScenario.TrenchRat)
                 TickTrenchRat();
-            if (scene.scenario == ScenarioBootstrap.DemoScenario.Witness)
-                TickWitness();
         }
 
         internal void RegisterUnit(int id, int side, DirectFireDomain domain) =>
@@ -108,6 +108,11 @@ namespace OCP
             if (scene.scenario == ScenarioBootstrap.DemoScenario.Witness)
             {
                 SpawnWitness();
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.WitnessSovereigns)
+            {
+                SpawnWitnessSovereigns();
                 return;
             }
             if (scene.scenario == ScenarioBootstrap.DemoScenario.InfantryAmbush)
@@ -231,6 +236,8 @@ namespace OCP
         internal int launcher = -1;
         internal int gunship = -1, gunTarget = -1, gunSpare = -1;
         bool gunCeased;
+        internal readonly int[] sovereignTargets = new int[WitnessSovereignPlan.Lanes.Length];
+        internal readonly int[] sovereignAttackers = new int[WitnessSovereignPlan.Lanes.Length];
 
         // Witness test (F-037) on the Crucible bowl: an aligned Lowest attack run,
         // an idle Witness orbiter, an idle Retribution orbiter, a forced
@@ -241,6 +248,7 @@ namespace OCP
         // lander a strip so it can demonstrate the card's takeoff assist.
         void SpawnWitness()
         {
+            scene.World.TraceAirDetonations = true;
             var enemy = 1 - scene.playerSide;
             var tank = scene.SpawnUnit(scene.tankDef, enemy, 5000f, 5000f);
             scene.Match.IssueOrder(tank, UnitOrder.HoldFire);
@@ -257,25 +265,56 @@ namespace OCP
             if (scene.santiagoDef == null)
                 throw new System.InvalidOperationException(
                     "Santiago Def is not wired on the ScenarioBootstrap driver. Run OCP/Sync Unit Defs, then OCP/Build Witness Scene, then play the rebuilt Test_Witness.");
-            gunship = scene.SpawnUnit(scene.santiagoDef, scene.playerSide, 6400f, 4400f);
+            gunship = scene.SpawnUnit(scene.santiagoDef, scene.playerSide, 6400f, 4400f,
+                initialYaw: 0f, initialAltitudeM: 250f);
             gunTarget = scene.SpawnUnit(scene.tankDef, enemy, 6400f, 5200f);
             scene.Match.IssueOrder(gunTarget, UnitOrder.HoldFire);
             gunSpare = scene.SpawnUnit(scene.tankDef, enemy, 6000f, 5800f);
             scene.Match.IssueOrder(gunSpare, UnitOrder.HoldFire);
             scene.Match.IssueOrder(gunship, UnitOrder.Chase, target: gunTarget);
-            scene.SpawnUnit(scene.witnessDef, scene.playerSide, 4200f, 4200f);
-            scene.SpawnUnit(scene.retributionDef, scene.playerSide, 5800f, 4200f);
-            scene.SpawnUnit(scene.witnessDef, scene.playerSide, 4600f, 5600f);
-            scene.SpawnUnit(scene.witnessDef, enemy, 4600f, 5602f);
+            int orbiter = scene.SpawnUnit(scene.witnessDef, scene.playerSide, 4200f, 4200f,
+                initialYaw: 0f, initialAltitudeM: 250f);
+            scene.Match.IssueAirPreference(orbiter, PreferredHeight.Low);
+            scene.SpawnUnit(scene.retributionDef, scene.playerSide, 5800f, 4200f,
+                initialYaw: 0f, initialAltitudeM: 1500f);
+            scene.SpawnUnit(scene.witnessDef, scene.playerSide, 4600f, 5600f, initialYaw: 0f);
+            scene.SpawnUnit(scene.witnessDef, enemy, 4600f, 5602f, initialYaw: 0f);
             var assist = Object.Instantiate(scene.witnessDef);
             assist.takeoffAssist = true;
             assist.minimumLandingDistanceM = 100f;
             assist.minimumTakeoffDistanceM = 120f;
-            assistLander = scene.SpawnUnit(assist, scene.playerSide, 5300f, 4500f);
+            assistLander = scene.SpawnUnit(assist, scene.playerSide, 5453f, 4530f,
+                initialYaw: -Mathf.PI / 8f);
             scene.Match.IssueOrder(assistLander, UnitOrder.Land, 5300f, 4900f);
             launcher = scene.SpawnUnit(scene.witnessDef, scene.playerSide, 5320f, 4700f,
                 initialYaw: 0f, startLanded: true);
             scene.Match.IssueOrder(launcher, UnitOrder.HoldFire);
+            if (scene.sharkDef == null)
+                throw new System.InvalidOperationException(
+                    "Shark Def is not wired on the ScenarioBootstrap driver. Run OCP/Sync Unit Defs, then OCP/Build Witness Scene, then play the rebuilt Test_Witness.");
+            for (int i = 0; i < WitnessPracticePlan.SharkCount; i++)
+            {
+                int shark = scene.SpawnUnit(scene.sharkDef, scene.playerSide, WitnessPracticePlan.LaneX(i),
+                    WitnessPracticePlan.SharkZ, initialYaw: 0f, initialAltitudeM: WitnessPracticePlan.SharkAltitude);
+                scene.Match.IssueOrder(shark, UnitOrder.HoldFire);
+            }
+            for (int i = 0; i < WitnessPracticePlan.InfantryCount; i++)
+            {
+                int infantry = scene.SpawnUnit(scene.infantryDef, enemy, WitnessPracticePlan.LaneX(i),
+                    WitnessPracticePlan.InfantryZ);
+                scene.Match.IssueOrder(infantry, UnitOrder.HoldFire);
+            }
+        }
+
+        void SpawnWitnessSovereigns()
+        {
+            int enemy = 1 - scene.playerSide;
+            WitnessSovereignPlan.Deploy(scene.Match,
+                lane => scene.SpawnUnit(scene.sovereignDef, enemy, lane.TargetX, lane.TargetZ, initialYaw: Mathf.PI),
+                lane => scene.SpawnUnit(lane.Retribution ? scene.retributionDef : scene.witnessDef,
+                    scene.playerSide, lane.StartX, lane.StartZ, initialYaw: lane.Yaw,
+                    startLanded: lane.StartsLanded, initialAltitudeM: lane.Altitude),
+                sovereignTargets, sovereignAttackers);
         }
 
         // Trench Rat test: 5 infantry start on the trench floor with an
@@ -316,8 +355,7 @@ namespace OCP
         readonly System.Collections.Generic.Dictionary<int, int> witnessLastHp =
             new System.Collections.Generic.Dictionary<int, int>();
 
-        // Per-detonation damage log: when a Witness blows, report every
-        // living enemy's HP loss since the previous tick.
+        // Report losses before CountDeaths removes casualties from the roster.
         void TickWitness()
         {
             if (scene.World == null) return;
@@ -330,18 +368,51 @@ namespace OCP
                 scene.Match.IssueOrder(gunship, UnitOrder.HoldFire);
                 PushLog("Santiago gun run: target hit, ceasing fire");
             }
+            System.Text.StringBuilder report = null;
             foreach (var e in scene.World.AirEvents)
             {
                 if (e.kind != AirEventKind.Detonated) continue;
-                var report = new System.Text.StringBuilder();
-                report.Append($"Witness {e.unitId} detonated at ({e.x:F0}, {e.z:F0}) --");
+                if (report == null) report = new System.Text.StringBuilder();
+                else report.Append(" | ");
+                var source = units[e.unitId];
+                string airframe = source != null ? source.def.name : "Aircraft";
+                report.Append($"{airframe} {e.unitId} detonated at ({e.x:F0}, {e.z:F0})");
+                if (e.detonation is { } trace)
+                {
+                    string contact = trace.contactUnitId >= 0 ? $"Unit {trace.contactUnitId}" : trace.cause.ToString();
+                    string timing = float.IsNaN(trace.contactTickFraction) ? "" : $" at tick fraction {trace.contactTickFraction:F3}";
+                    string ray = "";
+                    if (trace.ray.maxDistMm > 0)
+                    {
+                        var r = trace.ray;
+                        var h = trace.rayResult;
+                        string result = trace.rayUnitId < 0 ? "miss"
+                            : $"unit {trace.rayUnitId}, rolled {trace.rolledDamageMhp / 1000f:F3} HP, "
+                            + $"direct armor {trace.directArmorMhp / 1000f:F3} HP, resolved {trace.resolvedDamageMhp / 1000f:F3} HP, "
+                            + $"lost {trace.hpLostMhp / 1000f:F3} HP";
+                        ray = $" | ray nose ({r.ox / 1000d:F3}, {r.oy / 1000d:F3}, {r.oz / 1000d:F3}), "
+                            + $"reach {r.maxDistMm / 1000d:F3} m, limit {h.LimitMm / 1000d:F3} m, "
+                            + $"distance {h.DistanceMm / 1000d:F3} m: {result}";
+                    }
+                    Debug.Log($"OCP Witness detonation tick {scene.World.Tick} | {airframe} {e.unitId} | "
+                        + $"{contact}{timing} | base ({e.x:F3}, {e.y:F3}, {e.z:F3}) | "
+                        + $"yaw {e.yaw * Mathf.Rad2Deg:F1}°, pitch {e.pitch * Mathf.Rad2Deg:F1}°, "
+                        + $"roll {e.roll * Mathf.Rad2Deg:F1}° | velocity ({e.vx:F2}, {e.vy:F2}, {e.vz:F2}) m/s{ray}");
+                }
+            }
+            if (report != null)
+            {
+                bool damage = false;
                 foreach (var unit in livingUnits)
                 {
-                    if (unit.Side == scene.playerSide || !Sim.IsAlive(unit.Id)) continue;
+                    if (unit.Side == scene.playerSide) continue;
                     int now = Sim.HP(unit.Id);
-                    int before = witnessLastHp.TryGetValue(unit.Id, out var hp) ? hp : now;
-                    report.Append($" enemy {unit.Id}: -{System.Math.Max(0, before - now)} (hp {now})");
+                    int before = witnessLastHp.TryGetValue(unit.Id, out var hp) ? hp : units[unit.Id].def.health;
+                    if (before <= now) continue;
+                    damage = true;
+                    report.Append($" | same-tick HP loss: enemy {unit.Id} lost {(before - now) / 1000f:F2} HP ({now / 1000f:F2} left)");
                 }
+                if (!damage) report.Append(" | no enemy HP lost this tick");
                 PushLog(report.ToString());
             }
             witnessLastHp.Clear();

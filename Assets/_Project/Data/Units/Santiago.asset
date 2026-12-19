@@ -40,6 +40,7 @@ MonoBehaviour:
   airMovementClass: quad-plus
   maximumHeightM: 10000
   minimumSpeedForwardMS: 0
+  stallSpeedMS: 0
   secondsToTopSpeed: 4
   secondsToBrake: 4
   takeoffAssist: 0
@@ -60,7 +61,7 @@ MonoBehaviour:
   emSignature: 1
   commsRangeM: 1
   commsDirectional: 0
-  wings: 
+  wings: false
   internalSpots: 
   externalSpots: 
   carryValue: 

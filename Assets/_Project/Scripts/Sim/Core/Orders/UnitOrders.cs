@@ -14,6 +14,7 @@
 // whenever the goal changes.
 using System;
 using System.Collections.Generic;
+using Sim.Core;
 
 namespace OCP
 {
@@ -100,6 +101,18 @@ namespace OCP
     public enum EngageMode : byte { ExplicitOnly = 0, AnyTarget = 1 }
 
     public enum AirEventKind : byte { Detonated = 0, Crashed = 1, Landed = 2, TookOff = 3, TakeoffAssist = 4, Destroyed = 5 }
+    public enum AirDetonationCause : byte { Damage, Terrain, Unit, Building }
+
+    public struct AirDetonationTrace
+    {
+        public AirDetonationCause cause;
+        public int contactUnitId;
+        public float contactTickFraction;
+        public SimShot ray;
+        public SimResolveHit rayResult;
+        public int rayUnitId;
+        public int rolledDamageMhp, directArmorMhp, resolvedDamageMhp, hpLostMhp;
+    }
 
     // Transient per-tick air events for the Unity presenter (destruction
     // fireball, landing/takeoff cues, takeoff-assist plume). Cleared every
@@ -111,6 +124,7 @@ namespace OCP
         public float x, y, z;
         public float vx, vy, vz;
         public float yaw, pitch, roll;
+        public AirDetonationTrace? detonation;
     }
 
     public struct SpawnArgs
@@ -149,6 +163,9 @@ namespace OCP
         // F-036/F-037 air parameters. airClass None (default) is a ground
         // unit and ignores every field below.
         public AirMovementClass airClass;
+        public bool wings;
+        // A winged aircraft with zero flight minimum can author a separate stall speed.
+        public float stallSpeedMS;
         // Fly into the target (or ground) and explode instead of firing.
         public bool detonates;
         // Floor above the terrain under the unit, meters AGL. <=0 keeps 15.
@@ -180,11 +197,6 @@ namespace OCP
         public float minSpeedMS;
         // Taxi speed on the ground, m/s. <=0 keeps 5.
         public float taxiSpeedMS;
-        // Vertical accel limit, m/s^2. <=0 falls back to forwardAcceleration.
-        public float verticalAccelMS2;
-        // Gravity-lift tax, m/s^2: subtracted climbing, added descending.
-        // <=0 keeps 4.
-        public float gravityAssistMS2;
         // Initial altitude AGL for air spawns, meters. <=0 keeps minimum
         // flight height. Ground units ignore it.
         public float spawnAltM;

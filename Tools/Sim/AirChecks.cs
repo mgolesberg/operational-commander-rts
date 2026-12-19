@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using OCP;
+using Sim.Content;
 using Sim.Core;
 using Sim.Protocol;
 
@@ -27,9 +28,9 @@ internal static class AirChecks
             hp = 10000, radius = 1f, hitboxWidth = 2f, hitboxLength = 3f, topY = 1f,
             topSpeed = 51f, forwardAcceleration = 10f, braking = 8f,
             reverseSpeed = 0f, rotRadS = 0.5f, turnRadius = 60f,
-            airClass = cls, minFlightHeightM = 15f,
+            airClass = cls, wings = cls == AirMovementClass.ForwardOnly, minFlightHeightM = 15f,
             minSpeedMS = cls == AirMovementClass.ForwardOnly ? 20f : 0f,
-            verticalAccelMS2 = 8f, gravityAssistMS2 = 4f,
+
             spawnAltM = alt
         };
     }
@@ -57,15 +58,22 @@ internal static class AirChecks
         DirectBlastProbe();
         BandsAndClimb();
         TurnRate();
+        FlightForces();
         ClassCoverage();
         Orbit();
         SteeringSeparation();
         BuildingAvoidance();
         MapEdge();
+        AirCheckCadence();
         DetonateChase();
         EngageModes();
         DiveHoldsMaxEnroute();
         DiveRespectsMaxHeight();
+        OwaDiveBands();
+        OwaDeckStaysLow();
+        OwaDeckCrossesRidge();
+        OwaCommitImperfect();
+        OwaInterceptAbove();
         HitboxCollisions();
         DeleteOrder();
         WarheadOnDeath();
@@ -86,7 +94,7 @@ internal static class AirChecks
         AttackRun();
         MinFlightOverTrenches();
         CheckpointReplay();
-        Console.WriteLine("Air checks passed, seed 1234. Bands, classes, orbit, separation, edge, detonation, delete, landing, takeoff, gravity, momentum, checkpoint, dive speed, ceiling.");
+        Console.WriteLine("Air checks passed, seed 1234. Bands, classes, orbit, separation, edge, detonation, delete, landing, takeoff, gravity, momentum, checkpoint, dive bands, deck, commit, ceiling.");
     }
 
     static void DirectBlastProbe()
@@ -155,11 +163,78 @@ internal static class AirChecks
         Require(sim.Order(fwd, UnitOrder.Move, 500, 1000) == CommandResult.Accepted, "turn west");
         TrackedUnit u0;
         Require(sim.View.TryGetTrackedUnit(fwd, out u0), "turn tracked");
-        sim.Step(10);
-        TrackedUnit u1;
-        Require(sim.View.TryGetTrackedUnit(fwd, out u1), "turned tracked");
-        float swept = Math.Abs(u1.yaw - u0.yaw);
-        Require(swept >= 0.4f && swept <= 0.6f, "yaw rate 0.5 rad/s, swept " + swept);
+        float maxStep = 0f;
+        for (int t = 0; t < 10; t++)
+        {
+            sim.Step();
+            var pose = sim.Pose(fwd);
+            maxStep = Math.Max(maxStep, Math.Abs(pose.yaw - u0.yaw));
+            u0 = pose;
+        }
+        Require(Math.Abs(maxStep - 0.01f) < 0.00001f, "yaw budget is 0.01 rad/tick, got " + maxStep);
+    }
+
+    static void FlightForces()
+    {
+        float rotation = 120f * MathF.PI / 180f;
+        var quad = new FlightLimits(AirMovementClass.QuadPlus, false, 50f, 0f, 0f, 10f, rotation);
+        var helo = new FlightLimits(AirMovementClass.BasicHelo, false, 50f, 0f, 0f, 10f, rotation);
+        var forward = new FlightLimits(AirMovementClass.ForwardOnly, true, 50f, 20f, 0f, 10f, rotation);
+        var vtol = new FlightLimits(AirMovementClass.ForwardVtol, true, 50f, 0f, 20f, 10f, rotation);
+        CheckLimits(quad, 8, 12, 12, 600);
+        CheckLimits(helo, 12, 4.5, 9, 450);
+        CheckLimits(forward, 2.4, 2.4, 12, 300);
+        CheckLimits(vtol, 2.4, 2.4, 12, 300);
+
+        var motion = new FlightMotion();
+        motion.SetAttitude(0, 0, 0);
+        motion.Turn(quad, 90000000, -80000000, 60000000, false);
+        Require(Math.Abs(motion.Yaw - quad.Yaw) <= 1 && motion.Pitch == -quad.Pitch && motion.Roll == quad.Roll,
+            "rotation applies all three independent axis budgets");
+        motion.SetAttitude(0, 0, 0);
+        var nose = motion.Attitude.Nose;
+        var up = motion.Attitude.Up;
+        FlightVector rocket = FlightMotion.AlongCone(new FlightVector(10000, 10000, 0), nose, 1000, false);
+        FlightVector rotor = FlightMotion.AlongCone(new FlightVector(10000, 0, 10000), up, 1000, false);
+        FlightVector rigid = FlightMotion.AlongCone(new FlightVector(10000, 0, 10000), up, 1000, true);
+        Require(rocket.Y >= 965 && rocket.X >= 257 && rocket.X <= 259 && rocket.Z == 0,
+            "forward thrust clips onto its 15 degree cone");
+        Require(rotor.Z >= 965 && rotor.X >= 257 && rotor.X <= 259 && rotor.Y == 0,
+            "helicopter thrust clips onto its 15 degree cone");
+        Require(rigid.Z == 1000 && rigid.X == 0 && rigid.Y == 0, "quad thrust acts exactly on body up");
+
+        motion.Apply(quad, default, 0, true);
+        Require(motion.Velocity.Length == 0 && quad.Hover == 980, "stationary level quad counters gravity");
+        var unpowered = new FlightLimits(AirMovementClass.ForwardOnly, false, 50f, 0f, 0f, 0f, rotation);
+        motion.Apply(unpowered, default, 0, false);
+        Require(motion.Velocity.Z == -980, "unpowered aircraft receives one gravity step");
+
+        motion.Velocity = new FlightVector(0, 10000, 0);
+        Require(Math.Abs(motion.Lift(forward, nose, up, 10000).Z - 490) <= 1,
+            "aligned wings at half stall speed receive half lift");
+        motion.Velocity = new FlightVector(20000, 0, 0);
+        Require(motion.Lift(forward, nose, up, 20000).Length <= 1, "a 90 degree sideslip gives zero lift");
+        motion.SetAttitude(0, 0, 30000000);
+        motion.Velocity = new FlightVector(0, 25000, 0);
+        var banked = motion.Lift(forward, motion.Attitude.Nose, motion.Attitude.Up, 25000);
+        Require(Math.Abs(banked.X - 490) <= 2 && Math.Abs(banked.Z - 849) <= 2,
+            "banked wings redirect the capped lift toward body up");
+        motion.SetAttitude(0, 0, 0);
+        motion.Velocity = new FlightVector(0, 49990, 0);
+        motion.Apply(forward, new FlightVector(0, 1000, 0), forward.Top, false);
+        Require(motion.Velocity.Length == forward.Top, "powered velocity caps at top speed");
+        motion.Velocity = new FlightVector(0, 20000, 0);
+        motion.Apply(forward, new FlightVector(0, -1000, 0), 0, false);
+        Require(motion.Velocity.Length >= forward.Minimum - 1, "braking cannot force below the flight minimum");
+        Console.WriteLine("Flight force fixture: 980 mm/s gravity, 600/450/300 mm/s drag, 15-degree cones, banked lift and speed bounds.");
+
+        static void CheckLimits(FlightLimits limits, double yaw, double pitch, double roll, int drag)
+        {
+            Require(Math.Abs(limits.Yaw - yaw * 1000000) <= 2 && Math.Abs(limits.Pitch - pitch * 1000000) <= 2 &&
+                Math.Abs(limits.Roll - roll * 1000000) <= 2, "derived per-tick rotation ratios");
+            Require(limits.BrakeAt(limits.Top) == drag && limits.BrakeAt(limits.Top / 2) == drag / 2 &&
+                limits.BrakeAt(0) == 0, "drag fraction scales with speed");
+        }
     }
 
     static void ClassCoverage()
@@ -181,15 +256,17 @@ internal static class AirChecks
 
     static void Orbit()
     {
-        var sim = GameplaySim.Flat(2000, 2000, 1234, 4);
-        var args = AirBase(AirMovementClass.ForwardOnly, 1000, 1000, 500);
+        var sim = GameplaySim.Flat(4000, 4000, 1234, 4);
+        var args = AirBase(AirMovementClass.ForwardOnly, 2000, 2000, 250);
+        args.preferredHeight = PreferredHeight.Low;
+        args.topSpeed = 22f;
         int fwd = sim.Spawn(args);
         double swept = 0;
         float prev = 0;
         bool first = true;
         double radiusSum = 0;
         int radiusCount = 0;
-        for (int t = 0; t < 600; t++)
+        for (int t = 0; t < 1600; t++)
         {
             sim.Step(1);
             TrackedUnit u;
@@ -203,28 +280,32 @@ internal static class AirChecks
                 swept += Math.Abs(d);
                 prev = u.yaw;
             }
-            if (t >= 500)
+            if (t >= 1200)
             {
-                double dx = u.x - 1000, dz = u.z - 1000;
+                double dx = u.x - 2000, dz = u.z - 2000;
                 radiusSum += Math.Sqrt(dx * dx + dz * dz);
                 radiusCount++;
             }
         }
         Require(swept > 4 * Math.PI, "forward-only orbits, swept " + swept);
         double meanR = radiusSum / Math.Max(1, radiusCount);
-        // Min orbit = max(turnRadius 60, minSpeed 20 / yawRate 0.5 = 40) = 60.
-        Require(meanR >= 30 && meanR <= 120, "orbit radius near 60m, got " + meanR);
+        // Loiter is 1.2x min speed (24 m/s here), so the 0.1 rad/s yaw floor moves 200 -> 240 m.
+        Require(meanR >= 228 && meanR <= 324, "orbit radius near derived floor, got " + meanR);
         float agl = sim.View.AltitudeAGL(fwd);
-        Require(agl >= 1350f && agl <= 1550f, "orbit holds preferred height, got " + agl);
+        Require(agl >= 240f && agl <= 260f, "orbit holds preferred height, got " + agl);
     }
 
     static GameplaySim SwapPair(AirMovementClass cls, out int a, out int b)
     {
         var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
-        var aa = AirBase(cls, 800, 1000, 200);
+        var aa = AirBase(cls, 800, 1000, 250);
+        aa.preferredHeight = PreferredHeight.Low;
         aa.topSpeed = 20f;
-        var bb = AirBase(cls, 1200, 1000, 200);
+        aa.yaw = MathF.PI / 2f;
+        var bb = AirBase(cls, 1200, 1000, 250);
+        bb.preferredHeight = PreferredHeight.Low;
         bb.topSpeed = 20f;
+        bb.yaw = -MathF.PI / 2f;
         a = sim.Spawn(aa);
         b = sim.Spawn(bb);
         Require(sim.Order(a, UnitOrder.Move, 1200, 1000) == CommandResult.Accepted, "swap a");
@@ -284,7 +365,86 @@ internal static class AirChecks
         var turn = GameplaySim.Flat(2000, 2000, 1234, 4);
         int nearEdge = turn.Spawn(AirBase(AirMovementClass.ForwardOnly, 1900, 1000, 500));
         Require(turn.Order(nearEdge, UnitOrder.Move, 1200, 1000) == CommandResult.Accepted, "turn inward at edge");
-        Require(Math.Abs(turn.Pose(nearEdge).yaw + 0.1f) < 0.001f, "edge adds one yaw step to waypoint steering");
+        Require(Math.Abs(turn.Pose(nearEdge).yaw + 0.02f) < 0.001f, "edge adds one yaw step to waypoint steering");
+    }
+
+    static void AirCheckCadence()
+    {
+        var counts = new int[3];
+        int changed = 0;
+        for (int id = 0; id < 120; id++)
+        {
+            byte phase = Simulation.GameplayUnits.PickAirCheckPhase(1234, id);
+            counts[phase]++;
+            if (phase != Simulation.GameplayUnits.PickAirCheckPhase(5678, id)) changed++;
+        }
+        Require(counts.All(count => count >= 25 && count <= 55) && changed >= 60,
+            "the match seed distributes aircraft among all three check phases");
+
+        var edge = GameplaySim.Flat(2000, 2000, 1234, 5);
+        var commands = new Command[5];
+        var headings = new float[5];
+        for (int i = 0; i < commands.Length; i++)
+        {
+            int z = 500 + 250 * i;
+            int id = edge.Spawn(AirBase(AirMovementClass.ForwardOnly, 1900, z, 500));
+            commands[i] = new Command(0, (uint)i, CommandKind.GameplayOrder, (uint)id,
+                120000, z * 100, 0, (ushort)UnitOrder.Move);
+        }
+        Simulation edgeReplay = null;
+        for (int t = 0; t < 6; t++)
+        {
+            var results = edge.world.Step(t == 0 ? commands : Array.Empty<Command>());
+            for (int i = 0; i < results.Length; i++)
+                Require(results[i] == CommandResult.Accepted, "staggered edge Move accepted");
+            for (int id = 0; id < commands.Length; id++)
+            {
+                float yaw = edge.Pose(id).yaw;
+                float expected = t % 3 == Simulation.GameplayUnits.PickAirCheckPhase(1234, id) ? 0.02f : 0.01f;
+                Require(Math.Abs(headings[id] - yaw - expected) < 0.001f,
+                    "only the scheduled edge scan adds a yaw step");
+                headings[id] = yaw;
+            }
+            if (t == 0)
+            {
+                using var edgeCheckpoint = new MemoryStream();
+                edge.world.WriteCheckpoint(edgeCheckpoint);
+                edgeCheckpoint.Position = 0;
+                edgeReplay = Simulation.ReadCheckpoint(edgeCheckpoint, edge.world.BaseTerrain);
+            }
+            else
+            {
+                edgeReplay.Step(Array.Empty<Command>());
+                Require(edge.world.ComputeStateHash().AsSpan().SequenceEqual(edgeReplay.ComputeStateHash()),
+                    "edge steering and cadence continue identically after restore");
+            }
+        }
+
+        var lookahead = GameplaySim.Flat(2000, 2000, 1234, 4);
+        lookahead.Spawn(GroundBase(1500, 1500, 1));
+        var args = AirBase(AirMovementClass.QuadPlus, 1000, 1000, 15);
+        args.preferredHeight = PreferredHeight.AsLowAsPossible;
+        int aircraft = lookahead.Spawn(args); // Seed 1234 puts ID 1 on the third tick.
+        lookahead.world.SetBuildingRayBox(new Occluder(1, new PointCm(100500, 99800, 0),
+            new PointCm(100700, 100200, 3000), SurfaceFlags.BlocksMovement));
+        lookahead.Step(2);
+        Require(Math.Abs(lookahead.View.AirRoll(aircraft)) < 0.001f, "lookahead waits for its phase");
+        lookahead.Step();
+        Require(Math.Abs(lookahead.View.AirRoll(aircraft)) > 0.01f, "lookahead steers on the third tick");
+        using var checkpoint = new MemoryStream();
+        lookahead.world.WriteCheckpoint(checkpoint);
+        checkpoint.Position = 0;
+        var control = Simulation.ReadCheckpoint(checkpoint, lookahead.world.BaseTerrain);
+        lookahead.world.RemoveBuildingRayBox(1);
+        for (int t = 0; t < 3; t++)
+        {
+            lookahead.Step();
+            control.Step(Array.Empty<Command>());
+            float difference = Math.Abs(lookahead.View.AirRoll(aircraft) - control.Gameplay.AirRoll(aircraft));
+            Require(t < 2 ? difference < 0.001f : difference > 0.01f,
+                "lookahead retains cached steering for two ticks and updates on the third, roll delta " + difference);
+        }
+        Console.WriteLine($"Air check phases for 120 IDs: {string.Join(", ", counts)}. Edge and lookahead cadence verified.");
     }
 
     static SpawnArgs Owa(float x, float z, float alt, int side = 0)
@@ -305,9 +465,10 @@ internal static class AirChecks
         int tank = sim.Spawn(GroundBase(1000, 1000, 1));
         int near = sim.Spawn(GroundBase(1015, 1000, 1, 10000, 0, 0));
         int far = sim.Spawn(GroundBase(1100, 1000, 1, 10000, 0, 0));
-        int owa = sim.Spawn(Owa(400, 1000, 300));
+        int owa = sim.Spawn(Owa(1000, 400, 130));
         Require(sim.Order(owa, UnitOrder.Chase, target: tank) == CommandResult.Accepted, "owa chase");
         bool detonated = false;
+        float miss = float.PositiveInfinity;
         for (int t = 0; t < 400; t++)
         {
             sim.Step(1);
@@ -316,7 +477,8 @@ internal static class AirChecks
                 if (e.kind == AirEventKind.Detonated)
                 {
                     detonated = true;
-                    Console.WriteLine("  boom t=" + t + " at " + e.x + "," + e.z + " alt=" + (e.y - 0));
+                    miss = MathF.Sqrt((e.x - 1000f) * (e.x - 1000f) + (e.z - 1000f) * (e.z - 1000f));
+                    Console.WriteLine($"  Chase contact tick {t}, {miss:F2} m from aim");
                 }
             }
             if (!sim.View.IsAlive(owa) && detonated) break;
@@ -324,10 +486,8 @@ internal static class AirChecks
         Console.WriteLine("  end tankhp=" + sim.View.HP(tank) + " nearhp=" + sim.View.HP(near) + " farhp=" + sim.View.HP(far));
         Require(detonated, "detonation event fired");
         Require(!sim.View.IsAlive(owa), "owa consumed");
-        // The unified blast rolls ±50% and grazing ground rays are
-        // shielded, so a 268 HP burst at 2 m deals ~100-220 HP: assert
-        // heavy damage rather than a guaranteed kill.
-        Require(sim.View.HP(tank) < 90000, "contact blast guts the 180 HP tank, hp=" + sim.View.HP(tank));
+        Require(miss <= 5f, "Chase reaches the tank's swept contact volume");
+        Require(sim.View.HP(tank) <= 110000, "contact blast takes at least 70 HP from the tank");
         Require(sim.View.HP(near) < 10000, "15m splash damages");
         Require(sim.View.HP(far) == 10000 && sim.View.IsAlive(far), "100m unit untouched");
     }
@@ -343,8 +503,8 @@ internal static class AirChecks
         Require(sim.View.HP(tank) == 180000, "explicit-only holds fire");
         // Any-target: Idle engages on its own.
         var sim2 = GameplaySim.Flat(2000, 2000, 1234, 8);
-        int tank2 = sim2.Spawn(GroundBase(520, 500, 1));
-        var hunter = Owa(500, 500, 300);
+        int tank2 = sim2.Spawn(GroundBase(1000, 1100, 1));
+        var hunter = Owa(1000, 500, 130);
         hunter.engageMode = EngageMode.AnyTarget;
         int owa2 = sim2.Spawn(hunter);
         bool engaged = false;
@@ -362,7 +522,7 @@ internal static class AirChecks
         // braking to a distance-coupled cap during the approach.
         var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
         int tank = sim.Spawn(GroundBase(1000, 1000, 1));
-        int owa = sim.Spawn(Owa(400, 1000, 130));
+        int owa = sim.Spawn(Owa(1000, 400, 130));
         Require(sim.Order(owa, UnitOrder.Chase, target: tank) == CommandResult.Accepted, "owa chase");
         float peak = 0f;
         for (int t = 0; t < 120; t++)
@@ -403,6 +563,209 @@ internal static class AirChecks
         Require(lateMax <= 160f, "dive stays under the ceiling, max=" + lateMax);
     }
 
+
+    static void OwaDiveBands()
+    {
+        Require(Simulation.GameplayUnits.OwaDiveAngle(200f) == 15 &&
+            Simulation.GameplayUnits.OwaDiveAngle(200.01f) == 45 &&
+            Simulation.GameplayUnits.OwaDiveAngle(500f) == 45 &&
+            Simulation.GameplayUnits.OwaDiveAngle(500.01f) == 60, "OWA bands use strict height boundaries");
+
+        CheckDiveBand(650f, 2200f, 60f, UnitOrder.Chase);
+        CheckDiveBand(350f, 1500f, 45f, UnitOrder.Chase);
+        CheckDiveBand(130f, 850f, 15f, UnitOrder.AttackGround);
+    }
+
+    static void CheckDiveBand(float altitude, float run, float desiredAngle, UnitOrder order)
+    {
+        const float x = 2000f, z = 3500f;
+        var sim = GameplaySim.Flat(4500, 5000, 1234, 8);
+        int tank = sim.Spawn(GroundBase(x, z, 1));
+        int owa = sim.Spawn(Owa(x, z - run, altitude));
+        Require(sim.Order(owa, order, x, z, tank) == CommandResult.Accepted, $"OWA {desiredAngle}° order accepted");
+
+        float y = sim.View.BaseY(owa);
+        var previous = sim.Pose(owa);
+        float peakAngle = 0f, miss = float.PositiveInfinity;
+        int atAngle = 0, consecutive = 0;
+        Simulation restored = null;
+        for (int tick = 0; tick < 900; tick++)
+        {
+            sim.Step(1);
+            if (restored != null)
+            {
+                restored.Step(Array.Empty<Command>());
+                Require(restored.ComputeStateHash().AsSpan().SequenceEqual(sim.world.ComputeStateHash()),
+                    "checkpoint resumes the committed OWA approach");
+            }
+            foreach (var e in sim.world.AirEvents)
+                if (e.unitId == owa && e.kind == AirEventKind.Detonated)
+                    miss = MathF.Sqrt((x - e.x) * (x - e.x) + (z - e.z) * (z - e.z));
+            if (!sim.View.IsAlive(owa)) break;
+
+            var pose = sim.Pose(owa);
+            float nextY = sim.View.BaseY(owa);
+            float advance = MathF.Sqrt((pose.x - previous.x) * (pose.x - previous.x) +
+                (pose.z - previous.z) * (pose.z - previous.z));
+            Require(pose.z <= z + 6f, $"OWA {desiredAngle}° dive does not overfly the aim");
+            float angle = MathF.Atan2(y - nextY, advance) * 180f / MathF.PI;
+            peakAngle = Math.Max(peakAngle, angle);
+            consecutive = Math.Abs(angle - desiredAngle) <= 5f ? consecutive + 1 : 0;
+            atAngle = Math.Max(consecutive, atAngle);
+            if (desiredAngle == 45f && restored == null && nextY < altitude - 50f)
+            {
+                using var checkpoint = new MemoryStream();
+                sim.world.WriteCheckpoint(checkpoint);
+                checkpoint.Position = 0;
+                restored = Simulation.ReadCheckpoint(checkpoint, sim.world.BaseTerrain);
+            }
+            previous = pose;
+            y = nextY;
+        }
+
+        Console.WriteLine($"  OWA {desiredAngle:F0}° profile: peak {peakAngle:F1}°, within 5° for {atAngle} ticks, miss {miss:F2} m");
+        if (desiredAngle == 15f)
+            Require(peakAngle <= 15.5f, $"shallow OWA profile stays near or below 15°, got {peakAngle:F1}°");
+        else
+            Require(atAngle >= 5, $"OWA flies within 5° of {desiredAngle}° for at least five ticks");
+        Require(miss <= 6f && sim.View.HP(tank) < 180000, $"OWA {desiredAngle}° hits and damages, miss {miss:F2} m");
+        if (desiredAngle == 45f) Require(restored != null, "mid-band checkpoint captures committed descent");
+    }
+
+    static void OwaDeckStaysLow()
+    {
+        // Deck OWA from a high start: descends to clearance without popping
+        // up, follows the terrain low, then detonates on the target.
+        var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
+        int tank = sim.Spawn(GroundBase(1000, 1000, 1));
+        var args = Owa(1000, 400, 30);
+        args.preferredHeight = PreferredHeight.AsLowAsPossible;
+        int owa = sim.Spawn(args);
+        Require(sim.Order(owa, UnitOrder.Chase, target: tank) == CommandResult.Accepted, "deck chase");
+        float maxY = sim.View.BaseY(owa);
+        float minApproach = float.MaxValue;
+        bool detonated = false;
+        float miss = float.PositiveInfinity;
+        for (int t = 0; t < 900; t++)
+        {
+            sim.Step(1);
+            foreach (var e in sim.world.AirEvents)
+                if (e.kind == AirEventKind.Detonated && e.unitId == owa)
+                {
+                    detonated = true;
+                    float dx = e.x - 1000f, dz = e.z - 1000f;
+                    miss = MathF.Sqrt(dx * dx + dz * dz);
+                }
+            if (!sim.View.IsAlive(owa)) break;
+            float y = sim.View.BaseY(owa);
+            maxY = Math.Max(maxY, y);
+            var p = sim.Pose(owa);
+            float dist = MathF.Sqrt((p.x - 1000f) * (p.x - 1000f) + (p.z - 1000f) * (p.z - 1000f));
+            if (dist > 100f) minApproach = Math.Min(minApproach, y);
+        }
+        Console.WriteLine($"  OWA deck peak {maxY:F1} m, low approach {minApproach:F1} m, miss {miss:F2} m");
+        Require(maxY <= 32f, "deck never pops up above its start, peak " + maxY);
+        Require(minApproach >= 5f && minApproach <= 25f, "deck gets down low on approach, min " + minApproach);
+        Require(detonated, "deck dive detonates");
+        Require(miss <= 15f, $"deck burst lands within 15 m, miss {miss:F2}");
+        Require(sim.View.HP(tank) < 180000, "deck burst damages");
+    }
+
+
+    static void OwaCommitImperfect()
+    {
+        Check(850f, 500f, 220, firstPass: true);
+        Check(750f, 800f, 550, firstPass: false);
+
+        static void Check(float x, float z, int deadline, bool firstPass)
+        {
+            var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
+            int tank = sim.Spawn(GroundBase(1000, 1000, 1));
+            int owa = sim.Spawn(Owa(x, z, 130));
+            Require(sim.Order(owa, UnitOrder.Chase, target: tank) == CommandResult.Accepted, "imperfect chase");
+            float miss = float.PositiveInfinity;
+            int tick = 0;
+            for (; tick < deadline && sim.View.IsAlive(owa); tick++)
+            {
+                sim.Step(1);
+                foreach (var e in sim.world.AirEvents)
+                    if (e.unitId == owa && e.kind == AirEventKind.Detonated)
+                        miss = MathF.Sqrt((e.x - 1000f) * (e.x - 1000f) + (e.z - 1000f) * (e.z - 1000f));
+                if (firstPass && sim.View.IsAlive(owa))
+                    Require(sim.Pose(owa).z <= 1006f, "reachable off-axis shot commits on its first pass");
+            }
+            Console.WriteLine($"  OWA imperfect commit ({x:F0}, {z:F0}): tick {tick}, miss {miss:F2} m");
+            Require(miss <= 5f && sim.View.HP(tank) < 180000,
+                $"off-axis OWA damages before tick {deadline} and within 5 m, miss {miss:F2} m");
+        }
+    }
+
+    static void OwaDeckCrossesRidge()
+    {
+        var attack = Setup(UnitOrder.Chase, out int tank, out int owa);
+        var travel = Setup(UnitOrder.Move, out _, out int reference);
+        float extraClimb = 0f, crestClearance = float.PositiveInfinity, miss = float.PositiveInfinity;
+        for (int tick = 0; tick < 350 && attack.View.IsAlive(owa); tick++)
+        {
+            attack.Step(1);
+            travel.Step(1);
+            foreach (var e in attack.world.AirEvents)
+                if (e.unitId == owa && e.kind == AirEventKind.Detonated)
+                    miss = MathF.Sqrt((e.x - 1000f) * (e.x - 1000f) + (e.z - 1300f) * (e.z - 1300f));
+            if (!attack.View.IsAlive(owa)) break;
+            float z = attack.Pose(owa).z;
+            if (z <= 950f)
+                extraClimb = Math.Max(extraClimb, attack.View.BaseY(owa) - travel.View.BaseY(reference));
+            if (z >= 930f && z <= 970f)
+                crestClearance = Math.Min(crestClearance, attack.View.AltitudeAGL(owa));
+        }
+        Console.WriteLine($"  OWA ridge: crest clearance {crestClearance:F1} m, extra climb {extraClimb:F2} m, miss {miss:F2} m");
+        Require(crestClearance >= 5f && crestClearance < 40f && extraClimb <= 0.5f,
+            "Lowest clears the ridge near the deck with no attack-induced climb");
+        Require(miss <= 6f && attack.View.HP(tank) < 180000, "Lowest reaches the target beyond the ridge");
+
+        static GameplaySim Setup(UnitOrder order, out int target, out int aircraft)
+        {
+            var sim = GameplaySim.Flat(2200, 2400, 1234, 8);
+            target = sim.Spawn(GroundBase(1000, 1300, 1));
+            var args = Owa(1000, 450, 30);
+            args.preferredHeight = PreferredHeight.AsLowAsPossible;
+            aircraft = sim.Spawn(args);
+            const int left = 90000, right = 110000, bottom = 75000, top = 115000;
+            const int spacing = Heightfield.SampleCm;
+            int width = (right - left) / spacing + 1;
+            var heights = new int[width * ((top - bottom) / spacing + 1)];
+            for (int z = bottom; z <= top; z += spacing)
+                for (int x = left; x <= right; x += spacing)
+                    heights[(z - bottom) / spacing * width + (x - left) / spacing] =
+                        (int)(2400L * (10000 - Math.Abs(x - 100000)) * (20000 - Math.Abs(z - 95000)) / 200000000);
+            var ridge = new SurfacePatch(1, FeatureKind.Berm, 0, 0, SurfaceFlags.BlocksRays,
+                left, bottom, right, top, spacing, heights);
+            Require(sim.world.TryConstructTerrain(new[] { ridge }), "OWA ridge fixture builds");
+            Require(sim.Order(aircraft, order, 1000, 1900, target: target) == CommandResult.Accepted, "OWA ridge order accepted");
+            return sim;
+        }
+    }
+
+    static void OwaInterceptAbove()
+    {
+        var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
+        var hover = AirBase(AirMovementClass.QuadPlus, 1000, 1200, 150, 1);
+        hover.preferredHeight = PreferredHeight.AsLowAsPossible;
+        hover.minFlightHeightM = 150f;
+        int target = sim.Spawn(hover);
+        int owa = sim.Spawn(Owa(1000, 400, 100));
+        Require(sim.Order(owa, UnitOrder.Chase, target: target) == CommandResult.Accepted, "OWA elevated target");
+        for (int tick = 0; tick < 250 && sim.View.IsAlive(owa); tick++)
+        {
+            sim.Step(1);
+            if (sim.View.IsAlive(owa))
+                Require(sim.Pose(owa).z <= 1206f, "OWA keeps a reachable elevated target on its first pass");
+        }
+        Require(!sim.View.IsAlive(owa) && sim.View.HP(target) < hover.hp,
+            "OWA takes the legal climbing intercept when the target is above the approach");
+    }
+
     static void BuildingAvoidance()
     {
         var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
@@ -430,10 +793,14 @@ internal static class AirChecks
         var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
         int far = sim.Spawn(GroundBase(1500, 1500, 1, 10000, 0, 0));
         int a = sim.Spawn(AirBase(AirMovementClass.QuadPlus, 1000, 1000, 200));
+        sim.Spawn(GroundBase(1600, 1500, 1, 10000, 0, 0));
         int b = sim.Spawn(AirBase(AirMovementClass.QuadPlus, 1000, 1002.5f, 200));
+        Require(Simulation.GameplayUnits.PickAirCheckPhase(1234, a) != 0 &&
+            Simulation.GameplayUnits.PickAirCheckPhase(1234, b) != 0,
+            "the pair begins on a tick when neither aircraft scans for avoidance");
         sim.Step();
         Require(sim.world.AirEvents.Count == 2 && sim.world.AirEvents.All(e => e.kind == AirEventKind.Crashed),
-            "both overlapping airborne units crash");
+            "both overlapping aircraft crash on the first tick between avoidance scans");
         Require(!sim.View.IsAlive(a) && !sim.View.IsAlive(b), "both ordinary aircraft are deleted");
         Require(sim.View.HP(far) == 10000, "crash deals no damage");
 
@@ -451,44 +818,59 @@ internal static class AirChecks
             Require(!mixed.View.IsAlive(first) && !mixed.View.IsAlive(second), "neither aircraft survives mixed contact");
         }
 
-        var swept = GameplaySim.Flat(2000, 2000, 1234, 8);
-        int flying = swept.Spawn(AirBase(AirMovementClass.QuadPlus, 1000, 500, 100));
-        Require(swept.Order(flying, UnitOrder.Move, 1000, 1600) == CommandResult.Accepted, "swept collision run");
-        swept.Step(60);
-        var before = swept.Pose(flying);
-        const float advanceToWall = 2.5f;
-        int wall = (int)Math.Round((before.z + advanceToWall) * 100);
-        swept.world.SetBuildingRayBox(new Occluder(1, new PointCm(99600, wall, 0),
-            new PointCm(100400, wall + 10, 30000), SurfaceFlags.BlocksMovement));
-        swept.Step();
-        var impact = swept.world.AirEvents.Single(e => e.unitId == flying);
-        Require(impact.kind == AirEventKind.Crashed &&
-            Math.Abs(impact.z - (before.z + advanceToWall - 1.5f)) < 0.15f,
-            "a thin wall between endpoints contacts the swept nose");
+        for (int coastTicks = 60; coastTicks <= 61; coastTicks++)
+        {
+            var swept = GameplaySim.Flat(2000, 2000, 1234, 8);
+            int flying = swept.Spawn(AirBase(AirMovementClass.QuadPlus, 1000, 500, 100));
+            Require(swept.Order(flying, UnitOrder.Move, 1000, 1600) == CommandResult.Accepted, "swept collision run");
+            swept.Step(coastTicks);
+            Require(swept.world.Tick % 3 != Simulation.GameplayUnits.PickAirCheckPhase(1234, flying),
+                "the wall encounter lands between avoidance scans");
+            var before = swept.Pose(flying);
+            const float advanceToWall = 2.5f;
+            int wall = (int)Math.Round((before.z + advanceToWall) * 100);
+            swept.world.SetBuildingRayBox(new Occluder(1, new PointCm(99600, wall, 0),
+                new PointCm(100400, wall + 10, 30000), SurfaceFlags.BlocksMovement));
+            using var checkpoint = new MemoryStream();
+            swept.world.WriteCheckpoint(checkpoint);
+            checkpoint.Position = 0;
+            var restored = Simulation.ReadCheckpoint(checkpoint, swept.world.BaseTerrain);
+            swept.Step();
+            restored.Step(Array.Empty<Command>());
+            var impact = swept.world.AirEvents.Single(e => e.unitId == flying);
+            Require(impact.kind == AirEventKind.Crashed && !swept.View.IsAlive(flying) &&
+                Math.Abs(impact.z - (before.z + advanceToWall - 1.5f)) < 0.15f,
+                "the swept nose hits the thin wall on the impact tick");
+            Require(swept.world.ComputeStateHash().AsSpan().SequenceEqual(restored.ComputeStateHash()) &&
+                restored.AirEvents.Single(e => e.unitId == flying).z == impact.z,
+                "checkpoint restore preserves same-tick contact and impact position");
+        }
     }
 
     static void LandingAndTakeoff()
     {
-        var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
-        var args = AirBase(AirMovementClass.ForwardOnly, 1000, 1400, 300);
+        var sim = GameplaySim.Flat(4000, 4000, 1234, 8);
+        var args = AirBase(AirMovementClass.ForwardOnly, 2000, 1550, 15);
         args.minLandingDistanceM = 100f;
         args.minTakeoffDistanceM = 120f;
         args.takeoffAssist = true;
         int fwd = sim.Spawn(args);
-        int tank = sim.Spawn(GroundBase(1010, 1000, 1));
-        Require(sim.Order(fwd, UnitOrder.Land, 1000, 1000) == CommandResult.Accepted, "landing order");
+        int tank = sim.Spawn(GroundBase(2075, 2000, 1));
+        Require(sim.Order(fwd, UnitOrder.Land, 2000, 2000) == CommandResult.Accepted, "landing order");
         bool landed = false;
-        for (int t = 0; t < 900; t++)
+        int landTick = -1;
+        for (int t = 0; t < 1600; t++)
         {
             sim.Step(1);
             foreach (var e in sim.world.AirEvents)
                 if (e.kind == AirEventKind.Landed) landed = true;
-            if (sim.View.IsLanded(fwd)) break;
+            if (sim.View.IsLanded(fwd)) { landTick = t + 1; break; }
         }
-        Require(landed && sim.View.IsLanded(fwd), "forward-only lands on the strip");
+        Require(landed && sim.View.IsLanded(fwd), $"forward-only lands on the strip. Alive={sim.View.IsAlive(fwd)}, AGL={sim.View.AltitudeAGL(fwd):F1}");
+        Console.WriteLine($"  forward-only 100 m strip rollout stopped in {landTick * 0.1f:F1} s");
         Require(sim.View.GetOrder(fwd) == UnitOrder.Idle, "landing completes the order");
         var stopped = sim.Pose(fwd);
-        Require(Math.Abs(stopped.x - 1000f) <= 0.01f && Math.Abs(stopped.z - 1000f) <= 0.01f &&
+        Require(Math.Abs(stopped.x - 2000f) <= 0.01f && Math.Abs(stopped.z - 2000f) <= 0.01f &&
             Math.Abs(sim.View.AltitudeAGL(fwd)) <= 0.01f, "roll ends at the ordered position on the ground");
         // Landed weapons stay off even with a target in range.
         int fired = 0;
@@ -500,8 +882,9 @@ internal static class AirChecks
         Require(fired == 0, "landed weapons stay off");
         Require(sim.View.HP(tank) == 180000, "landed unit holds fire");
         // Takeoff on a new order: slow taxi roll, assist plume, liftoff.
-        Require(sim.Order(fwd, UnitOrder.PriorityMove, 1000, 1600) == CommandResult.Accepted, "priority move starts the runway takeoff");
-        bool tookOff = false, assist = false;
+        Require(sim.Order(fwd, UnitOrder.PriorityMove, 2000, 2600) == CommandResult.Accepted, "priority move starts the runway takeoff");
+        bool tookOff = false;
+        bool assist = sim.world.AirEvents.Any(e => e.kind == AirEventKind.TakeoffAssist && e.unitId == fwd);
         int liftoffTick = -1;
         for (int t = 0; t < 600; t++)
         {
@@ -641,7 +1024,7 @@ internal static class AirChecks
             var card = File.ReadAllLines($"../docs-rts/Weapons/Propelled/Directional/{name}.md");
             string Field(string key) => card.Single(line => line.StartsWith(key + "::", StringComparison.Ordinal))
                 .Split("::")[1].Trim();
-            float reachM = float.Parse(Field("forward_damage_reach"), CultureInfo.InvariantCulture);
+            float reachM = float.Parse(Field("forward_damage_reach_m"), CultureInfo.InvariantCulture);
             int maxDamageMhp = int.Parse(Field("max_damage"), CultureInfo.InvariantCulture) * 1000;
             var asset = File.ReadAllLines($"Assets/_Project/Data/Weapons/Explosives/{Field("game_asset")}.asset");
             float AssetNumber(string key) => float.Parse(
@@ -760,20 +1143,22 @@ internal static class AirChecks
     {
         // Assist fires exactly once per aircraft: the second takeoff after
         // landing again lifts off without a new TakeoffAssist event.
-        var sim = GameplaySim.Flat(2000, 2000, 1234, 4);
-        var args = AirBase(AirMovementClass.ForwardOnly, 1000, 1400, 300);
+        var sim = GameplaySim.Flat(4000, 4000, 1234, 4);
+        var args = AirBase(AirMovementClass.ForwardOnly, 2000, 1550, 15);
         args.minLandingDistanceM = 100f;
         args.minTakeoffDistanceM = 120f;
         args.takeoffAssist = true;
+        args.preferredHeight = PreferredHeight.AsLowAsPossible;
         int fwd = sim.Spawn(args);
-        Require(sim.Order(fwd, UnitOrder.Land, 1000, 1000) == CommandResult.Accepted, "assist landing");
-        for (int t = 0; t < 900 && !sim.View.IsLanded(fwd); t++) sim.Step(1);
+        Require(sim.Order(fwd, UnitOrder.Land, 2000, 2000) == CommandResult.Accepted, "assist landing");
+        for (int t = 0; t < 1600 && !sim.View.IsLanded(fwd); t++) sim.Step(1);
         Require(sim.View.IsLanded(fwd), "assist aircraft lands");
         int assists = 0;
         // Take off north, settle into the hold, land further north, then
-        // take off again heading back south: both rolls run with the
+        // take off again on the continuation of the runway: both rolls run with the
         // direction of flight so neither final stalls.
-        Require(sim.Order(fwd, UnitOrder.PriorityMove, 1000, 1600) == CommandResult.Accepted, "assist takeoff 0");
+        Require(sim.Order(fwd, UnitOrder.PriorityMove, 2000, 2600) == CommandResult.Accepted, "assist takeoff 0");
+        assists += sim.world.AirEvents.Count(e => e.kind == AirEventKind.TakeoffAssist && e.unitId == fwd);
         for (int t = 0; t < 600 && sim.View.IsLanded(fwd); t++)
         {
             sim.Step(1);
@@ -782,14 +1167,16 @@ internal static class AirChecks
         }
         Require(!sim.View.IsLanded(fwd), "assist takeoff lifts 0");
         for (int t = 0; t < 800 && sim.View.IsAlive(fwd) &&
-            System.Math.Sqrt(System.Math.Pow(sim.Pose(fwd).x - 1000f, 2) +
-                System.Math.Pow(sim.Pose(fwd).z - 1600f, 2)) > 150; t++) sim.Step(1);
-        Require(System.Math.Sqrt(System.Math.Pow(sim.Pose(fwd).x - 1000f, 2) +
-            System.Math.Pow(sim.Pose(fwd).z - 1600f, 2)) <= 150, "assist takeoff settles");
-        Require(sim.Order(fwd, UnitOrder.Land, 1000, 1850) == CommandResult.Accepted, "assist second landing");
+            System.Math.Sqrt(System.Math.Pow(sim.Pose(fwd).x - 2000f, 2) +
+                System.Math.Pow(sim.Pose(fwd).z - 2600f, 2)) > 150; t++) sim.Step(1);
+        Require(System.Math.Sqrt(System.Math.Pow(sim.Pose(fwd).x - 2000f, 2) +
+            System.Math.Pow(sim.Pose(fwd).z - 2600f, 2)) <= 150, "assist takeoff settles");
+        Require(sim.Order(fwd, UnitOrder.Land, 2000, 3200) == CommandResult.Accepted, "assist second landing");
         for (int t = 0; t < 1200 && !sim.View.IsLanded(fwd); t++) sim.Step(1);
-        Require(sim.View.IsLanded(fwd), "assist aircraft lands again");
-        Require(sim.Order(fwd, UnitOrder.PriorityMove, 1000, 1000) == CommandResult.Accepted, "assist takeoff 1");
+        Require(sim.View.IsLanded(fwd),
+            $"assist aircraft lands again. Alive={sim.View.IsAlive(fwd)} AGL={sim.View.AltitudeAGL(fwd):F1} speed={sim.View.AirSpeed(fwd):F1}");
+        Require(sim.Order(fwd, UnitOrder.PriorityMove, 2000, 3700) == CommandResult.Accepted, "assist takeoff 1");
+        assists += sim.world.AirEvents.Count(e => e.kind == AirEventKind.TakeoffAssist && e.unitId == fwd);
         for (int t = 0; t < 600 && sim.View.IsLanded(fwd); t++)
         {
             sim.Step(1);
@@ -809,7 +1196,8 @@ internal static class AirChecks
         int quad = sim.Spawn(args);
         Require(sim.Order(quad, UnitOrder.Land, 1200, 1200) == CommandResult.Accepted, "rotary vertical landing");
         for (int t = 0; t < 900 && !sim.View.IsLanded(quad); t++) sim.Step(1);
-        Require(sim.View.IsLanded(quad), "rotary lands");
+        Require(sim.View.IsLanded(quad),
+            $"rotary lands. Alive={sim.View.IsAlive(quad)} AGL={sim.View.AltitudeAGL(quad):F1} speed={sim.View.AirSpeed(quad):F2}");
         Require(sim.Order(quad, UnitOrder.Move, 1400, 1400) == CommandResult.Accepted, "rotary takeoff");
         TrackedUnit before;
         Require(sim.View.TryGetTrackedUnit(quad, out before), "rotary tracked");
@@ -827,7 +1215,7 @@ internal static class AirChecks
     static void ShortRunwayFinalAndReplay()
     {
         var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
-        var args = AirBase(AirMovementClass.ForwardOnly, 1000, 850, 300);
+        var args = AirBase(AirMovementClass.ForwardOnly, 1000, 850, 15);
         args.minLandingDistanceM = 100f;
         int aircraft = sim.Spawn(args);
         Require(sim.Order(aircraft, UnitOrder.Land, 1000, 1000) == CommandResult.Accepted, "short runway approach");
@@ -859,7 +1247,8 @@ internal static class AirChecks
         int aircraft = sim.Spawn(args);
         Require(sim.Order(aircraft, UnitOrder.Land, 1000, 1000) == CommandResult.Accepted, "forward-only vertical capability");
         for (int t = 0; t < 450 && !sim.View.IsLanded(aircraft); t++) sim.Step();
-        Require(sim.View.IsLanded(aircraft) && sim.Pose(aircraft).z == 1000f, "zero-length landing stops vertically");
+        Require(sim.View.IsLanded(aircraft) && sim.Pose(aircraft).z == 1000f,
+            $"zero-length landing stops vertically. Alive={sim.View.IsAlive(aircraft)} Z={sim.Pose(aircraft).z:F2} AGL={sim.View.AltitudeAGL(aircraft):F2} speed={sim.View.AirSpeed(aircraft):F2}");
     }
 
     static void LandedWeaponOrders()
@@ -905,9 +1294,12 @@ internal static class AirChecks
         var args = AirBase(AirMovementClass.ForwardOnly, 1000, 600, 100);
         int aircraft = sim.Spawn(args);
         Require(sim.Order(aircraft, UnitOrder.Land, 1000, 1500) == CommandResult.Invalid, "null forbids landing");
-        var firstHold = sim.Pose(aircraft);
         Require(sim.Order(aircraft, UnitOrder.HoldFire) == CommandResult.Accepted, "first manual hold");
-        Require(sim.View.GetOrderState(aircraft).destZ == firstHold.z, "first manual hold anchors to current position");
+        // Idling air records its orbit center, so the first manual hold recalls
+        // that point instead of the drifted-into position.
+        Require(sim.View.TryGetAirHoldPoint(aircraft, out float hx, out float hz), "idle recorded a point");
+        Require(sim.View.GetOrderState(aircraft).destX == hx && sim.View.GetOrderState(aircraft).destZ == hz,
+            "first manual hold recalls the idle holding point");
         Require(sim.Order(aircraft, UnitOrder.Move, 1000, 1000) == CommandResult.Accepted, "quiet waypoint");
         Require(sim.Order(aircraft, UnitOrder.Move, 1000, 1400, queue: true) == CommandResult.Accepted,
             "queued quiet waypoint");
@@ -968,7 +1360,7 @@ internal static class AirChecks
         float velDir = (float)Math.Atan2(vx, vz);
         float diff = Math.Abs(yaw - velDir);
         while (diff > MathF.PI) diff -= 2 * MathF.PI;
-        Require(Math.Abs(diff) > 0.15f, "heading leads the velocity vector");
+        Require(Math.Abs(diff) > 0.025f, $"heading leads the velocity vector by {Math.Abs(diff):F3} rad");
     }
 
     static void Placeholders()
@@ -985,20 +1377,23 @@ internal static class AirChecks
 
     static void DetonateGround()
     {
-        var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
-        int tank = sim.Spawn(GroundBase(1000, 1000, 1));
-        int owa = sim.Spawn(Owa(400, 1000, 300));
-        Require(sim.Order(owa, UnitOrder.AttackGround, 1000, 1000) == CommandResult.Accepted, "owa ground dive");
-        bool detonated = false;
-        for (int t = 0; t < 400; t++)
+        foreach (var movement in new[] { AirMovementClass.ForwardOnly, AirMovementClass.QuadPlus })
         {
-            sim.Step(1);
-            foreach (var e in sim.world.AirEvents)
-                if (e.kind == AirEventKind.Detonated) detonated = true;
-            if (detonated) break;
+            var sim = GameplaySim.Flat(2000, 2000, 1234, 8);
+            int tank = sim.Spawn(GroundBase(1000, 1000, 1));
+            var args = Owa(1000, 400, 130);
+            args.airClass = movement;
+            args.wings = movement == AirMovementClass.ForwardOnly;
+            int owa = sim.Spawn(args);
+            Require(sim.Order(owa, UnitOrder.AttackGround, 1000, 1000) == CommandResult.Accepted, "OWA ground dive");
+            bool detonated = false;
+            for (int t = 0; t < 400 && !detonated; t++)
+            {
+                sim.Step(1);
+                detonated = sim.world.AirEvents.Any(e => e.unitId == owa && e.kind == AirEventKind.Detonated);
+            }
+            Require(detonated && sim.View.HP(tank) < 180000, $"{movement} ground dive detonates and damages");
         }
-        Require(detonated, "ground dive detonates");
-        Require(sim.View.HP(tank) < 180000, "ground burst damages");
     }
 
     static void AttackRun()

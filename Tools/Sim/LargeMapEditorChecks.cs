@@ -99,6 +99,8 @@ internal static class LargeMapEditorChecks
         Require(paint.TerrainAt(2050, 1950) != TerrainType.Impassable, "opening has no lip");
         Require(paint.CanTraverse(2060, 1950, 2040, 1950), "cutout opens to the flat");
         int light = 0, thick = 0, rough = 0, overlap = 0, bad = 0, wet = 0, notSoftDry = 0, lip = 0, samples = 0;
+        int rimSamples = 0, rimLight = 0, rimThick = 0, rimRough = 0, rimNotLight = 0;
+        int slopeSamples = 0, slopeVeg = 0;
         int maxBowlH = int.MinValue, minBowlH = int.MaxValue;
         for (int z = 0; z < 10000; z += 10)
         for (int x = 0; x < 10000; x += 10)
@@ -136,6 +138,31 @@ internal static class LargeMapEditorChecks
                 rough++;
             if (isRough && veg != VegLevel.None)
                 overlap++;
+            // Rim top (r >= 4900): every passable cell outside the corner
+            // cutout squares and their ramp/lip bands reads light veg, with
+            // rim-confined rough scattered along it. The slope below the rim
+            // (4400 <= r < 4900) stays clear of vegetation.
+            var rdxRim = x + 0.5 - 5000;
+            var rdzRim = z + 0.5 - 5000;
+            var r2Rim = rdxRim * rdxRim + rdzRim * rdzRim;
+            if (r2Rim >= 4900.0 * 4900.0 && !InCutoutBand(x, z))
+            {
+                rimSamples++;
+                if (veg == VegLevel.Light)
+                    rimLight++;
+                else
+                    rimNotLight++;
+                if (veg == VegLevel.Thick)
+                    rimThick++;
+                if (isRough)
+                    rimRough++;
+            }
+            else if (r2Rim >= 4400.0 * 4400.0 && !InCutoutBand(x, z))
+            {
+                slopeSamples++;
+                if (veg != VegLevel.None)
+                    slopeVeg++;
+            }
             int condition = paint.SpeedProfileAt(x, z) % 4;
             if (condition % 2 == 1)
                 wet++;
@@ -153,6 +180,22 @@ internal static class LargeMapEditorChecks
         Require(thick > 5000, "dense vegetation patches present");
         Require(rough > 5000, "rough patches present");
         Require(overlap > 200, "rough overlaps vegetation");
+        Require(rimSamples > 100000, "rim sample coverage");
+        Require(rimNotLight == 0, "rim all light veg");
+        Require(rimThick == 0, "no dense veg on rim");
+        Require(rimRough > 2000, "rim rough patches present");
+        Require(slopeSamples > 20000, "slope sample coverage");
+        Require(slopeVeg == 0, "slope clear of vegetation");
+    }
+
+    static bool InCutoutBand(int x, int z)
+    {
+        // Corner cutout squares plus their 12m ramp and 2m lip bands.
+        const int margin = 100 - 16;
+        const int end = 100 + 2000 + 16;
+        bool inX = (x >= margin && x < end) || (x >= 10000 - end && x < 10000 - margin);
+        bool inZ = (z >= margin && z < end) || (z >= 10000 - end && z < 10000 - margin);
+        return inX && inZ;
     }
 
     static void Require(bool passed, string description)

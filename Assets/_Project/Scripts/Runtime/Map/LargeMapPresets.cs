@@ -29,7 +29,9 @@ namespace OCP
         // over it but cannot path down. Smooth hills (to 20m) and gullies (to
         // 5m deep) scatter across the flat bowl only. Base ground
         // is Even, clear, soft, dry; deterministic light/thick vegetation
-        // patches scatter first, then rough patches that may overlap veg. No
+        // patches scatter first, then rough patches that may overlap veg, then the rim
+        // top is forced to light veg with its own rim-confined rough while the
+        // slope below it is cleared of vegetation. No
         // roads, no water: the pain comes from the bowl (short sight lines
         // uphill, exposure downhill), not from the ground itself.
         public static MapData CreateCrucible()
@@ -95,6 +97,16 @@ namespace OCP
             ScatterVegPatches(map, ref rng, VegLevel.Light, 250, 40, 140);
             ScatterVegPatches(map, ref rng, VegLevel.Thick, 170, 30, 110);
             ScatterRoughPatches(map, ref rng, 220, 35, 130);
+            // Rim top reads light vegetation with rim-confined rough scattered
+            // along it (keeping the light veg so the two overlap). The slope
+            // below the rim stays clear of vegetation. Cutouts carved below
+            // clear both.
+            PaintRimLightVeg(map);
+            PaintSlopeClearVeg(map);
+            // Rim rough uses its own fixed stream so the bowl relief below
+            // keeps the same deterministic layout as before the rim work.
+            uint rimRng = 0x51AB3F2Du;
+            ScatterRimRoughPatches(map, ref rimRng, 80, 35, 130);
             // Bowl relief: smooth hills and gullies confined to the flat so
             // rim, slope, lips, cutouts, and the map center stay as painted.
             // Cutouts are carved after, clearing any relief beneath them.
@@ -314,6 +326,87 @@ namespace OCP
                         map.SetOverlays(x, z, true, map.VegAt(x, z), map.HasTracks(x, z));
                     }
                 }
+            }
+        }
+
+        static bool OnRimTop(int x, int z)
+        {
+            const float c = CrucibleSize * 0.5f;
+            var dx = x + 0.5f - c;
+            var dz = z + 0.5f - c;
+            return dx * dx + dz * dz >= CrucibleRimRadius * CrucibleRimRadius;
+        }
+
+        static bool OnRimSlope(int x, int z)
+        {
+            const float c = CrucibleSize * 0.5f;
+            var dx = x + 0.5f - c;
+            var dz = z + 0.5f - c;
+            var inner = CrucibleRimRadius - CrucibleSlopeWidth;
+            var d2 = dx * dx + dz * dz;
+            return d2 >= inner * inner && d2 < CrucibleRimRadius * CrucibleRimRadius;
+        }
+
+        static void PaintRimLightVeg(MapData map)
+        {
+            for (var z = 0; z < CrucibleSize; z++)
+            {
+                for (var x = 0; x < CrucibleSize; x++)
+                {
+                    if (!OnRimTop(x, z))
+                        continue;
+                    var ground = map.TerrainAt(x, z);
+                    if (ground != TerrainType.Even && ground != TerrainType.Rough)
+                        continue;
+                    // Force light veg, keeping any rough footing underneath.
+                    map.SetOverlays(x, z, map.IsRough(x, z), VegLevel.Light, map.HasTracks(x, z));
+                }
+            }
+        }
+
+        static void PaintSlopeClearVeg(MapData map)
+        {
+            for (var z = 0; z < CrucibleSize; z++)
+            {
+                for (var x = 0; x < CrucibleSize; x++)
+                {
+                    if (!OnRimSlope(x, z))
+                        continue;
+                    var ground = map.TerrainAt(x, z);
+                    if (ground != TerrainType.Even && ground != TerrainType.Rough)
+                        continue;
+                    // Clear vegetation, keeping any rough footing underneath.
+                    map.SetOverlays(x, z, map.IsRough(x, z), VegLevel.None, map.HasTracks(x, z));
+                }
+            }
+        }
+
+        static void ScatterRimRoughPatches(MapData map, ref uint rng, int count, int minRadius, int maxRadius)
+        {
+            var placed = 0;
+            for (var attempt = 0; attempt < count * 100 && placed < count; attempt++)
+            {
+                var cx = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                var cz = (int)(NextCrucibleRandom(ref rng) % (uint)CrucibleSize);
+                if (!OnRimTop(cx, cz))
+                    continue;
+                var radius = minRadius + (int)(NextCrucibleRandom(ref rng) % (uint)(maxRadius - minRadius + 1));
+                var r2 = radius * radius;
+                for (var z = cz - radius; z <= cz + radius; z++)
+                {
+                    for (var x = cx - radius; x <= cx + radius; x++)
+                    {
+                        var dx = x - cx;
+                        var dz = z - cz;
+                        if (dx * dx + dz * dz > r2)
+                            continue;
+                        if (!map.InBounds(x, z))
+                            continue;
+                        // Keep the rim's light veg; only add rough footing.
+                        map.SetOverlays(x, z, true, map.VegAt(x, z), map.HasTracks(x, z));
+                    }
+                }
+                placed++;
             }
         }
 

@@ -290,11 +290,15 @@ namespace Sim.Core
                     b.hl = exterior ? 500L : hitboxHalfLengthMm[id];
                     b.baseY = center.HasValue ? center.Value.Z * 10L : MmRound(BaseY(id));
                     b.topY = (EffTopUm(id) + 500L) / 1000L;
+                    SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(u)), out b.yawSinQ30, out b.yawCosQ30);
                     simBodies[s] = b;
                     simHeightsMm[s] = b.baseY;
                     crestFlags[s] = combatMemory.IsCrested(id, nowUs);
                     if (hasArmor[id])
-                        SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(u)), out simFxQ[s], out simFzQ[s]);
+                    {
+                        simFxQ[s] = b.yawSinQ30;
+                        simFzQ[s] = b.yawCosQ30;
+                    }
                     else
                         simFxQ[s] = simFzQ[s] = 0;
                     simMinRedQ[s] = armorMinQ[id];
@@ -352,7 +356,7 @@ namespace Sim.Core
                 return hit;
             }
 
-            void ResolveDirectionalWarhead(SimShot shot, int maxDamageMhp, float now)
+            void ResolveDirectionalWarhead(SimShot shot, int maxDamageMhp, float now, int traceIndex)
             {
                 if (maxDamageMhp <= 0)
                     return;
@@ -365,12 +369,32 @@ namespace Sim.Core
                     Damage = (int)((2L * maxDamageMhp + 1) / 3)
                 };
                 var hit = TraceDirectShot(fired, count, DirectFireCeilingMm(), useGrid: false, ref shot);
-                if (hit.BodyIndex < 0)
+                if (traceIndex < 0 && hit.BodyIndex < 0)
                     return;
-                int victim = slotIds[hit.BodyIndex];
-                int flank = SimFlankFor(victim, shot, simBodies[hit.BodyIndex], nowUs / 1000L);
-                int damage = ResolveShotDamage(fired, shot, hit, hit.BodyIndex, flank, ref simRng);
-                ApplyDirectDamage(victim, Math.Min(damage, maxDamageMhp), now);
+                int victim = -1, damage = 0, hpLost = 0;
+                if (hit.BodyIndex >= 0)
+                {
+                    victim = slotIds[hit.BodyIndex];
+                    int flank = SimFlankFor(victim, shot, simBodies[hit.BodyIndex], nowUs / 1000L);
+                    damage = Math.Min(ResolveShotDamage(fired, shot, hit, hit.BodyIndex, flank, ref simRng), maxDamageMhp);
+                    int before = hp[victim];
+                    ApplyDirectDamage(victim, damage, now);
+                    hpLost = before - hp[victim];
+                }
+                if (traceIndex >= 0)
+                {
+                    var events = airWorld.GameplayAirEvents();
+                    var airEvent = events[traceIndex];
+                    var trace = airEvent.detonation.Value;
+                    trace.rayResult = hit;
+                    trace.rayUnitId = victim;
+                    trace.rolledDamageMhp = (int)SimDirectFire.RollDamageMhp(fired.Damage, hit.RollQ30);
+                    trace.directArmorMhp = victim >= 0 ? armorDirect[victim] : 0;
+                    trace.resolvedDamageMhp = damage;
+                    trace.hpLostMhp = hpLost;
+                    airEvent.detonation = trace;
+                    events[traceIndex] = airEvent;
+                }
             }
 
             internal void ResolveCombat(float now)

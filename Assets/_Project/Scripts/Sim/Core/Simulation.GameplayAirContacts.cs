@@ -14,6 +14,7 @@ namespace Sim.Core
             readonly List<uint> airBuildings = new List<uint>();
             readonly AirFrame[] airFrames;
             readonly AirContactResult[] airContacts;
+            readonly AirAdvisory[] airAdvisories;
             Vector3 airSteering;
             float airIndexPadding;
 
@@ -23,19 +24,32 @@ namespace Sim.Core
                 internal bool Landed;
             }
 
-            struct AirContactResult
+            internal struct AirContactResult
             {
                 internal bool Hit;
                 internal float Time;
+                internal AirDetonationCause Cause;
+                internal int UnitId;
 
-                internal void Offer(float time)
+                internal void Offer(float time, AirDetonationCause cause, int unitId = -1)
                 {
                     if (!Hit || time < Time)
                     {
                         Hit = true;
                         Time = time;
+                        Cause = cause;
+                        UnitId = unitId;
                     }
                 }
+            }
+
+            struct AirAdvisory
+            {
+                internal bool Valid, Dive, TerrainClearance;
+                internal int Target;
+                internal Vector2 Aim;
+                internal Vector3 Steering;
+                internal float Floor;
             }
 
             readonly struct AirBox
@@ -96,7 +110,7 @@ namespace Sim.Core
                     {
                         Base = AirBase(unit),
                         Velocity = isAir[id]
-                            ? new Vector3(velXMS[id], vertMS[id], velZMS[id])
+                            ? AirVelocity(id)
                             : new Vector3(nativePositions.VelXMS(id), 0f, nativePositions.VelZMS(id)),
                         Landed = landed[id]
                     };
@@ -111,13 +125,43 @@ namespace Sim.Core
                     (int)MathF.Ceiling((Math.Max(start.X, end.X) + pad) * 100f),
                     (int)MathF.Ceiling((Math.Max(start.Z, end.Z) + pad) * 100f));
 
-            Vector3 PredictAirSeparation(int id, TrackedUnit unit, int ignoredUnit = -1, Vector2? divePoint = null,
-                bool maintainTerrainClearance = false)
+            void UpdateAirAdvisory(int id, TrackedUnit unit, int target = -1, Vector2? divePoint = null,
+                bool maintainTerrainClearance = true)
+            {
+                ref var advisory = ref airAdvisories[id];
+                bool dive = divePoint.HasValue;
+                Vector2 aim = dive && target < 0 ? divePoint.Value : default;
+                if (AirCheckDue(id))
+                {
+                    Vector3 steering = PredictAirSeparation(id, unit, target, divePoint, maintainTerrainClearance);
+                    advisory = new AirAdvisory
+                    {
+                        Valid = true, Dive = dive, TerrainClearance = maintainTerrainClearance,
+                        Target = target, Aim = aim, Steering = steering, Floor = forecastFlightFloor
+                    };
+                }
+                else if (advisory.Dive != dive || advisory.Target != target || advisory.Aim != aim ||
+                    advisory.TerrainClearance != maintainTerrainClearance)
+                    advisory = default;
+
+                if (advisory.Valid)
+                {
+                    airSteering = advisory.Steering;
+                    forecastFlightFloor = advisory.Floor;
+                }
+            }
+
+            Vector3 PredictAirSeparation(int id, TrackedUnit unit, int ignoredUnit, Vector2? divePoint,
+                bool maintainTerrainClearance)
             {
                 var frame = airFrames[id];
                 AirBox body = UnitAirBox(unit, frame.Base);
                 float speed = new Vector2(frame.Velocity.X, frame.Velocity.Z).Length();
-                float horizon = 2f + Math.Min(2f, speed / 20f);
+                float rotation = flightLimits[id].Roll * FlightMotion.RadiansPerMicrodegree * SimMath.TickRate;
+                float rollLead = Math.Min(4f, 0.5f / Math.Max(0.1f, rotation));
+                float horizon = 2f + Math.Min(2f, speed / 20f) + rollLead;
+                if (IsForwardOnly(id))
+                    horizon += Math.Min(3f, 0.35f / TurnRateAt(id, speed));
                 float clearance = BodyLengthM(id) * (IsForwardOnly(id) ? 5f : 2f);
                 Vector3 future = frame.Base + frame.Velocity * horizon;
                 // An elongated box follows travel, with only a local margin
@@ -153,18 +197,19 @@ namespace Sim.Core
                     }
                 }
 
-                if (!divePoint.HasValue || maintainTerrainClearance)
+                if (maintainTerrainClearance)
                 {
                     // Look uphill along the velocity vector so the climb can start before a rise.
                     // Intervene if the forecast falls more than half a metre below minimum clearance.
                     float descentLimitY = float.NegativeInfinity;
-                    if (IsDeckFlight(id))
+                    float localGround = terrain.HeightAt((int)unit.x, (int)unit.z);
+                    if (IsDeckFlight(id) || orders[id].order == UnitOrder.Land)
                     {
                         // A controlled descent brakes at the local floor. Keep forecasting terrain rises
                         // and any descent too fast to brake before reaching the floor.
-                        float ground = terrain.HeightAt((int)unit.x, (int)unit.z);
+                        float ground = localGround;
                         float descent = Math.Max(0f, -frame.Velocity.Y);
-                        float brakingRate = vertAccelMS2[id] + gravAssistMS2[id];
+                        float brakingRate = ClimbAuthority(id);
                         float stopY = frame.Base.Y - descent * descent / (2f * brakingRate);
                         descentLimitY = Math.Min(stopY, ground + minFlightM[id]);
                     }
@@ -173,7 +218,10 @@ namespace Sim.Core
                     {
                         Vector3 point = Vector3.Lerp(frame.Base, future, i / (float)samples);
                         if (!terrain.InBounds((int)MathF.Floor(point.X), (int)MathF.Floor(point.Z))) continue;
-                        float gap = Math.Max(point.Y, descentLimitY) - terrain.HeightAt((int)point.X, (int)point.Z);
+                        float sample = terrain.HeightAt((int)point.X, (int)point.Z);
+                        if (sample > localGround + 0.05f && i <= samples / 2)
+                            forecastFlightFloor = Math.Max(forecastFlightFloor, sample + minFlightM[id]);
+                        float gap = Math.Max(point.Y, descentLimitY) - sample;
                         float deficit = minFlightM[id] - gap - 0.5f;
                         if (deficit > 0f)
                             response.Y = Math.Max(response.Y, Math.Min(2f, 0.3f + deficit / Math.Max(1f, minFlightM[id])));
@@ -243,30 +291,6 @@ namespace Sim.Core
                 return MathF.Atan2(x, z);
             }
 
-            void AirSeparate(int id, ref TrackedUnit unit, float dt)
-            {
-                if (IsRotary(id))
-                {
-                    Vector2 push = new Vector2(airSteering.X, airSteering.Z);
-                    if (push.LengthSquared() > 1f) push = Vector2.Normalize(push);
-                    float step = Math.Max(forwardAcceleration[id], 1f) * dt;
-                    // Quad-plus spends its agility on dodging: double the
-                    // rotary separation step so the miss opens vertically too.
-                    if (IsQuadPlus(id)) step *= 2f;
-                    Vector3 previous = airFrames[id].Velocity;
-                    Vector2 change = new Vector2(velXMS[id] - previous.X, velZMS[id] - previous.Z) + push * step;
-                    if (change.LengthSquared() > step * step) change = Vector2.Normalize(change) * step;
-                    velXMS[id] = previous.X + change.X;
-                    velZMS[id] = previous.Z + change.Y;
-                }
-
-                float y = airSteering.Y;
-                if (y < 0f && AirAGL(id, unit) <= minFlightM[id] + 3f) return;
-                float authority = y > 0f ? Math.Max(1f, vertAccelMS2[id] - gravAssistMS2[id])
-                    : vertAccelMS2[id] + gravAssistMS2[id];
-                vertMS[id] += Math.Clamp(y, -1f, 1f) * authority * dt;
-            }
-
             internal void ResolveAirContacts(float now)
             {
                 if (airSlots.Count == 0) return;
@@ -279,8 +303,8 @@ namespace Sim.Core
                     maxMove = Math.Max(maxMove, new Vector2(moved.X, moved.Z).Length());
                 }
 
-                // Discover contacts and move armed aircraft to their impact
-                // positions before resolving any warhead damage.
+                // Sweep actual movement every tick and collect all impacts
+                // before applying damage.
                 foreach (int id in airSlots)
                 {
                     airContacts[id] = default;
@@ -293,7 +317,7 @@ namespace Sim.Core
                     if (airContacts[id].Hit && detonates[id])
                     {
                         MoveToAirImpact(id);
-                        ApplyDamage(id, hp[id], now);
+                        ApplyDamage(id, hp[id], now, contact: airContacts[id]);
                     }
                 ResolveAirWarheads();
                 foreach (int id in airSlots)
@@ -328,11 +352,10 @@ namespace Sim.Core
                     float ground = terrain.HeightAt((int)point.X, (int)point.Z);
                     if (point.Y <= ground && (!landingGroundRoll || point.Y < ground - 0.05f))
                     {
-                        result.Offer(t);
+                        result.Offer(t, AirDetonationCause.Terrain);
                         break;
                     }
                 }
-
                 BoundsCm area = FlightBounds(start, end, body.Radius + maxMove + airIndexPadding);
                 nativePositions.QueryAirBounds(area, airCandidates);
                 foreach (uint key in airCandidates)
@@ -344,14 +367,14 @@ namespace Sim.Core
                     Vector3 targetStart = airFrames[other].Base;
                     if (SweepAirBoxes(body, UnitAirBox(target, targetStart),
                         motion - (AirBase(target) - targetStart), out float time))
-                        result.Offer(time);
+                        result.Offer(time, AirDetonationCause.Unit, other);
                 }
                 if (airWorld.buildingRayIndex != null)
                 {
                     airWorld.buildingRayIndex.Query(FlightBounds(start, end, body.Radius), airBuildings);
                     foreach (uint key in airBuildings)
                         if (SweepAirBoxes(body, BuildingAirBox(airWorld.buildingRayBoxes[key]), motion, out float time))
-                            result.Offer(time);
+                            result.Offer(time, AirDetonationCause.Building);
                 }
                 return result;
             }

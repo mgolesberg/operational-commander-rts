@@ -297,9 +297,13 @@ namespace OCP.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var asset = ScenarioBootstrap.LargeMapAsset(scenario);
-            var world = LargeMapPresets.BuildAuthored(AuthoredMap.Parse(asset.text), 1234, 1, out var paint);
+            var document = AuthoredMap.Parse(asset.text);
+            var world = scenario == ScenarioBootstrap.DemoScenario.Witness
+                ? WitnessPracticePlan.BuildWorld(document, 1234, 1, out var paint)
+                : LargeMapPresets.BuildAuthored(document, 1234, 1, out paint);
             var map = new TerrainSnapshots(world, size, size, paint);
             var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
+            driver.scenario = scenario;
             var materials = MakeTerrainMaterials();
             const int quads = 100;
             var chunks = (size + quads * stride - 1) / (quads * stride);
@@ -313,13 +317,12 @@ namespace OCP.Editor
             // Ground picking uses the Sim.Core terrain surface.
 
             driver.bakedMapHash = Hash128.Compute(asset.text).ToString();
-            driver.scenario = scenario;
             driver.mapSize = size;
             driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
             driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
             driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
             driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
-            if (ScenarioBootstrap.IsCrucible(scenario))
+            if (ScenarioBootstrap.IsCrucible(scenario) || scenario == ScenarioBootstrap.DemoScenario.WitnessSovereigns)
             {
                 driver.bigBrotherDef = RequireFixtureAsset<UnitDef>("Units/BigBrother");
                 driver.battlestarDef = RequireFixtureAsset<UnitDef>("Units/BattlestarTank");
@@ -330,6 +333,12 @@ namespace OCP.Editor
                 driver.witnessDef = RequireFixtureAsset<UnitDef>("Units/Witness");
                 driver.retributionDef = RequireFixtureAsset<UnitDef>("Units/Retribution");
                 driver.santiagoDef = RequireFixtureAsset<UnitDef>("Units/Santiago");
+                driver.sharkDef = RequireFixtureAsset<UnitDef>("Units/Shark");
+            }
+            if (scenario == ScenarioBootstrap.DemoScenario.WitnessSovereigns)
+            {
+                driver.witnessDef = RequireFixtureAsset<UnitDef>("Units/Witness");
+                driver.retributionDef = RequireFixtureAsset<UnitDef>("Units/Retribution");
             }
 
             var settingsObject = new GameObject("SettingsWindow");
@@ -339,14 +348,16 @@ namespace OCP.Editor
             helpObject.AddComponent<ControlsHelp>();
 
             var witnessScene = scenario == ScenarioBootstrap.DemoScenario.Witness;
-            var midpoint = witnessScene ? new Vector3(5000f, 0f, 4700f) : new Vector3(size * 0.5f, 0f, size * 0.5f);
+            var sovereignsScene = scenario == ScenarioBootstrap.DemoScenario.WitnessSovereigns;
+            var midpoint = witnessScene ? new Vector3(5000f, 0f, 4700f)
+                : sovereignsScene ? new Vector3(5200f, 0f, 3200f) : new Vector3(size * 0.5f, 0f, size * 0.5f);
             var cameraObject = new GameObject("Main Camera");
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
             rts.focus = midpoint;
             rts.pitch = 55f;
-            rts.distance = witnessScene ? 1200f : size * 0.6f;
+            rts.distance = witnessScene ? 1200f : sovereignsScene ? 7200f : size * 0.6f;
             rts.minDistance = 5f;
             rts.maxDistance = size * 1.5f;
             rts.minX = 0f;
@@ -426,7 +437,8 @@ namespace OCP.Editor
             int x, int z, int quads, int stride, bool renderVegetation = true)
         {
             var chunk = new GameObject("Chunk_" + x + "_" + z);
-            var mesh = MapView.BuildChunkDecimated(terrain, x, z, quads, stride, renderVegetation);
+            var mesh = MapView.BuildChunkDecimated(terrain, x, z, quads, stride, renderVegetation,
+                detailTrenches: driver.scenario == ScenarioBootstrap.DemoScenario.Witness);
             if (!renderVegetation && (mesh.GetIndexCount(MapView.TreeBark) != 0 ||
                 mesh.GetIndexCount(MapView.TreeCanopy) != 0))
                 throw new InvalidDataException("Tree geometry was emitted for a scene with vegetation rendering disabled.");
@@ -504,8 +516,19 @@ namespace OCP.Editor
             CheckDroneSize("Witness", 2.5f, 0.5f, 3.5f, 0.8f);
             CheckDroneSize("Retribution", 2.5f, 0.8f, 3.5f, 1.4f);
             CheckSantiagoSize("Santiago", 5f, 3.4f, 2.44f, 16f);
+            CheckSharkSize("Shark", 0.35f, 0.21f, 0.11f, 0.22f);
             BuildLargeMapScene("Assets/_Project/Scenes/Test_Witness.unity",
                 ScenarioBootstrap.DemoScenario.Witness, LargeMapPresets.CrucibleSize, 20,
+                renderVegetation: false);
+        }
+
+        [MenuItem("OCP/Build Witness Sovereigns Scene")]
+        public static void BuildWitnessSovereignsScene()
+        {
+            CheckDroneSize("Witness", 2.5f, 0.5f, 3.5f, 0.8f);
+            CheckDroneSize("Retribution", 2.5f, 0.8f, 3.5f, 1.4f);
+            BuildLargeMapScene("Assets/_Project/Scenes/Test_WitnessSovereigns.unity",
+                ScenarioBootstrap.DemoScenario.WitnessSovereigns, LargeMapPresets.CrucibleSize, 20,
                 renderVegetation: false);
         }
 
@@ -542,6 +565,47 @@ namespace OCP.Editor
                 if (Mathf.Abs(measuredFuselage - fuselageWidth) > 0.01f)
                     throw new InvalidDataException($"{key} fuselage {measuredFuselage:F3} m, expected {fuselageWidth} m");
                 Debug.Log($"{key} body {body:F3}, fuselage {measuredFuselage:F3} m, door mounts ok");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        static void CheckSharkSize(string key, float width, float fuselageWidth, float height, float length)
+        {
+            var def = RequireFixtureAsset<UnitDef>("Units/" + key);
+            if (def.prototypeVehicleShape != PrototypeVehicleShape.BlockyQuad)
+                throw new InvalidDataException(key + " must use the BlockyQuad prototype shape");
+            if (def.directMounts.Count != 0 || def.weapons.Count != 0)
+                throw new InvalidDataException(key + " carries no guns, only its warhead");
+            if (!def.detonates || def.airWarhead == null)
+                throw new InvalidDataException(key + " must detonate its air warhead");
+            var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, key, true, out _);
+            try
+            {
+                var bounds = root.transform.Find("Hull").GetComponent<Renderer>().bounds;
+                foreach (var part in root.GetComponentsInChildren<MeshRenderer>())
+                    bounds.Encapsulate(part.bounds);
+                var body = bounds.size;
+                if (Mathf.Abs(body.x - width) > 0.06f || body.y <= 0.01f || body.y > height + 0.06f ||
+                    body.z < length - 0.1f || body.z > length + 0.05f)
+                    throw new InvalidDataException($"{key} body {body:F3}, expected span ~{width}, airframe ~{length}, flat under {height}");
+                var mesh = root.transform.Find("Hull").GetComponent<MeshFilter>().sharedMesh;
+                var vertices = mesh.vertices;
+                var normals = mesh.normals;
+                foreach (int side in new[] { -1, 1 })
+                foreach (int end in new[] { -1, 1 })
+                {
+                    var corner = new Vector3(side * fuselageWidth * 0.5f, height * 0.9f, end * length * 0.5f);
+                    bool hasFlatRoofCorner = false;
+                    for (int i = 0; i < vertices.Length; i++)
+                        if ((vertices[i] - corner).sqrMagnitude < 0.000001f && normals[i].y > 0.99f)
+                        {
+                            hasFlatRoofCorner = true;
+                            break;
+                        }
+                    if (!hasFlatRoofCorner)
+                        throw new InvalidDataException($"{key} is missing a square fuselage corner at {corner:F3}");
+                }
+                Debug.Log($"{key} body {body:F3}, micro quad ok");
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -1107,7 +1171,8 @@ namespace OCP.Editor
             def.emSignature = 1f;
             def.commsRangeM = 1f;
             def.commsDirectional = false;
-            def.wings = null;
+            def.wings = movement.Wings ? "true" : "false";
+            def.stallSpeedMS = movement.StallSpeedMS;
             def.internalSpots = null;
             def.externalSpots = null;
             def.carryValue = null;
@@ -1130,8 +1195,8 @@ namespace OCP.Editor
 
         // Shooting Santiago stats mirror Units/Air/Shooting Santiago.md.
         // Quad-plus gunship: 2x Asteroid Belt door guns (right 90d, left 270d,
-        // 90d traverse, -60..30 elevation). Card wings:: false and
-        // internal_spots:: 1 stay null until the capacity/hardpoint system
+        // 90d traverse, -60..30 elevation). Card internal_spots:: 1 stays null until
+        // the capacity/hardpoint system
         // lands; the 6-bomb load is explicitly later per the card.
         static void EnsureSantiago(AirMovement movement)
         {
@@ -1179,7 +1244,8 @@ namespace OCP.Editor
             def.emSignature = 1f;
             def.commsRangeM = 1f;
             def.commsDirectional = false;
-            def.wings = null;
+            def.wings = movement.Wings ? "true" : "false";
+            def.stallSpeedMS = movement.StallSpeedMS;
             def.internalSpots = null;
             def.externalSpots = null;
             def.carryValue = null;
@@ -1196,6 +1262,83 @@ namespace OCP.Editor
             def.visionDegRight = 0f;
             def.visionDegLeft = 0f;
             def.prototypeVehicleShape = PrototypeVehicleShape.Quad;
+            def.angularTurret = false;
+            def.prototypeBarrelLengthM = 0f;
+            def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
+            def.billboard = null;
+            def.billboardRear = null;
+            def.billboardKneelFront = null;
+            def.billboardKneelRear = null;
+            def.turretBillboard = null;
+            EditorUtility.SetDirty(def);
+        }
+
+        // Shark stats mirror Units/Basic/Shark, Tiger Shark, s-UAS and OWA.md.
+        // Micro quad-plus OWA: no guns, detonates with the Small Shaped
+        // Charge directional warhead (1 m forward reach, 29 HP cap). The
+        // The micro quad has a rectangular center and four spars.
+        static void EnsureShark(AirMovement movement)
+        {
+            var def = FindOrCreateUnit("Shark", "Assets/_Project/Data/Units/Shark.asset");
+            def.designerNotes = "Tiger Shark carries an armor piercing warhead. Very fragile (defense is being small/fast), loud and easy to spot.";
+            def.flavorText = "You don't like how common these are? I have bad news about your world.";
+            def.air = true;
+            def.naval = false;
+            def.unitClass = null;
+            def.specializedClass = null;
+            def.health = movement.Health;
+            def.directArmor = movement.DirectArmor;
+            def.blastArmor = movement.BlastArmor;
+            def.lengthM = movement.LengthM;
+            def.widthM = movement.WidthM;
+            def.heightM = movement.HeightM;
+            def.gunOverhangM = 0f;
+            def.sizeClass = "micro";
+            def.locomotionClass = LocomotionClass.Unspecified;
+            def.topSpeedForwardMS = movement.TopSpeedMS;
+            def.cruiseSpeedMS = movement.TopSpeedMS;
+            def.accelerationForwardMS2 = movement.ForwardAcceleration;
+            def.topSpeedReverseMS = 0f;
+            def.accelerationReverseMS2 = 0f;
+            def.brakingMS2 = movement.Braking;
+            def.turnRadiusM = movement.TurnRadiusM;
+            def.rotationDegS = movement.RotationDegS;
+            def.reverseMoveDistanceM = 0f;
+            def.airMovementClass = movement.AirClass;
+            def.maximumHeightM = movement.MaxHeightM;
+            def.minimumSpeedForwardMS = movement.MinSpeedMS;
+            def.secondsToTopSpeed = movement.TopSpeedMS / movement.ForwardAcceleration;
+            def.secondsToBrake = movement.TopSpeedMS / movement.Braking;
+            def.takeoffAssist = movement.TakeoffAssist;
+            def.minimumLandingDistanceM = movement.MinLandM;
+            def.minimumTakeoffDistanceM = movement.MinTakeoffM;
+            def.minimumFlightHeightM = movement.MinFlightM;
+            def.detonates = movement.Detonates;
+            def.airWarhead = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(
+                "Assets/_Project/Data/Weapons/Explosives/SmallShapedCharge.asset");
+            def.preferredHeight = "Low";
+            def.engageMode = "ExplicitOnly";
+            def.hardpoints = 0;
+            def.gravityBombCapable = false;
+            def.standardDetection = 0f;
+            def.standardSignature = 1f;
+            def.emDetection = 0f;
+            def.emSignature = 1f;
+            def.commsRangeM = 1f;
+            def.commsDirectional = false;
+            def.wings = movement.Wings ? "true" : "false";
+            def.stallSpeedMS = movement.StallSpeedMS;
+            def.internalSpots = null;
+            def.externalSpots = null;
+            def.carryValue = null;
+            def.weapons = new System.Collections.Generic.List<WeaponDef>();
+            def.projectileAmmoCapacity = new System.Collections.Generic.List<int>();
+            def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>();
+            def.abilities = new System.Collections.Generic.List<UnitAbility>();
+            def.vision = new System.Collections.Generic.List<VisionWindow>();
+            def.visionDegRight = 0f;
+            def.visionDegLeft = 0f;
+            def.prototypeVehicleShape = PrototypeVehicleShape.BlockyQuad;
             def.angularTurret = false;
             def.prototypeBarrelLengthM = 0f;
             def.prototypeVehicleTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(VehicleTexturePath);
@@ -1238,6 +1381,7 @@ namespace OCP.Editor
                 "Trades warhead size for speed.",
                 1.4f, "Assets/_Project/Data/Weapons/Explosives/Warhead50kg.asset");
             EnsureSantiago(AirMovement.Read(Path.Combine(units, "Air/Shooting Santiago.md")));
+            EnsureShark(AirMovement.Read(Path.Combine(units, "Basic/Shark, Tiger Shark, s-UAS and OWA.md")));
             AssetDatabase.SaveAssets();
             Debug.Log("OCP: unit defs synced from notes.");
         }

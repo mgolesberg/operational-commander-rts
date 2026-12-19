@@ -18,6 +18,8 @@
     <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/MatchRunner.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/CrucibleBattle.cs" />
     <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/CombatTestPlan.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/WitnessSovereignPlan.cs" />
+    <Compile Include="../../Assets/_Project/Scripts/Runtime/Simulation/WitnessPracticePlan.cs" />
     <Compile Include="../UnitCommands/VerifyUnitCommands.cs" />
     <Compile Include="../TrenchRat/VerifyTrenchRat.cs" />
     <Compile Include="../Armor/VerifyArmor.cs" />

@@ -40,7 +40,10 @@ under the same cap and confinement.
 Base ground is Even, clear, soft, dry everywhere. Deterministic patches then
 scatter light vegetation (250 patches, 40-140m radius) and dense vegetation
 (170 patches, 30-110m radius), followed by rough-footing patches (220 patches,
-35-130m radius) that may overlap vegetation. Fixed LCG seed, so every paint is
+35-130m radius) that may overlap vegetation. The rim top (r >= 4900m) is then
+forced to light vegetation, with 80 rim-confined rough patches (35-130m radius)
+scattered along it keeping that light veg, while the slope below (4400m <= r
+< 4900m) is cleared of vegetation. Fixed LCG seed, so every paint is
 identical. No roads, no water, nothing impassable — the bowl does the work:
 short sight lines attacking uphill, exposure defending downhill.
 

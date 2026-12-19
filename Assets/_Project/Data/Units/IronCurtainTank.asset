@@ -42,6 +42,7 @@ MonoBehaviour:
   airMovementClass: 
   maximumHeightM: 0
   minimumSpeedForwardMS: 0
+  stallSpeedMS: 0
   secondsToTopSpeed: 0
   secondsToBrake: 0
   takeoffAssist: 0

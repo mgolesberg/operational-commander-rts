@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace OCP
 {
-    public enum PrototypeVehicleShape { None, Tank, Buggy, MortarCarrier, Sovereign, Mech, DeltaDrone, Quad }
+    public enum PrototypeVehicleShape { None, Tank, Buggy, MortarCarrier, Sovereign, Mech, DeltaDrone, Quad, BlockyQuad }
 
     internal sealed class PrototypeVehicleGeometry
     {
@@ -195,7 +195,9 @@ namespace OCP
                     };
                     break;
                 case PrototypeVehicleShape.Quad:
-                    hull = BuildAircraftHull(def.name + " hull", authoredSize, delta: false);
+                case PrototypeVehicleShape.BlockyQuad:
+                    hull = BuildAircraftHull(def.name + " hull", authoredSize, delta: false,
+                        blocky: authoredShape == PrototypeVehicleShape.BlockyQuad);
                     // One centered mount transform carries both door guns;
                     // the prototype renderer does not swivel mounts.
                     mountOffset = new Vector3(0f, h * 0.55f, 0f);
@@ -276,7 +278,7 @@ namespace OCP
         // The spars and bells account for 0.8 m outside the fuselage on each side.
         static float QuadFuselageWidth(float span) => span - Mathf.Min(1.6f, span * 0.4f);
 
-        static Mesh BuildAircraftHull(string name, Vector3 size, bool delta)
+        static Mesh BuildAircraftHull(string name, Vector3 size, bool delta, bool blocky = false)
         {
             var vertices = new List<Vector3>();
             var uv = new List<Vector2>();
@@ -287,26 +289,31 @@ namespace OCP
             // Sections run from tail to nose. The quad profile peaks at 0.30 of its width scale.
             float fuselageWidth = delta ? size.x : QuadFuselageWidth(size.x);
             float widthScale = delta ? size.x : fuselageWidth / 0.60f;
-            var stations = delta
-                ? new (float z, float span, float height)[]
-                {
-                    (-.50f, .12f, .12f), (-.39f, .50f, .26f), (-.23f, .40f, .35f),
-                    (.04f, .26f, .36f), (.28f, .14f, .29f), (.44f, .05f, .17f), (.50f, .012f, .05f)
-                }
-                : new (float z, float span, float height)[]
-                {
-                    (-.50f, .015f, .04f), (-.44f, .065f, .10f), (-.33f, .14f, .19f),
-                    (-.19f, .22f, .27f), (-.04f, .275f, .33f), (.12f, .30f, .35f),
-                    (.26f, .30f, .33f), (.36f, .265f, .28f), (.44f, .185f, .21f),
-                    (.48f, .10f, .13f), (.50f, .025f, .05f)
-                };
-            AddLoft(stations.Length, 16, (ring, sine, cosine) =>
+            if (blocky)
+                AddBlockFuselage(fuselageWidth);
+            else
             {
-                var section = stations[ring];
-                if (delta) cosine *= cosine * cosine * cosine * cosine;
-                return new Vector3(widthScale * section.span * sine,
-                    size.y * (.55f + section.height * cosine), size.z * section.z);
-            }, diamondRing: delta ? 2 : 5);
+                var stations = delta
+                    ? new (float z, float span, float height)[]
+                    {
+                        (-.50f, .12f, .12f), (-.39f, .50f, .26f), (-.23f, .40f, .35f),
+                        (.04f, .26f, .36f), (.28f, .14f, .29f), (.44f, .05f, .17f), (.50f, .012f, .05f)
+                    }
+                    : new (float z, float span, float height)[]
+                    {
+                        (-.50f, .015f, .04f), (-.44f, .065f, .10f), (-.33f, .14f, .19f),
+                        (-.19f, .22f, .27f), (-.04f, .275f, .33f), (.12f, .30f, .35f),
+                        (.26f, .30f, .33f), (.36f, .265f, .28f), (.44f, .185f, .21f),
+                        (.48f, .10f, .13f), (.50f, .025f, .05f)
+                    };
+                AddLoft(stations.Length, 16, (ring, sine, cosine) =>
+                {
+                    var section = stations[ring];
+                    if (delta) cosine *= cosine * cosine * cosine * cosine;
+                    return new Vector3(widthScale * section.span * sine,
+                        size.y * (.55f + section.height * cosine), size.z * section.z);
+                }, diamondRing: delta ? 2 : 5);
+            }
 
             if (!delta)
             {
@@ -348,6 +355,41 @@ namespace OCP
                 normals[first] = normals[last] = (normals[first] + normals[last]).normalized;
             mesh.normals = normals;
             return mesh;
+
+            void AddBlockFuselage(float width)
+            {
+                var center = Vector3.up * (size.y * .55f);
+                var half = new Vector3(width * .5f, size.y * .35f, size.z * .5f);
+                foreach (var normal in new[] { Vector3.forward, Vector3.back, Vector3.right,
+                    Vector3.left, Vector3.up, Vector3.down })
+                {
+                    var up = normal.y == 0f ? Vector3.up : Vector3.forward;
+                    var right = Vector3.Cross(up, normal);
+                    int start = vertices.Count;
+                    AddCorner(-1f, -1f);
+                    AddCorner(1f, -1f);
+                    AddCorner(1f, 1f);
+                    AddCorner(-1f, 1f);
+                    AddTriangle(surface, start, start + 1, start + 2);
+                    AddTriangle(surface, start, start + 2, start + 3);
+
+                    // Each face has its own vertices so its edges stay square.
+                    void AddCorner(float u, float v)
+                    {
+                        vertices.Add(center + Vector3.Scale(normal + right * u + up * v, half));
+                        uv.Add(new Vector2((u + 1f) * .5f, (v + 1f) * .5f));
+                    }
+                }
+                int teamMark = vertices.Count;
+                float roof = center.y + half.y + size.y * .01f;
+                vertices.Add(new Vector3(0f, roof, half.z * .45f));
+                vertices.Add(new Vector3(half.x * .45f, roof, 0f));
+                vertices.Add(new Vector3(0f, roof, -half.z * .45f));
+                vertices.Add(new Vector3(-half.x * .45f, roof, 0f));
+                uv.AddRange(new[] { Vector2.up, Vector2.one, Vector2.right, Vector2.zero });
+                AddTriangle(diamonds, teamMark, teamMark + 1, teamMark + 2);
+                AddTriangle(diamonds, teamMark, teamMark + 2, teamMark + 3);
+            }
 
             void AddLoft(int rings, int segments, System.Func<int, float, float, Vector3> point, int diamondRing = -1)
             {

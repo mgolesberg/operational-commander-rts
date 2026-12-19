@@ -1,0 +1,81 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
+  m_Name: Shark
+  m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
+  designerNotes: Tiger Shark carries an armor piercing warhead. Very fragile (defense is being small/fast), loud and easy to spot.
+  flavorText: You don't like how common these are? I have bad news about your world.
+  air: 1
+  naval: 0
+  unitClass: 
+  specializedClass: 
+  health: 3000
+  directArmor: 1000
+  blastArmor: 1000
+  lengthM: 0.22
+  widthM: 0.35
+  heightM: 0.11
+  gunOverhangM: 0
+  sizeClass: micro
+  locomotionClass: 0
+  movementClass: 
+  topSpeedForwardMS: 41.666668
+  cruiseSpeedMS: 41.666668
+  accelerationForwardMS2: 20.833334
+  topSpeedReverseMS: 0
+  accelerationReverseMS2: 0
+  brakingMS2: 20.833334
+  turnRadiusM: 0
+  rotationDegS: 540
+  reverseMoveDistanceM: 0
+  airMovementClass: quad-plus
+  maximumHeightM: 6000
+  minimumSpeedForwardMS: 0
+  stallSpeedMS: 0
+  secondsToTopSpeed: 2
+  secondsToBrake: 2
+  takeoffAssist: 0
+  minimumLandingDistanceM: 0
+  minimumTakeoffDistanceM: 0
+  minimumFlightHeightM: 1
+  detonates: 1
+  airWarhead: {fileID: 11400000, guid: ec83bce4e4eb4bd4bfec37f251cc663d, type: 2}
+  preferredHeight: Low
+  engageMode: ExplicitOnly
+  hardpoints: 0
+  gravityBombCapable: 0
+  visionDegRight: 0
+  visionDegLeft: 0
+  standardDetection: 0
+  standardSignature: 1
+  emDetection: 0
+  emSignature: 1
+  commsRangeM: 1
+  commsDirectional: 0
+  wings: false
+  internalSpots: 
+  externalSpots: 
+  carryValue: 
+  weapons: []
+  projectileAmmoCapacity: 
+  directMounts: []
+  abilities: []
+  vision: []
+  prototypeVehicleShape: 8
+  angularTurret: 0
+  prototypeBarrelLengthM: 0
+  prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
+  billboard: {fileID: 0}
+  billboardRear: {fileID: 0}
+  billboardKneelFront: {fileID: 0}
+  billboardKneelRear: {fileID: 0}
+  turretBillboard: {fileID: 0}

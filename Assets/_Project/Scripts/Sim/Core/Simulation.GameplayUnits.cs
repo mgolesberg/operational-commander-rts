@@ -186,15 +186,11 @@ namespace Sim.Core
                 hardpoints = new int[maxUnits];
                 minSpeedMS = new float[maxUnits];
                 taxiMS = new float[maxUnits];
-                vertAccelMS2 = new float[maxUnits];
-                gravAssistMS2 = new float[maxUnits];
-                velXMS = new float[maxUnits];
-                velZMS = new float[maxUnits];
-                quadPrevVelX = new float[maxUnits];
-                quadPrevVelZ = new float[maxUnits];
-                vertMS = new float[maxUnits];
-                pitchRad = new float[maxUnits];
-                rollRad = new float[maxUnits];
+                flight = new FlightMotion[maxUnits];
+                owaApproaches = new OwaApproach[maxUnits];
+                flightLimits = new FlightLimits[maxUnits];
+                airCheckPhase = new byte[maxUnits];
+                airAdvisories = new AirAdvisory[maxUnits];
                 landed = new bool[maxUnits];
                 orbitSide = new int[maxUnits];
                 vaporize = new bool[maxUnits];
@@ -230,7 +226,7 @@ namespace Sim.Core
                 heightUm[id] = UmRound(a.topY);
                 topSpeed[id] = a.topSpeed;
                 rotRad[id] = a.rotRadS;
-                turnRadius[id] = a.turnRadius;
+                turnRadius[id] = a.airClass == AirMovementClass.None ? a.turnRadius : 0f;
                 reverseSpeed[id] = a.reverseSpeed;
                 speedMmPerSec[id] = 0;
                 forwardAcceleration[id] = a.forwardAcceleration;
@@ -318,7 +314,8 @@ namespace Sim.Core
                 ApplyDamage(id, hp[id], now);
             }
 
-            void ApplyDamage(int id, int damageMhp, float now, AirEventKind airDeath = AirEventKind.Destroyed)
+            void ApplyDamage(int id, int damageMhp, float now, AirEventKind airDeath = AirEventKind.Destroyed,
+                AirContactResult contact = default)
             {
                 if (!IsAlive(id))
                     return;
@@ -326,7 +323,7 @@ namespace Sim.Core
                 hp[id] = Math.Max(0, remaining);
                 lastDamageAt[id] = now;
                 if (remaining <= 0)
-                    OnKilled(id, -remaining, now, airDeath);
+                    OnKilled(id, -remaining, now, airDeath, contact);
             }
 
             public bool IsAlive(int id)
@@ -485,11 +482,13 @@ namespace Sim.Core
             internal void SetIdle(int id)
             {
                 SetOrder(id, UnitOrder.Idle);
+                if (isAir[id] && tracker.TryGet(id, out var unit))
+                    CaptureIdlePoint(id, unit.x, unit.z);
             }
 
             internal void Stop(int id)
             {
-                SetOrder(id, UnitOrder.Idle);
+                SetIdle(id);
             }
 
             internal void SetHoldFire(int id)
@@ -532,6 +531,8 @@ namespace Sim.Core
             void FinishOrder(int id)
             {
                 orderState.FinishOrder(id);
+                if (isAir[id] && orders[id].order == UnitOrder.Idle && tracker.TryGet(id, out var unit))
+                    CaptureIdlePoint(id, unit.x, unit.z);
             }
 
             internal bool IsOnSide(int id, int player)
@@ -573,13 +574,14 @@ namespace Sim.Core
             // victim size (tanks often, buggies rarely) and falls to zero at
             // 100% overkill (excess == maxHp). Exact kills keep a small
             // nothing-left chance. The hull is just raised ground.
-            internal void OnKilled(int id, int excessMhp, float now, AirEventKind airDeath = AirEventKind.Destroyed)
+            internal void OnKilled(int id, int excessMhp, float now, AirEventKind airDeath = AirEventKind.Destroyed,
+                AirContactResult contact = default)
             {
                 if (domain[id] == DirectFireDomain.Infantry || !tracker.TryGet(id, out var u))
                     return;
                 if (detonates[id])
                 {
-                    QueueAirWarhead(id, u, now);
+                    QueueAirWarhead(id, u, now, contact);
                     return;
                 }
                 if (IsAir(id) && !IsInside(id))

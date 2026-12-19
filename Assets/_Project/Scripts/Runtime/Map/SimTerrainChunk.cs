@@ -59,7 +59,8 @@ namespace OCP
         {
             if (runtimeMesh != null)
                 Destroy(runtimeMesh);
-            runtimeMesh = MapView.BuildChunkDecimated(terrain, chunkX, chunkZ, quads, stride, renderVegetation: !hideVegetation);
+            runtimeMesh = MapView.BuildChunkDecimated(terrain, chunkX, chunkZ, quads, stride, renderVegetation: !hideVegetation,
+                detailTrenches: driver.scenario == ScenarioBootstrap.DemoScenario.Witness);
             filter.sharedMesh = runtimeMesh;
         }
 

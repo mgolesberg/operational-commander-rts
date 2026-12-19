@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Sim.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -77,7 +78,8 @@ namespace OCP
             BuildChunkDecimated(map, chunkX, chunkZ, chunkCells, 1);
 
         // Large maps use fewer ground samples and fewer trees per square meter.
-        public static Mesh BuildChunkDecimated(TerrainSnapshots map, int chunkX, int chunkZ, int quads, int stride, bool renderVegetation = true)
+        public static Mesh BuildChunkDecimated(TerrainSnapshots map, int chunkX, int chunkZ, int quads, int stride,
+            bool renderVegetation = true, bool detailTrenches = false)
         {
             int chunkCells = quads * stride;
             var verts = new List<Vector3>();
@@ -88,16 +90,50 @@ namespace OCP
             var x0 = chunkX * chunkCells;
             var z0 = chunkZ * chunkCells;
             var surface = new Dictionary<Vector3, int>();
+            List<SurfacePatch> trenches = null;
+            if (detailTrenches && stride > 1)
+            {
+                trenches = new List<SurfacePatch>();
+                map.ReadFeatures(new BoundsCm(x0 * 100, z0 * 100,
+                    (x0 + chunkCells) * 100, (z0 + chunkCells) * 100), trenches);
+                trenches.RemoveAll(feature => feature.Kind != FeatureKind.Trench);
+            }
             for (var z = z0; z < z0 + chunkCells && z < map.Height; z += stride)
             for (var x = x0; x < x0 + chunkCells && x < map.Width; x += stride)
             {
-                int right = Mathf.Min(x + stride, map.Width);
-                int far = Mathf.Min(z + stride, map.Height);
+                bool containsTrench = false;
+                if (trenches != null)
+                {
+                    foreach (var feature in trenches)
+                    {
+                        if (x * 100 >= feature.Right || (x + stride) * 100 <= feature.Left ||
+                            z * 100 >= feature.Top || (z + stride) * 100 <= feature.Bottom)
+                            continue;
+                        containsTrench = true;
+                        break;
+                    }
+                }
+                if (containsTrench)
+                {
+                    // A decimated quad can skip the entire trench. Keep meter
+                    // samples in the quads that cross it.
+                    for (int fineZ = z; fineZ < Mathf.Min(z + stride, map.Height); fineZ++)
+                    for (int fineX = x; fineX < Mathf.Min(x + stride, map.Width); fineX++)
+                        AddQuad(fineX, fineZ, 1);
+                }
+                else
+                    AddQuad(x, z, stride);
+            }
+
+            void AddQuad(int x, int z, int step)
+            {
+                int right = Mathf.Min(x + step, map.Width);
+                int far = Mathf.Min(z + step, map.Height);
                 int cx = (x + right) / 2;
                 int cz = (z + far) / 2;
                 var cell = map.Read(cx, cz);
                 var tris = subTris[SubmeshAt(cell)];
-                var sharp = stride == 1 && cell.Sharp;
+                var sharp = step == 1 && cell.Sharp;
                 var h = cell.Elevation;
                 var a = new Vector3(x, sharp ? h : CornerHeight(map, x, z), z);
                 var b = new Vector3(x, sharp ? h : CornerHeight(map, x, far), far);
@@ -121,7 +157,7 @@ namespace OCP
                     Triangle(tris, k, l, m);
                     Triangle(tris, l, i, m);
                 }
-                if (stride == 1)
+                if (step == 1)
                 {
                     AddCutWall(map, right, z, sharp, d, c, verts, uvs, tris);
                     AddCutWall(map, x, far, sharp, c, b, verts, uvs, tris);
@@ -129,7 +165,7 @@ namespace OCP
                         AddDenseVegetation(cell, x, z, new Vector3(x + 0.5f, centerHeight, z + 0.5f),
                             false, verts, uvs, subTris);
                 }
-                else if (renderVegetation && stride >= 8)
+                else if (renderVegetation && step >= 8)
                 {
                     // Plant on the four radial edges of the center fan, with each foot on the rendered surface.
                     Vector3 center = new Vector3((x + right) * 0.5f, centerHeight, (z + far) * 0.5f);

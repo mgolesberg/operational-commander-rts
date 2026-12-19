@@ -144,28 +144,25 @@ namespace Sim.Core
                 return true;
             }
 
-            // F-036: air movement ignores authored traversal (only the map
-            // clamp applies); the edge clamp never counts as a collision.
-            // A clamped axis loses its velocity so thrust into the wall
-            // cannot balloon the speed while the position is pinned.
-            internal bool TryAdvanceAir(ref TrackedUnit unit, double vx, double vz, float dt)
+            // Airborne movement bypasses ground traversal; the world
+            // bounds clamp remains a backstop and does not count as contact.
+            internal FlightVector AdvanceFlight(ref TrackedUnit unit, FlightVector velocity,
+                ref int verticalRemainder, float maxHeightM, ITerrainQueries terrain)
             {
                 int id = unit.id;
-                world.vx[id] = (int)Math.Round(vx);
-                world.vy[id] = (int)Math.Round(vz);
-                int oldX = world.x[id], oldY = world.y[id];
-                // AdvanceAxis carries sub-centimeter residuals across ticks.
-                int nextX = world.x[id], nextY = world.y[id];
-                SimMath.AdvanceAxis(ref nextX, world.vx[id], ref world.rx[id], 0, lastX);
-                SimMath.AdvanceAxis(ref nextY, world.vy[id], ref world.ry[id], 0, lastY);
-                if ((nextX == 0 || nextX == lastX) && nextX == oldX) world.vx[id] = 0;
-                if ((nextY == 0 || nextY == lastY) && nextY == oldY) world.vy[id] = 0;
-                world.x[id] = nextX;
-                world.y[id] = nextY;
-                if (oldX != world.x[id] || oldY != world.y[id]) pending = dirty[id] = true;
-                unit.x = world.x[id] / 100f;
-                unit.z = world.y[id] / 100f;
-                return true;
+                int nextX = world.x[id], nextY = world.y[id], altitude = world.z[id];
+                SimMath.AdvanceAxis(ref nextX, velocity.X, ref world.rx[id], 0, lastX);
+                SimMath.AdvanceAxis(ref nextY, velocity.Y, ref world.ry[id], 0, lastY);
+                int ceiling = maxHeightM > 0f
+                    ? Centimeters(terrain.HeightAt(nextX / 100, nextY / 100) + maxHeightM) : int.MaxValue;
+                SimMath.AdvanceAxis(ref altitude, velocity.Z, ref verticalRemainder, int.MinValue, ceiling);
+                SetPosition(id, nextX, nextY);
+                world.z[id] = altitude;
+                world.vx[id] = nextX == 0 && velocity.X < 0 || nextX == lastX && velocity.X > 0 ? 0 : velocity.X;
+                world.vy[id] = nextY == 0 && velocity.Y < 0 || nextY == lastY && velocity.Y > 0 ? 0 : velocity.Y;
+                unit.x = nextX / 100f;
+                unit.z = nextY / 100f;
+                return new FlightVector(world.vx[id], world.vy[id], altitude == ceiling && velocity.Z > 0 ? 0 : velocity.Z);
             }
 
             public void Remove(int id)

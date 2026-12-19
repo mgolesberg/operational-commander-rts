@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -20,9 +21,12 @@ namespace OCP.Editor
 
         static int attacker = -1, orbiter = -1, swift = -1, pairA = -1, pairB = -1, lander = -1, tank = -1, launcher = -1;
         static int gunship = -1, gunTarget = -1, gunSpare = -1;
+        static readonly int[] sharks = new int[WitnessPracticePlan.SharkCount];
+        static readonly int[] trenchInfantry = new int[WitnessPracticePlan.InfantryCount];
+        static bool practiceOrdered, practiceChecked;
         static readonly int[] extraTanks = new int[3];
         static int extraFound;
-        static bool pairChecked, attackChecked, plumeOrdered, plumeSeen, plumeGone;
+        static bool pairChecked, attackChecked, plumeOrdered, plumeSeen, plumeGone, bankSeen;
         static float plumeOrderTime = -1f;
         static readonly List<Vector2> orbitSamples = new List<Vector2>();
         static float deleteTime;
@@ -57,7 +61,10 @@ namespace OCP.Editor
             if (EditorApplication.timeSinceStartup - start > 120) Finish(false, "timeout");
             if (done || driver.Match == null || driver.simSpeed > 0) return;
             var units = Object.FindObjectsByType<Unit>();
-            if (units.Length != 14) { Finish(false, "spawn count " + units.Length); return; }
+            if (units.Length != 14 + sharks.Length + trenchInfantry.Length)
+            { Finish(false, "spawn count " + units.Length); return; }
+            System.Array.Fill(sharks, -1);
+            System.Array.Fill(trenchInfantry, -1);
             extraFound = 0;
             foreach (var unit in units)
             {
@@ -74,7 +81,7 @@ namespace OCP.Editor
                 }
                 // The assist lander is a runtime Witness clone, so it matches
                 // by position alone; every other airframe matches by def.
-                else if (!enemy && Near(p, 5300f, 4500f) && lander < 0) lander = unit.unitId;
+                else if (!enemy && Near(p, 5453f, 4530f) && lander < 0) lander = unit.unitId;
                 else if (unit.def == driver.witnessDef && !enemy)
                 {
                     if (Near(p, 5000f, 4400f) && attacker < 0) attacker = unit.unitId;
@@ -84,9 +91,14 @@ namespace OCP.Editor
                 }
                 else if (unit.def == driver.retributionDef && !enemy && swift < 0) swift = unit.unitId;
                 else if (unit.def == driver.witnessDef && enemy && pairB < 0) pairB = unit.unitId;
+                else if (unit.def == driver.sharkDef && !enemy)
+                    RecordPracticeUnit(sharks, unit.unitId, p, WitnessPracticePlan.SharkZ);
+                else if (unit.def == driver.infantryDef && enemy)
+                    RecordPracticeUnit(trenchInfantry, unit.unitId, p, WitnessPracticePlan.InfantryZ);
             }
             if (tank < 0 || attacker < 0 || orbiter < 0 || swift < 0 || pairA < 0 || pairB < 0 || lander < 0 || launcher < 0 ||
-                gunship < 0 || gunTarget < 0 || gunSpare < 0 || extraFound != 3)
+                gunship < 0 || gunTarget < 0 || gunSpare < 0 || extraFound != 3 ||
+                sharks.Any(id => id < 0) || trenchInfantry.Any(id => id < 0))
             { Finish(false, "unit identification"); return; }
             if (!CheckModelLook()) return;
             driver.Match.AfterTick += CheckWitness;
@@ -96,6 +108,13 @@ namespace OCP.Editor
         static bool Near(Vector3 p, float x, float z) =>
             Mathf.Abs(p.x - x) < 40f && Mathf.Abs(p.z - z) < 40f;
 
+        static void RecordPracticeUnit(int[] ids, int id, Vector3 position, float z)
+        {
+            for (int lane = 0; lane < ids.Length; lane++)
+                if (Mathf.Abs(position.z - z) < 1f && Mathf.Abs(position.x - WitnessPracticePlan.LaneX(lane)) < 1f)
+                    ids[lane] = id;
+        }
+
         // Eyeball aid that also runs headlessly: every OWA view shows a
         // delta-wing body about the card footprint with a rear rocket tube.
         static bool CheckModelLook()
@@ -104,9 +123,20 @@ namespace OCP.Editor
             {
                 var view = FindView(id);
                 if (view == null) { Finish(false, "missing view " + id); return false; }
-                var bounds = new Bounds(view.transform.position, Vector3.zero);
+                var bounds = new Bounds(Vector3.zero, Vector3.zero);
+                var inverse = view.transform.worldToLocalMatrix;
                 foreach (var renderer in view.GetComponentsInChildren<MeshRenderer>())
-                    bounds.Encapsulate(renderer.bounds);
+                {
+                    var local = renderer.localBounds;
+                    var matrix = inverse * renderer.localToWorldMatrix;
+                    for (int corner = 0; corner < 8; corner++)
+                    {
+                        var offset = new Vector3((corner & 1) == 0 ? -local.extents.x : local.extents.x,
+                            (corner & 2) == 0 ? -local.extents.y : local.extents.y,
+                            (corner & 4) == 0 ? -local.extents.z : local.extents.z);
+                        bounds.Encapsulate(matrix.MultiplyPoint3x4(local.center + offset));
+                    }
+                }
                 var size = bounds.size;
                 if (Mathf.Abs(size.x - 2.5f) > 0.6f || size.y > 1.2f || size.z < 3.5f || size.z > 5.2f)
                 { Finish(false, "owa model " + id + " bounds " + size); return false; }
@@ -133,6 +163,23 @@ namespace OCP.Editor
         {
             if (done) return;
             var view = driver.Match.Orders;
+            if (!practiceOrdered && time >= 3f)
+            {
+                if (sharks.Any(id => !view.IsAlive(id) || view.GetOrder(id) != UnitOrder.HoldFire) ||
+                    trenchInfantry.Any(id => view.GetOrder(id) != UnitOrder.HoldFire ||
+                        view.HP(id) != driver.infantryDef.health || Mathf.Abs(view.BaseY(id) + 1f) > 0.05f))
+                { Finish(false, "Shark practice starting positions or Hold Fire orders"); return; }
+                practiceOrdered = true;
+                driver.Match.IssueOrder(sharks[0], UnitOrder.Chase, target: trenchInfantry[0]);
+            }
+            if (!practiceChecked && time >= 23f)
+            {
+                if (view.IsAlive(sharks[0]) || view.HP(trenchInfantry[0]) >= driver.infantryDef.health ||
+                    sharks.Skip(1).Any(id => !view.IsAlive(id)) ||
+                    trenchInfantry.Skip(1).Any(id => view.HP(id) != driver.infantryDef.health))
+                { Finish(false, "Shark practice strike or reserve health"); return; }
+                practiceChecked = true;
+            }
             if (view.IsAlive(attacker) && view.AltitudeAGL(attacker) > driver.witnessDef.minimumFlightHeightM + 5f)
             { Finish(false, "Witness climbed out of Lowest during the attack approach"); return; }
             if (!pairChecked && time > 3f)
@@ -160,17 +207,24 @@ namespace OCP.Editor
                 if (!view.IsAlive(gunSpare))
                 { Finish(false, "gun run hit the spare"); return; }
             }
-            if (attackChecked && view.IsAlive(orbiter))
+            if (attackChecked && !view.IsAlive(orbiter))
+            { Finish(false, "Witness died orbiting"); return; }
+            if (attackChecked)
             {
                 if (view.TryGetTrackedUnit(orbiter, out var pose) && time > 60f)
+                {
                     orbitSamples.Add(new Vector2(pose.x, pose.z));
+                    bankSeen |= Mathf.Abs(view.AirRoll(orbiter)) >= 5f * Mathf.Deg2Rad;
+                }
                 if (time > 120f)
                 {
                     double sum = 0;
                     foreach (var s in orbitSamples)
                         sum += Vector2.Distance(s, new Vector2(orbitAnchorX, orbitAnchorZ));
                     double mean = sum / Mathf.Max(1, orbitSamples.Count);
-                    if (orbitSamples.Count < 50 || mean < 330 || mean > 480)
+                    float minimumRadius = driver.witnessDef.minimumSpeedForwardMS /
+                        (driver.witnessDef.rotationDegS * Mathf.Deg2Rad / 5f);
+                    if (!bankSeen || orbitSamples.Count < 50 || mean < minimumRadius * 0.95f || mean > minimumRadius * 1.35f)
                     { Finish(false, "orbit radius " + mean); return; }
                 }
             }
@@ -188,7 +242,7 @@ namespace OCP.Editor
             if (plumeOrdered && !plumeSeen && time - plumeOrderTime > 60f)
             { Finish(false, "assist plume never appeared"); return; }
             if (time > 400f) { Finish(false, "time budget"); return; }
-            if (pairChecked && attackChecked && orbitSamples.Count > 0 && time > 120f && plumeSeen && plumeGone)
+            if (pairChecked && attackChecked && practiceChecked && orbitSamples.Count > 0 && time > 120f && plumeSeen && plumeGone)
             {
                 driver.Match.AfterTick -= CheckWitness;
                 driver.Match.IssueOrder(gunship, UnitOrder.Delete);
@@ -236,7 +290,7 @@ namespace OCP.Editor
         static void CheckArmedDelete()
         {
             if (!driver.Match.Orders.IsAlive(launcher) && GameObject.Find("Air burst " + launcher) != null)
-                Finish(true, "attack, gun run, collision, orbit, plume, model look, and both aircraft delete effects");
+                Finish(true, "attack, Shark practice strike, gun run, collision, orbit, plume, model look, and both aircraft delete effects");
             else if (Time.time - deleteTime > 1f)
                 Finish(false, "parked Witness delete did not produce a warhead flash");
         }
