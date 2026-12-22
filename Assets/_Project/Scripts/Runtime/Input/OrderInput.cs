@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using CommandKind = Sim.Protocol.CommandKind;
 
 namespace OCP
 {
@@ -26,10 +27,11 @@ namespace OCP
         public KeyCode unloadKey = KeyCode.U;
         public KeyCode flightHeightKey = KeyCode.H;
         public KeyCode deleteKey = KeyCode.Delete;
+        public KeyCode sprintKey = KeyCode.Q;
         public float clickThresholdPx = 5f;
 
         public enum PendingOrder { None, AttackMove, PriorityMove, QuietMove, AttackGround, Land }
-        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload, Land, FlightHeight, Delete }
+        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload, Land, FlightHeight, Delete, Sprint, ArtilleryBurst }
 
         public bool Ready => driver != null && driver.Match != null;
         internal bool ConfirmingDelete => deleteSelection.Count > 0;
@@ -113,6 +115,8 @@ namespace OCP
                 Activate(Command.Unload);
             if (RtsInput.KeyDown(flightHeightKey))
                 Activate(Command.FlightHeight);
+            if (RtsInput.KeyDown(sprintKey))
+                Activate(Command.Sprint);
             if (RtsInput.KeyDown(stopKey))
                 Activate(Command.Stop);
             if (RtsInput.KeyDown(holdFireKey))
@@ -185,6 +189,7 @@ namespace OCP
                 case Command.Unload: return unloadKey;
                 case Command.FlightHeight: return flightHeightKey;
                 case Command.Delete: return deleteKey;
+                case Command.Sprint: return sprintKey;
                 default: return KeyCode.None;
             }
         }
@@ -193,6 +198,15 @@ namespace OCP
         {
             if (!Ready || ConfirmingDelete || GetCommandSelectionCount() == 0)
                 return;
+            if (command == Command.Sprint || command == Command.ArtilleryBurst)
+            {
+                var kind = command == Command.Sprint ? CommandKind.Sprint : CommandKind.ArtilleryBurst;
+                foreach (var unit in selection)
+                    if (Controllable(unit) && TryReadAbility(command, unit.unitId, out var ability) &&
+                        ability.CooldownSeconds <= 0f)
+                        driver.Match.IssueAbilityCommand(unit.unitId, kind);
+                return;
+            }
             if (command == Command.HoldFire)
             {
                 TapHoldFire(Time.unscaledTime);
@@ -212,6 +226,48 @@ namespace OCP
                 case Command.FlightHeight: if (HasSelectedAircraft()) CycleFlightHeight(); break;
                 case Command.Delete: RequestDelete(); break;
             }
+        }
+
+        bool TryReadAbility(Command command, int id, out AbilityState state) => command == Command.Sprint
+            ? driver.Match.Orders.TryGetSprint(id, out state)
+            : driver.Match.Orders.TryGetArtilleryBurst(id, out state);
+
+        internal bool SelectedSprint(out AbilityState state, out bool allAutocast) =>
+            SelectedAbility(Command.Sprint, out state, out allAutocast);
+
+        internal bool SelectedArtilleryBurst(out AbilityState state, out bool allAutocast) =>
+            SelectedAbility(Command.ArtilleryBurst, out state, out allAutocast);
+
+        bool SelectedAbility(Command command, out AbilityState state, out bool allAutocast)
+        {
+            state = default;
+            allAutocast = true;
+            bool found = false;
+            SelectedUnits();
+            foreach (var unit in selection)
+            {
+                if (!Controllable(unit) || !TryReadAbility(command, unit.unitId, out var ability))
+                    continue;
+                allAutocast &= ability.Autocast;
+                if (!found || ability.CooldownSeconds < state.CooldownSeconds)
+                    state = ability;
+                found = true;
+            }
+            return found;
+        }
+
+        internal void ToggleSprintAutocast() => ToggleAbilityAutocast(Command.Sprint);
+
+        internal void ToggleArtilleryBurstAutocast() => ToggleAbilityAutocast(Command.ArtilleryBurst);
+
+        void ToggleAbilityAutocast(Command command)
+        {
+            if (!Ready || ConfirmingDelete || !SelectedAbility(command, out _, out var allAutocast)) return;
+            var kind = command == Command.Sprint
+                ? CommandKind.SetSprintAutocast : CommandKind.SetArtilleryBurstAutocast;
+            foreach (var unit in selection)
+                if (Controllable(unit) && TryReadAbility(command, unit.unitId, out _))
+                    driver.Match.IssueAbilityCommand(unit.unitId, kind, allAutocast ? 0 : 1);
         }
 
         void RequestDelete()
@@ -529,7 +585,8 @@ namespace OCP
 
         bool Usable(Unit unit)
         {
-            return unit != null && unit.TrySnapshot(out var state) && state.Health > 0 && !state.IsInside;
+            return unit != null && unit.isActiveAndEnabled && unit.TrySnapshot(out var state) &&
+                state.Health > 0 && !state.IsInside;
         }
 
         bool Controllable(Unit unit)

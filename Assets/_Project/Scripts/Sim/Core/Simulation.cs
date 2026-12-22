@@ -7,6 +7,11 @@ using Sim.Protocol;
 
 namespace Sim.Core
 {
+    public enum CriticalCondition : byte
+    {
+        None, CriticalWounds, OnFire, WeaponBroken, Lucky
+    }
+
     public readonly struct UnitSnapshot
     {
         public readonly uint Id, Health, MaxHealth, SurfaceId;
@@ -14,9 +19,10 @@ namespace Sim.Core
         public readonly ushort Type, Yaw;
         public readonly byte Team;
         public readonly int X, Y, Z;
+        public readonly CriticalCondition Critical;
 
         internal UnitSnapshot(uint id, uint health, ushort type, ushort yaw, byte team, int x, int y, int z, uint surfaceId,
-            uint maxHealth, bool isInside = false, bool isRiding = false)
+            uint maxHealth, bool isInside = false, bool isRiding = false, CriticalCondition critical = CriticalCondition.None)
         {
             Id = id;
             MaxHealth = maxHealth;
@@ -30,6 +36,7 @@ namespace Sim.Core
             Y = y;
             Z = z;
             SurfaceId = surfaceId;
+            Critical = critical;
         }
     }
 
@@ -126,7 +133,8 @@ namespace Sim.Core
                 SurfaceSample surface = terrain?.Query(x[slot], y[slot]) ?? default;
                 return new UnitSnapshot(ids[slot], (uint)gameplayOrders.HP(slot), type[slot], yaw[slot],
                     team[slot], x[slot], y[slot], z[slot], surface.SurfaceId,
-                    (uint)gameplayOrders.MaxHP(slot), gameplayOrders.IsInside(slot), gameplayOrders.IsRiding(slot));
+                    (uint)gameplayOrders.MaxHP(slot), gameplayOrders.IsInside(slot), gameplayOrders.IsRiding(slot),
+                    gameplayOrders.CriticalConditionOf(slot));
             }
             return new UnitSnapshot(ids[slot], health[slot], type[slot], yaw[slot],
                 team[slot], x[slot], y[slot], z[slot], surfaceIds[slot], types[type[slot]].Health);

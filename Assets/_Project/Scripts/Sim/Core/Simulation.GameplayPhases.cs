@@ -32,7 +32,7 @@ namespace Sim.Core
             units.ResolveAirContacts(now);
             units.ResolveCombat(now);
             units.ResolveAirWarheads();
-            UpdateDamageAndRemoveDead(units, phase.stepUs, now);
+            UpdateDamageAndRemoveDead(units, phase.nowUs, phase.stepUs, now);
             units.ResolveAirWarheads();
         }
 
@@ -57,17 +57,20 @@ namespace Sim.Core
             }
         }
 
-        private static void UpdateDamageAndRemoveDead(GameplayUnits units, long stepUs, float now)
+        private static void UpdateDamageAndRemoveDead(GameplayUnits units, long nowUs, long stepUs, float now)
         {
+            const long burnDurationUs = 4L * (long)GameplayUnits.OnFireKillS * 1000000L;
+            long intervalStartUs = (nowUs - stepUs) % burnDurationUs;
             for (var id = 0; id < units.maxUnits; id++)
             {
                 if (!units.spawned[id] || units.hp[id] <= 0 || !units.onFire[id])
                     continue;
                 var before = units.hp[id];
-                const long burnDurationUs = 4L * (long)GameplayUnits.OnFireKillS * 1000000L;
-                var burnMhp = (int)((units.maxHp[id] * stepUs + burnDurationUs / 2) / burnDurationUs);
+                // Carry fractional milli-HP between ticks without rounding small units' burn to zero.
+                long fraction = units.maxHp[id] * intervalStartUs % burnDurationUs;
+                var burnMhp = (int)((units.maxHp[id] * stepUs + fraction) / burnDurationUs);
+                if (burnMhp == 0) continue;
                 units.hp[id] -= burnMhp;
-                units.lastDamageAt[id] = now;
                 if (units.hp[id] <= 0)
                 {
                     units.hp[id] = 0;
@@ -78,14 +81,8 @@ namespace Sim.Core
             {
                 if (!units.spawned[id] || units.hp[id] <= 0)
                     continue;
-                if (4L * units.hp[id] > units.maxHp[id])
-                {
-                    // Healing clears crits (lucky persists); nothing heals
-                    // yet, so this arm waits for repair mechanics.
-                    units.onFire[id] = false;
-                    units.brokenSlot1[id] = false;
-                    units.critRolled[id] = false;
-                }
+                if (!units.BelowCritical(id))
+                    units.ClearCritical(id);
                 else if (!units.critRolled[id] && !units.lucky[id])
                 {
                     units.critRolled[id] = true;

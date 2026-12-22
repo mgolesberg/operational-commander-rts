@@ -86,7 +86,7 @@ MonoBehaviour:
     damageReduction: 0
   - id: sprint
     displayName: Sprint
-    description: 'Once per 60s: when under fire while closing, doubles speed and cannot fire for 5s. Automatic.'
+    description: 'Every 60s: triple top speed, acceleration and braking for 5s. Cannot fire during Sprint. Autocast on point moves farther than 20m.'
     resistedWeapon: {fileID: 0}
     damageReduction: 0
   - id: trench_rat

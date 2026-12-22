@@ -22,9 +22,10 @@ namespace Sim.Core
             public const float StoodSlowS = 1f; // half pace after standing
             public const float SprintDurS = 5f; // Sprint: faster, cannot fire
             public const float SprintCooldownS = 60f; // Sprint: once per this
-            public const float SprintMemoryS = 5f; // Sprint: "under fire" window
-            public const float DmgMidFrac = 0.5f; // damaged: debuffs start
-            public const float DmgCritFrac = 0.25f; // critical: debuffs + roll
+            private const float SprintMultiplier = 3f;
+            private const int SprintAutocastDistanceCm = 2000;
+            private static readonly AutocastRule<double> SprintAutocast = new AutocastRule<double>(
+                remainingDistanceCm => remainingDistanceCm > SprintAutocastDistanceCm);
             public const float OnFireKillS = 180f; // On fire: kills in ~3min
 
             internal readonly int maxUnits;
@@ -53,6 +54,7 @@ namespace Sim.Core
             internal readonly long[] hitboxHalfLengthMm;
             internal readonly long[] heightUm;
             readonly float[] indirectRange;
+            readonly float[] maxTargetZ;
             readonly float[] topSpeed;
             readonly float[] reverseSpeed;
             readonly float[] reverseMoveDistance;
@@ -90,7 +92,7 @@ namespace Sim.Core
             readonly float[] stoodAt;
             readonly float[] sprintUntil;
             readonly float[] sprintReadyAt;
-            internal readonly float[] lastDamageAt;
+            readonly bool[] sprintAutocastOff;
             internal readonly bool[] onFire;
             internal readonly bool[] brokenSlot1;
             internal readonly bool[] lucky;
@@ -125,6 +127,8 @@ namespace Sim.Core
                 hitboxHalfLengthMm = new long[maxUnits];
                 heightUm = new long[maxUnits];
                 indirectRange = new float[maxUnits];
+                maxTargetZ = new float[maxUnits];
+                for (int i = 0; i < maxUnits; i++) maxTargetZ[i] = float.PositiveInfinity;
                 topSpeed = new float[maxUnits];
                 reverseSpeed = new float[maxUnits];
                 reverseMoveDistance = new float[maxUnits];
@@ -161,7 +165,7 @@ namespace Sim.Core
                 stoodAt = new float[maxUnits];
                 sprintUntil = new float[maxUnits];
                 sprintReadyAt = new float[maxUnits];
-                lastDamageAt = new float[maxUnits];
+                sprintAutocastOff = new bool[maxUnits];
                 onFire = new bool[maxUnits];
                 brokenSlot1 = new bool[maxUnits];
                 lucky = new bool[maxUnits];
@@ -204,6 +208,7 @@ namespace Sim.Core
             internal void Spawn(int id, SpawnArgs a)
             {
                 indirectRange[id] = a.indirectRange;
+                maxTargetZ[id] = a.maxTargetZ <= 0f ? float.PositiveInfinity : a.maxTargetZ;
                 carrier[id] = 0;
                 internalSpots[id] = Math.Max(0, a.internalSpots);
                 var capacity = internalSpots[id] + Math.Max(0, a.externalSpots);
@@ -276,7 +281,6 @@ namespace Sim.Core
                 stoodAt[id] = -StoodSlowS - 1f;
                 sprintUntil[id] = 0f;
                 sprintReadyAt[id] = 0f;
-                lastDamageAt[id] = -SprintMemoryS - 1f;
                 onFire[id] = false;
                 brokenSlot1[id] = false;
                 lucky[id] = false;
@@ -294,6 +298,35 @@ namespace Sim.Core
             {
                 hp[id] = Math.Max(0, valueMhp);
             }
+
+            internal int RestoreHealth(int id, int amountMhp)
+            {
+                if (amountMhp <= 0 || !IsAlive(id) || hp[id] >= maxHp[id]) return 0;
+                int restored = Math.Min(amountMhp, maxHp[id] - hp[id]);
+                hp[id] += restored;
+                if (!BelowCritical(id)) ClearCritical(id);
+                return restored;
+            }
+
+            internal bool BelowCritical(int id) => 4L * hp[id] < maxHp[id];
+
+            internal CriticalCondition CriticalConditionOf(int id)
+            {
+                if (hp[id] <= 0) return CriticalCondition.None;
+                if (lucky[id]) return CriticalCondition.Lucky;
+                if (onFire[id]) return CriticalCondition.OnFire;
+                if (brokenSlot1[id]) return CriticalCondition.WeaponBroken;
+                return BelowCritical(id) ? CriticalCondition.CriticalWounds : CriticalCondition.None;
+            }
+
+            internal void ClearCritical(int id)
+            {
+                onFire[id] = false;
+                brokenSlot1[id] = false;
+                critRolled[id] = false;
+            }
+
+            internal bool WeaponBroken(int id, int slot) => slot == 0 && brokenSlot1[id];
 
             public int MaxHP(int id)
             {
@@ -321,7 +354,6 @@ namespace Sim.Core
                     return;
                 var remaining = hp[id] - damageMhp;
                 hp[id] = Math.Max(0, remaining);
-                lastDamageAt[id] = now;
                 if (remaining <= 0)
                     OnKilled(id, -remaining, now, airDeath, contact);
             }
@@ -664,14 +696,13 @@ namespace Sim.Core
                 }
                 combatMemory.NoteGround(id, g * 100, phase.nowUs);
                 TrackStance(id, ref u, now);
-                MaybeSprint(id, now);
                 tracker.Stop(id);
                 orderState.AdvanceOrder(this, id, ref u, dt, now);
             }
 
             internal void IdleAct(int id, ref TrackedUnit u, float dt, float now)
             {
-                Decelerate(id, ref u, dt);
+                Decelerate(id, ref u, dt, now);
                 var target = Acquire(id, u.x, u.z, 0, now);
                 if (target >= 0)
                     FaceTarget(id, ref u, target, dt);
@@ -680,7 +711,7 @@ namespace Sim.Core
 
             internal void HoldFireAct(int id, ref TrackedUnit u, float dt, float now)
             {
-                Decelerate(id, ref u, dt);
+                Decelerate(id, ref u, dt, now);
                 var target = Acquire(id, u.x, u.z, 0, now);
                 if (target >= 0)
                     FaceTarget(id, ref u, target, dt);
@@ -699,7 +730,7 @@ namespace Sim.Core
                     }
                     else
                     {
-                        Decelerate(id, ref u, dt);
+                        Decelerate(id, ref u, dt, now);
                         var target = Acquire(id, u.x, u.z, 0, now);
                         if (target >= 0)
                             FaceTarget(id, ref u, target, dt);
@@ -713,7 +744,7 @@ namespace Sim.Core
                     {
                         st.holding = true;
                         orders[id] = st;
-                        Decelerate(id, ref u, dt);
+                        Decelerate(id, ref u, dt, now);
                         var target = Acquire(id, u.x, u.z, 0, now);
                         if (target >= 0)
                             FaceTarget(id, ref u, target, dt);
@@ -731,7 +762,7 @@ namespace Sim.Core
                 TrackedUnit t;
                 if (tid < 0 || !IsAlive(tid) || IsInside(tid) || !tracker.TryGet(tid, out t))
                 {
-                    Decelerate(id, ref u, dt);
+                    Decelerate(id, ref u, dt, now);
                     FinishOrder(id);
                     return;
                 }
@@ -739,10 +770,13 @@ namespace Sim.Core
                 var dz = t.z - u.z;
                 var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0) * ChaseHoldFraction);
                 if (dx * dx + dz * dz > holdAt * holdAt)
-                    Steer(id, ref u, t.x, t.z, dt, now, stoppingRadius: holdAt);
+                {
+                    float shootingRange = indirectRange[id] > 0f ? indirectRange[id] : MaxRangeOf(id);
+                    Steer(id, ref u, t.x, t.z, dt, now, stoppingRadius: holdAt, sprintRange: shootingRange);
+                }
                 else
                 {
-                    Decelerate(id, ref u, dt);
+                    Decelerate(id, ref u, dt, now);
                     FaceTarget(id, ref u, tid, dt);
                 }
                 if (indirectRange[id] <= 0f)
@@ -760,7 +794,7 @@ namespace Sim.Core
                     Steer(id, ref u, st.attackX, st.attackZ, dt, now, stoppingRadius: holdAt);
                     return;
                 }
-                Decelerate(id, ref u, dt);
+                Decelerate(id, ref u, dt, now);
                 FacePoint(id, ref u, st.attackX, st.attackZ, dt);
                 if (indirectRange[id] <= 0f)
                     FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
@@ -842,7 +876,7 @@ namespace Sim.Core
             {
                 if (locomotion[id] != LocomotionClass.Leg)
                 {
-                    Decelerate(id, ref u, dt);
+                    Decelerate(id, ref u, dt, now);
                     return;
                 }
                 var st = orders[id];
@@ -851,14 +885,14 @@ namespace Sim.Core
                 // only exact arrival backs it up.
                 if (terrain.HeightAt((int)u.x, (int)u.z) <= terrain.HeightAt((int)st.destX, (int)st.destZ))
                 {
-                    Decelerate(id, ref u, dt);
+                    Decelerate(id, ref u, dt, now);
                     return;
                 }
                 var dx = st.destX - u.x;
                 var dz = st.destZ - u.z;
                 if (dx * dx + dz * dz <= 0.09f)
                 {
-                    Decelerate(id, ref u, dt);
+                    Decelerate(id, ref u, dt, now);
                     return;
                 }
                 Steer(id, ref u, st.destX, st.destZ, dt, now, stoppingRadius: 0.3f);
@@ -879,30 +913,41 @@ namespace Sim.Core
                     groundY[id] = height;
             }
 
-            // Sprint: under fire (damaged within 5s) while closing on a
-            // displacement order. Double speed, cannot fire, 5s, 60s cooldown.
-            void MaybeSprint(int id, float now)
+            void TryAutocastSprint(int id, float now, double remainingDistanceCm)
             {
-                if (locomotion[id] != LocomotionClass.Leg)
-                    return;
-                if (now < sprintUntil[id])
-                    return; // already sprinting
-                if (now < sprintReadyAt[id])
-                    return;
-                if (now - lastDamageAt[id] > SprintMemoryS)
-                    return;
-                var order = orders[id].order;
-                if (order != UnitOrder.Move && order != UnitOrder.PriorityMove
-                    && order != UnitOrder.AttackMove && order != UnitOrder.Chase)
-                    return;
-                sprintUntil[id] = now + SprintDurS;
-                sprintReadyAt[id] = now + SprintCooldownS;
+                if (SprintAutocast.ShouldActivate(!sprintAutocastOff[id],
+                    CanSprint(id) && IsGameplayInfantry(id) && now >= sprintReadyAt[id], remainingDistanceCm))
+                    TryStartSprint(id, now);
             }
 
-            bool Sprinting(int id, float now)
+            bool CanSprint(int id) => !isAir[id] && locomotion[id] == LocomotionClass.Leg;
+
+            internal bool TryStartSprint(int id, float now)
             {
-                return locomotion[id] == LocomotionClass.Leg && now < sprintUntil[id];
+                if (!CanSprint(id) || now < sprintReadyAt[id]) return false;
+                sprintUntil[id] = now + SprintDurS;
+                sprintReadyAt[id] = now + SprintCooldownS;
+                return true;
             }
+
+            internal bool SetSprintAutocast(int id, bool enabled)
+            {
+                if (!CanSprint(id)) return false;
+                sprintAutocastOff[id] = !enabled;
+                return true;
+            }
+
+            internal bool TryGetSprint(int id, float now, out AbilityState state)
+            {
+                state = default;
+                if (!IsAlive(id) || IsRiding(id) || !CanSprint(id)) return false;
+                float cooldown = Math.Max(0f, sprintReadyAt[id] - now);
+                state = new AbilityState(!sprintAutocastOff[id], Math.Max(0f, sprintUntil[id] - now),
+                    cooldown, cooldown / SprintCooldownS);
+                return true;
+            }
+
+            internal bool Sprinting(int id, float now) => now < sprintUntil[id];
 
             float TerrainSpeedFactor(int id, float x, float z)
             {
@@ -912,9 +957,10 @@ namespace Sim.Core
                 return terrainSpeeds != null ? terrainSpeeds.Multiplier(profile, locomotion[id]) : 1f;
             }
 
-            float EffSpeed(int id, float now, float terrainFactor)
+            float EffSpeed(int id, float now, float terrainFactor, bool reverse)
             {
-                var speed = topSpeed[id] * DmgSpeedMult(id);
+                float damageFactor = DmgSpeedMult(id);
+                var speed = topSpeed[id] * damageFactor;
                 var order = orders[id].order;
                 if ((order == UnitOrder.PriorityMove || order == UnitOrder.Chase) && !Sprinting(id, now))
                 {
@@ -927,22 +973,17 @@ namespace Sim.Core
                     }
                     speed = Math.Max(0f, speed - reduction);
                 }
+                if (reverse)
+                    speed = Math.Min(speed, reverseSpeed[id] * damageFactor);
                 if (locomotion[id] == LocomotionClass.Leg)
                 {
                     if (Sprinting(id, now))
-                        speed *= 2f;
-                    // No acceleration model: half pace for 1s after standing.
+                        speed *= SprintMultiplier;
+                    // Half pace for 1s after standing.
                     if (now - stoodAt[id] < StoodSlowS)
                         speed *= 0.5f;
                 }
                 return speed * terrainFactor;
-            }
-
-            internal float HpFrac(int id)
-            {
-                if (maxHp[id] <= 0)
-                    return 1f;
-                return (float)hp[id] / maxHp[id];
             }
 
             // Damaged: below 50% speed x0.75 and sigma x1.25; below 25%
@@ -951,10 +992,9 @@ namespace Sim.Core
             {
                 if (lucky[id])
                     return 1f;
-                var f = HpFrac(id);
-                if (f < DmgCritFrac)
+                if (BelowCritical(id))
                     return 0.5f;
-                if (f < DmgMidFrac)
+                if (2L * hp[id] < maxHp[id])
                     return 0.75f;
                 return 1f;
             }
@@ -962,7 +1002,7 @@ namespace Sim.Core
             int DmgSigmaPercent(int id)
             {
                 if (lucky[id]) return 100;
-                if (4L * hp[id] < maxHp[id]) return 150;
+                if (BelowCritical(id)) return 150;
                 return 2L * hp[id] < maxHp[id] ? 125 : 100;
             }
 
@@ -1070,7 +1110,7 @@ namespace Sim.Core
 
             bool SlotLive(int id, int slot)
             {
-                if (slot == 0 && brokenSlot1[id])
+                if (WeaponBroken(id, slot))
                     return false;
                 var i = id * MaxSlots + slot;
                 return directMounts[i].RangeMm > 0 && dmg[i] > 0 && directMounts[i].PeriodUs > 0;

@@ -45,6 +45,8 @@ namespace OCP
         [Min(1f)] public float alongToCrossRatio = 2f;
         public bool highArc;
         [Min(0f)] public float sustainedSecondsPerShot;
+        [Min(0f)] public float burstSecondsPerShot;
+        [Min(0)] public int burstRoundLimit;
         [Min(0f)] public float reloadPerTubeS;
 
         [Header("Flight (see Ballistics.cs; damage lives in ExplosionEquations.cs)")]

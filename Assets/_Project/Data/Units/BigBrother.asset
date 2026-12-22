@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: 
   specializedClass: 
+  strategicSymbol: heavy-infantry
   health: 30000
   directArmor: 8000
   blastArmor: 5000

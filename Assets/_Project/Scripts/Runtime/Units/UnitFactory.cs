@@ -22,6 +22,8 @@ namespace OCP
         static readonly Dictionary<UnitDef, Mesh> runningGear = new();
         static Material playerPanel;
         static Material opponentPanel;
+        static TeamColor lastFriendly;
+        static TeamColor lastEnemy;
 
         public static GameObject Spawn(UnitDef def, Vector3 position, string name, bool friendly = true) =>
             Spawn(def, position, name, friendly, out _);
@@ -237,10 +239,21 @@ namespace OCP
             if (playerPanel == null)
             {
                 var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                playerPanel = new Material(shader) { color = new Color(0.06f, 0.20f, 0.55f) };
-                opponentPanel = new Material(shader) { color = new Color(0.55f, 0.08f, 0.06f) };
+                playerPanel = new Material(shader) { color = TeamColorPalette.Get(lastFriendly = GameSettings.friendlyTeamColor) };
+                opponentPanel = new Material(shader) { color = TeamColorPalette.Get(lastEnemy = GameSettings.enemyTeamColor) };
             }
+            UpdateTeamPanelColors();
             return friendly ? playerPanel : opponentPanel;
+        }
+
+        internal static void UpdateTeamPanelColors()
+        {
+            if (playerPanel == null)
+                return;
+            if (lastFriendly != GameSettings.friendlyTeamColor)
+                playerPanel.color = TeamColorPalette.Get(lastFriendly = GameSettings.friendlyTeamColor);
+            if (lastEnemy != GameSettings.enemyTeamColor)
+                opponentPanel.color = TeamColorPalette.Get(lastEnemy = GameSettings.enemyTeamColor);
         }
 
         static GameObject CreateRoot(UnitDef def, Vector3 position, string name, Vector3 size)

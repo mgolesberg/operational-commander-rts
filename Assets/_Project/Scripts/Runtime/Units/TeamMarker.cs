@@ -17,8 +17,8 @@ namespace OCP
             {
                 friendlyMesh = BuildMesh(false);
                 opposingMesh = BuildMesh(true);
-                friendlyMaterial = BuildMaterial(new Color(0.19f, 0.82f, 1f));
-                opposingMaterial = BuildMaterial(new Color(1f, 0.45f, 0.18f));
+                friendlyMaterial = BuildMaterial(TeamColorPalette.Get(lastFriendly = GameSettings.friendlyTeamColor));
+                opposingMaterial = BuildMaterial(TeamColorPalette.Get(lastEnemy = GameSettings.enemyTeamColor));
             }
             var marker = new GameObject("Team marker");
             marker.transform.SetParent(unit, false);
@@ -30,6 +30,18 @@ namespace OCP
             renderer.sharedMaterial = friendly ? friendlyMaterial : opposingMaterial;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
+        }
+
+        static TeamColor lastFriendly, lastEnemy;
+
+        internal static void UpdateColors()
+        {
+            if (friendlyMaterial == null)
+                return;
+            if (lastFriendly != GameSettings.friendlyTeamColor)
+                SetColor(friendlyMaterial, TeamColorPalette.Get(lastFriendly = GameSettings.friendlyTeamColor));
+            if (lastEnemy != GameSettings.enemyTeamColor)
+                SetColor(opposingMaterial, TeamColorPalette.Get(lastEnemy = GameSettings.enemyTeamColor));
         }
 
         static Mesh BuildMesh(bool split)
@@ -68,8 +80,11 @@ namespace OCP
             var shader = Shader.Find("Universal Render Pipeline/Unlit")
                 ?? Shader.Find("Unlit/Color");
             var material = new Material(shader);
-            material.SetColor(material.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", color);
+            SetColor(material, color);
             return material;
         }
+
+        static void SetColor(Material material, Color color) =>
+            material.SetColor(material.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", color);
     }
 }

@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: 
   specializedClass: 
+  strategicSymbol: quad-plus-attack-aircraft
   health: 3000
   directArmor: 1000
   blastArmor: 1000

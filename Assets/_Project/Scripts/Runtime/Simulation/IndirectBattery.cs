@@ -62,6 +62,8 @@ namespace OCP
                 AspectQ30 = Q30(weapon.alongToCrossRatio),
                 RapidMs = Millimeters(weapon.secondsPerShot),
                 SustainedMs = Millimeters(weapon.sustainedSecondsPerShot),
+                BurstMs = Millimeters(weapon.burstSecondsPerShot),
+                BurstRoundLimit = weapon.burstRoundLimit,
                 ReloadMs = Millimeters(weapon.reloadPerTubeS),
                 BurstHeightMm = Millimeters(weapon.burstHeightM),
                 LethalUm = Micrometers(weapon.lethalRadiusM),

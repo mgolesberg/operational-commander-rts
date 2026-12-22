@@ -42,6 +42,12 @@ namespace OCP.Editor
             ValidateScene("Assets/_Project/Scenes/Test_Crucible.unity");
         }
 
+        [MenuItem("OCP/Validate Crucible Assault Scene")]
+        public static void ValidateCrucibleAssaultScene()
+        {
+            ValidateScene("Assets/_Project/Scenes/Test_CrucibleAssault.unity");
+        }
+
         [MenuItem("OCP/Validate Gettysburg Scene")]
         public static void ValidateGettysburgScene()
         {

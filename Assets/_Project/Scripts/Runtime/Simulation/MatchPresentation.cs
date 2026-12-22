@@ -18,6 +18,17 @@ namespace OCP
         readonly Dictionary<int, Color> tracerTints = new Dictionary<int, Color>();
         readonly float[] prevX, prevZ, prevBaseY, prevYaw;
         readonly bool[] hasPrev;
+        readonly StrategicSymbolBatch symbols;
+        readonly SymbolView[] symbolViews;
+
+        struct SymbolView
+        {
+            internal StrategicSymbolBatch.Symbol symbol;
+            internal Renderer[] model;
+            internal float bodySize, centerHeight;
+            internal bool hidden, iconMode;
+            internal Rect hitRect;
+        }
 
         GameObject[] tracerObjects;
         Material[] tracerMaterials;
@@ -50,6 +61,10 @@ namespace OCP
             prevBaseY = new float[capacity];
             prevYaw = new float[capacity];
             hasPrev = new bool[capacity];
+            symbols = new StrategicSymbolBatch(capacity);
+            symbolViews = new SymbolView[capacity];
+            Camera.onPreCull += PrepareSymbols;
+            Camera.onPostRender += symbols.Draw;
             BuildTracers();
         }
 
@@ -63,6 +78,13 @@ namespace OCP
             var unit = go.GetComponent<Unit>();
             unit.BindSimulation(world, id);
             TeamMarker.Attach(go.transform, def, side == scene.playerSide);
+            symbolViews[id] = new SymbolView
+            {
+                symbol = symbols.Find(def, side == scene.playerSide),
+                model = go.GetComponentsInChildren<Renderer>(true),
+                bodySize = Mathf.Max(def.lengthM, def.widthM, def.heightM),
+                centerHeight = def.heightM * 0.5f
+            };
             views[id] = go;
             units[id] = unit;
             locomotionViews[id] = go.GetComponentInChildren<UnitLocomotionView>();
@@ -88,12 +110,17 @@ namespace OCP
 
         internal void Render(float blend)
         {
+            TeamMarker.UpdateColors();
+            UnitFactory.UpdateTeamPanelColors();
             SyncViews(blend);
             TickTracers();
         }
 
         public void Dispose()
         {
+            Camera.onPreCull -= PrepareSymbols;
+            Camera.onPostRender -= symbols.Draw;
+            symbols.Dispose();
             Battery?.Dispose();
             foreach (var view in views)
                 if (view != null) Object.Destroy(view);
@@ -176,6 +203,7 @@ namespace OCP
                     browningGuns[id] = null;
                     locomotionViews[id] = null;
                     units[id] = null;
+                    symbolViews[id] = default;
                     hasPrev[id] = false;
                     if (cellMarkers[id] != null)
                     {
@@ -184,10 +212,11 @@ namespace OCP
                     }
                     continue;
                 }
-                var inside = snapshot.IsInside;
-                if (inside)
+                var visible = !snapshot.IsInside && !symbolViews[id].hidden;
+                if (!visible)
                     units[id].selected = false;
-                view.SetActive(!inside);
+                if (view.activeSelf != visible)
+                    view.SetActive(visible);
                 float ix = snapshot.X * 0.01f;
                 float iz = snapshot.Y * 0.01f;
                 float iy = snapshot.Z * 0.01f;
@@ -222,6 +251,65 @@ namespace OCP
                     SyncPrototypeMount(id, iyaw);
                 if (locomotionViews[id] != null)
                     locomotionViews[id].SetKneeling(kneeling);
+            }
+        }
+
+        internal void SetUnitVisible(int id, bool visible)
+        {
+            if ((uint)id < (uint)units.Length && units[id] != null)
+            {
+                symbolViews[id].hidden = !visible;
+                if (!visible)
+                {
+                    units[id].selected = false;
+                    views[id].SetActive(false);
+                    symbolViews[id].hitRect = default;
+                }
+            }
+        }
+
+        void PrepareSymbols(Camera camera)
+        {
+            if (camera != Camera.main)
+                return;
+
+            var friendly = TeamColorPalette.Get(GameSettings.friendlyTeamColor);
+            var enemy = TeamColorPalette.Get(GameSettings.enemyTeamColor);
+            if (QualitySettings.activeColorSpace == ColorSpace.Linear)
+            {
+                friendly = ((Color)friendly).linear;
+                enemy = ((Color)enemy).linear;
+            }
+
+            symbols.Begin(camera);
+            float exit = Mathf.Max(scene.symbolShowBelowPixels, scene.symbolModelReturnPixels);
+            for (int i = 0; i < spawnedIds.Count; i++)
+            {
+                int id = spawnedIds[i];
+                ref var entry = ref symbolViews[id];
+                entry.hitRect = default;
+                var view = views[id];
+                if (view == null || !view.activeSelf || entry.symbol.aspectHeight <= 0f)
+                    continue;
+
+                var anchor = view.transform.position;
+                anchor.y += entry.centerHeight;
+                var screen = camera.WorldToScreenPoint(anchor);
+                float pixels = entry.bodySize * symbols.ReferencePixelsPerMeter;
+                if (!camera.orthographic)
+                    pixels /= Mathf.Max(screen.z, camera.nearClipPlane);
+                bool useIcon = screen.z > camera.nearClipPlane &&
+                    pixels < (entry.iconMode ? exit : scene.symbolShowBelowPixels);
+                if (entry.iconMode != useIcon)
+                {
+                    entry.iconMode = useIcon;
+                    foreach (var renderer in entry.model)
+                        if (renderer != null)
+                            renderer.forceRenderingOff = useIcon;
+                }
+                if (useIcon && screen.z <= camera.farClipPlane)
+                    symbols.Add(screen, entry.symbol, scene.symbolWidthPixels,
+                        units[id].side == scene.playerSide ? friendly : enemy, out entry.hitRect);
             }
         }
 
@@ -380,7 +468,9 @@ namespace OCP
                 if (tracerMaterials[slot] != null)
                 {
                     tracerTints.TryGetValue(shot.weaponId, out var tint);
-                    tracerMaterials[slot].color = DirectFireTracer.CurrentTracerColor(shot.domain, tint);
+                    var shooter = units[shot.shooterId];
+                    bool friendly = shooter == null || shooter.side == scene.playerSide;
+                    tracerMaterials[slot].color = DirectFireTracer.CurrentTracerColor(shot.domain, tint, friendly);
                 }
                 var rod = tracerObjects[slot];
                 var from = new Vector3(shot.ox, shot.oy, shot.oz);
@@ -424,8 +514,7 @@ namespace OCP
             tracerMaterials = new Material[capacity];
             tracerAge = new float[capacity];
             tracerBaseWidth = new float[capacity];
-            var shader = Shader.Find("Standard")
-                ?? Shader.Find("Universal Render Pipeline/Lit");
+            var shader = DirectFireTracer.TracerShader();
             for (var i = 0; i < capacity; i++)
             {
                 var rod = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -487,10 +576,21 @@ namespace OCP
         {
             if (cam == null || scene.Terrain == null)
                 return null;
+            if (cam == symbols.Camera && cam.pixelRect.Contains(screen))
+            {
+                // The last drawn icon is on top when symbols overlap.
+                for (int i = spawnedIds.Count - 1; i >= 0; i--)
+                {
+                    int index = spawnedIds[i];
+                    if (symbolViews[index].hitRect.Contains(screen) && views[index] != null && views[index].activeSelf)
+                        return units[index];
+                }
+            }
             var ray = cam.ScreenPointToRay(screen);
             return scene.Terrain.Rays.TryPickUnit(ray.origin.x, ray.origin.y, ray.origin.z,
                 ray.direction.x, ray.direction.y, ray.direction.z, cam.farClipPlane,
-                scene.Terrain.Width, scene.Terrain.Height, out uint id) && id < (uint)units.Length
+                scene.Terrain.Width, scene.Terrain.Height, out uint id) && id < (uint)units.Length &&
+                views[id] != null && views[id].activeSelf && !symbolViews[id].iconMode
                 ? units[id] : null;
         }
     }

@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: Standard artillery, M795.
   maximumRangeM: 22000
   damagePerHit: 201000
-  secondsPerShot: 15
+  secondsPerShot: 30
   avoidInfantry: 0
   effectiveRangeM: 22000
   mountSpot: 
@@ -34,7 +34,9 @@ MonoBehaviour:
   dispersionExponent: 1.5
   alongToCrossRatio: 2
   highArc: 0
-  sustainedSecondsPerShot: 60
+  sustainedSecondsPerShot: 30
+  burstSecondsPerShot: 10
+  burstRoundLimit: 3
   reloadPerTubeS: 0
   flight: 0
   launchSpeedMS: 650

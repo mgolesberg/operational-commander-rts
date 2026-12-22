@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: Light artillery, M1.
   maximumRangeM: 14000
   damagePerHit: 35000
-  secondsPerShot: 7.5
+  secondsPerShot: 20
   avoidInfantry: 0
   effectiveRangeM: 14000
   mountSpot: 
@@ -35,6 +35,8 @@ MonoBehaviour:
   alongToCrossRatio: 2
   highArc: 0
   sustainedSecondsPerShot: 20
+  burstSecondsPerShot: 6
+  burstRoundLimit: 5
   reloadPerTubeS: 0
   flight: 0
   launchSpeedMS: 600

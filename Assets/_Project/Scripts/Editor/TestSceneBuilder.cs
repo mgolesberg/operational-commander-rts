@@ -38,7 +38,7 @@ namespace OCP.Editor
 
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
             ground.name = "Ground";
-            ground.transform.localScale = new Vector3(10f, 1f, 54f); // 100m x 540m
+            ground.transform.localScale = new Vector3(12f, 1f, 54f); // 120m x 540m
             ground.transform.position = new Vector3(30f, 0f, 250f);
             ApplyDirtToGroundPlane(ground);
 
@@ -56,14 +56,17 @@ namespace OCP.Editor
             var target100 = UnitFactory.Spawn(infantryDef, new Vector3(20f, 0f, 100f), "Target100");
             var target500 = UnitFactory.Spawn(infantryDef, new Vector3(40f, 0f, 500f), "Target500");
             var target50 = UnitFactory.Spawn(infantryDef, new Vector3(60f, 0f, 50f), "Target50");
+            var wounded = UnitFactory.Spawn(infantryDef, new Vector3(80f, 0f, 0f), "Wounded Grunt");
+            var fresh = UnitFactory.Spawn(infantryDef, new Vector3(80f, 0f, 100f), "Fresh Grunt");
 
             var driverObject = new GameObject("FiringRange");
             var driver = driverObject.AddComponent<FiringRangeDriver>();
             driver.weapon = weapon;
             driver.shooters = new Transform[]
-                { shooter300.transform, shooter100.transform, shooter500.transform, shooter50.transform };
+                { shooter300.transform, shooter100.transform, shooter500.transform, shooter50.transform, wounded.transform };
             driver.targets = new Transform[]
-                { target300.transform, target100.transform, target500.transform, target50.transform };
+                { target300.transform, target100.transform, target500.transform, target50.transform, fresh.transform };
+            driver.woundedExchangeLane = 4;
             driver.seed = 1234;
 
             var commandObject = new GameObject("CommandWindow");
@@ -278,6 +281,14 @@ namespace OCP.Editor
                 renderVegetation: false);
         }
 
+        [MenuItem("OCP/Build Crucible Assault Scene")]
+        public static void BuildCrucibleAssaultScene()
+        {
+            BuildLargeMapScene("Assets/_Project/Scenes/Test_CrucibleAssault.unity",
+                ScenarioBootstrap.DemoScenario.CrucibleAssault, LargeMapPresets.CrucibleSize, 20,
+                renderVegetation: false);
+        }
+
         [MenuItem("OCP/Build Gettysburg Scene")]
         public static void BuildGettysburgScene()
         {
@@ -298,9 +309,14 @@ namespace OCP.Editor
 
             var asset = ScenarioBootstrap.LargeMapAsset(scenario);
             var document = AuthoredMap.Parse(asset.text);
-            var world = scenario == ScenarioBootstrap.DemoScenario.Witness
-                ? WitnessPracticePlan.BuildWorld(document, 1234, 1, out var paint)
-                : LargeMapPresets.BuildAuthored(document, 1234, 1, out paint);
+            Sim.Core.Simulation world;
+            MapData paint;
+            if (scenario == ScenarioBootstrap.DemoScenario.Witness)
+                world = WitnessPracticePlan.BuildWorld(document, 1234, 1, out paint);
+            else if (scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault)
+                world = CrucibleAssaultPlan.BuildWorld(document, 1234, 1, out paint);
+            else
+                world = LargeMapPresets.BuildAuthored(document, 1234, 1, out paint);
             var map = new TerrainSnapshots(world, size, size, paint);
             var driver = new GameObject("ScenarioBootstrap").AddComponent<ScenarioBootstrap>();
             driver.scenario = scenario;
@@ -328,7 +344,8 @@ namespace OCP.Editor
                 driver.battlestarDef = RequireFixtureAsset<UnitDef>("Units/BattlestarTank");
                 driver.sovereignDef = RequireFixtureAsset<UnitDef>("Models/Sovereign");
             }
-            if (scenario == ScenarioBootstrap.DemoScenario.Witness)
+            if (scenario == ScenarioBootstrap.DemoScenario.Witness ||
+                scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault)
             {
                 driver.witnessDef = RequireFixtureAsset<UnitDef>("Units/Witness");
                 driver.retributionDef = RequireFixtureAsset<UnitDef>("Units/Retribution");
@@ -433,12 +450,21 @@ namespace OCP.Editor
             BuildOrderScene();
         }
 
+        [MenuItem("OCP/Build Infantry Sprint Scene")]
+        public static void BuildInfantrySprintScene() =>
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.InfantrySprint, "Assets/_Project/Scenes/Test_InfantrySprint.unity");
+
+        [MenuItem("OCP/Build Wound Status Scene")]
+        public static void BuildWoundStatusScene() =>
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.WoundStatus, "Assets/_Project/Scenes/Test_WoundStatus.unity");
+
         static void AddSimTerrainChunk(ScenarioBootstrap driver, TerrainSnapshots terrain, Material[] materials,
             int x, int z, int quads, int stride, bool renderVegetation = true)
         {
             var chunk = new GameObject("Chunk_" + x + "_" + z);
             var mesh = MapView.BuildChunkDecimated(terrain, x, z, quads, stride, renderVegetation,
-                detailTrenches: driver.scenario == ScenarioBootstrap.DemoScenario.Witness);
+                detailTrenches: driver.scenario == ScenarioBootstrap.DemoScenario.Witness ||
+                driver.scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault);
             if (!renderVegetation && (mesh.GetIndexCount(MapView.TreeBark) != 0 ||
                 mesh.GetIndexCount(MapView.TreeCanopy) != 0))
                 throw new InvalidDataException("Tree geometry was emitted for a scene with vegetation rendering disabled.");
@@ -656,6 +682,10 @@ namespace OCP.Editor
             finally { Object.DestroyImmediate(root); }
         }
 
+        [MenuItem("OCP/Build Strategic Symbols Scene")]
+        public static void BuildStrategicSymbolsScene() =>
+            BuildOrderScene(ScenarioBootstrap.DemoScenario.StrategicSymbols, "Assets/_Project/Scenes/Test_StrategicSymbols.unity");
+
         static void BuildOrderScene(ScenarioBootstrap.DemoScenario scenario = ScenarioBootstrap.DemoScenario.OrderQueue,
             string scenePath = "Assets/_Project/Scenes/Test_OrderQueue.unity", int size = 400)
         {
@@ -696,6 +726,10 @@ namespace OCP.Editor
             if (mech) driver.bigBrotherDef = RequireFixtureAsset<UnitDef>("Units/BigBrother");
             bool duel = scenario == ScenarioBootstrap.DemoScenario.TankDuel;
             if (duel) driver.battlestarDef = RequireFixtureAsset<UnitDef>("Units/BattlestarTank");
+            bool symbols = scenario == ScenarioBootstrap.DemoScenario.StrategicSymbols;
+            bool sprint = scenario == ScenarioBootstrap.DemoScenario.InfantrySprint;
+            bool wounds = scenario == ScenarioBootstrap.DemoScenario.WoundStatus;
+            if (symbols) driver.santiagoDef = RequireFixtureAsset<UnitDef>("Units/Santiago");
             if (range)
             {
                 driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
@@ -723,11 +757,11 @@ namespace OCP.Editor
             cameraObject.tag = "MainCamera";
             cameraObject.AddComponent<Camera>();
             var rts = cameraObject.AddComponent<RtsCamera>();
-            rts.focus = duel || mech ? new Vector3(200, 0, 200) : midpoint;
+            rts.focus = duel || mech || symbols || sprint || wounds ? new Vector3(200, 0, 200) : midpoint;
             rts.pitch = duel ? 48f : fixture ? 72f : 50f;
-            rts.distance = mech ? 24f : duel ? 95f : range ? 180f : 250f;
+            rts.distance = mech || wounds ? 24f : sprint ? 65f : duel || symbols ? 95f : range ? 180f : 250f;
             rts.minDistance = 5f;
-            rts.maxDistance = 1000f;
+            rts.maxDistance = symbols ? 1500f : 1000f;
             rts.minX = -20f;
             rts.maxX = size + 20f;
             rts.minZ = -20f;
@@ -877,16 +911,16 @@ namespace OCP.Editor
             return def;
         }
 
-        static bool TryDelivery(string name, out (float range, float cep, float rapid, float sustain, float reload) profile)
+        static bool TryDelivery(string name, out (float range, float cep, string card, float reload) profile)
         {
-            if (name.StartsWith("Mortar60mm")) profile = (3490f, 30f, 30f, 20f, 0f);
-            else if (name.StartsWith("Mortar81mm")) profile = (5600f, 60f, 30f, 15f, 0f);
-            else if (name.StartsWith("Mortar120mm")) profile = (7240f, 76f, 16f, 4f, 0f);
-            else if (name.StartsWith("Shell105mm")) profile = (14000f, 37f, 8f, 3f, 0f);
-            else if (name.StartsWith("Shell155mm")) profile = (22000f, 267f, 4f, 1f, 0f);
-            else if (name.StartsWith("Rocket122mm")) profile = (40000f, 300f, 0f, 0f, 15f);
-            else if (name.StartsWith("Rocket227mm")) profile = (70000f, 240f, 0f, 0f, 50f);
-            else if (name.StartsWith("Rocket300mm")) profile = (70000f, 210f, 0f, 0f, 100f);
+            if (name.StartsWith("Mortar60mm")) profile = (3490f, 30f, "60 mm Light Mortar Ground Burst.md", 0f);
+            else if (name.StartsWith("Mortar81mm")) profile = (5600f, 60f, "81 mm Medium Mortar Ground Burst.md", 0f);
+            else if (name.StartsWith("Mortar120mm")) profile = (7240f, 76f, "120 mm Heavy Mortar Ground Burst.md", 0f);
+            else if (name.StartsWith("Shell105mm")) profile = (14000f, 37f, "105 mm Light Howitzer Ground Burst.md", 0f);
+            else if (name.StartsWith("Shell155mm")) profile = (22000f, 267f, "155 mm Heavy Howitzer Ground Burst.md", 0f);
+            else if (name.StartsWith("Rocket122mm")) profile = (40000f, 300f, null, 15f);
+            else if (name.StartsWith("Rocket227mm")) profile = (70000f, 240f, null, 50f);
+            else if (name.StartsWith("Rocket300mm")) profile = (70000f, 210f, null, 100f);
             else
             {
                 profile = default;
@@ -896,25 +930,54 @@ namespace OCP.Editor
         }
 
         static void ApplyDelivery(PropelledWeaponDef weapon,
-            (float range, float cep, float rapid, float sustain, float reload) profile)
+            (float range, float cep, string card, float reload) profile)
         {
             weapon.maximumRangeM = profile.range;
             weapon.effectiveRangeM = profile.range;
             weapon.maximumCepM = profile.cep;
-            weapon.secondsPerShot = profile.reload > 0f ? profile.reload : 60f / profile.rapid;
-            weapon.sustainedSecondsPerShot = profile.sustain > 0f ? 60f / profile.sustain : 0f;
             weapon.reloadPerTubeS = profile.reload;
             weapon.highArc = weapon.name.StartsWith("Mortar");
+            if (profile.card == null)
+            {
+                weapon.secondsPerShot = profile.reload;
+                weapon.sustainedSecondsPerShot = 0f;
+                weapon.burstSecondsPerShot = 0f;
+                weapon.burstRoundLimit = 0;
+                return;
+            }
+
+            var path = Path.Combine(Application.dataPath, "../../docs-rts/Weapons/Propelled/Ground Burst", profile.card);
+            var lines = File.ReadAllLines(path);
+            int maximum = ReadTubeRate(lines, path, "max_rounds_per_minute::");
+            int sustained = ReadTubeRate(lines, path, "sustained_rounds_per_minute::");
+            if (maximum < sustained)
+                throw new InvalidDataException($"{path}: maximum RPM is less than sustained RPM.");
+            weapon.secondsPerShot = weapon.sustainedSecondsPerShot = 60f / sustained;
+            weapon.burstRoundLimit = maximum / 2;
+            weapon.burstSecondsPerShot = weapon.burstRoundLimit > 0 ? 60f / maximum : 0f;
         }
 
-        static void SyncPropelledDelivery()
+        static int ReadTubeRate(string[] lines, string path, string key)
+        {
+            int rate = 0;
+            foreach (var line in lines)
+            {
+                if (!line.StartsWith(key, System.StringComparison.Ordinal)) continue;
+                if (rate != 0 || !int.TryParse(line.Substring(key.Length).Split('#')[0], out rate) || rate <= 0)
+                    throw new InvalidDataException($"{path}: invalid or duplicate {key}");
+            }
+            if (rate == 0) throw new InvalidDataException($"{path}: missing {key}");
+            return rate;
+        }
+
+        static void SyncArtilleryDelivery()
         {
             const string folder = "Assets/_Project/Data/Weapons/Explosives";
             foreach (var guid in AssetDatabase.FindAssets("t:PropelledWeaponDef", new[] { folder }))
             {
                 var path = AssetDatabase.GUIDToAssetPath(guid);
                 var weapon = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(path);
-                if (!TryDelivery(weapon.name, out var profile))
+                if (!TryDelivery(weapon.name, out var profile) || profile.card == null)
                     continue;
                 ApplyDelivery(weapon, profile);
                 EditorUtility.SetDirty(weapon);
@@ -1115,6 +1178,7 @@ namespace OCP.Editor
 
         static void ApplyMovement(UnitDef def, GroundMovement movement)
         {
+            def.strategicSymbol = movement.StrategicSymbol ?? def.strategicSymbol;
             def.topSpeedForwardMS = movement.Forward;
             def.accelerationForwardMS2 = movement.ForwardAcceleration;
             def.topSpeedReverseMS = movement.Reverse;
@@ -1126,6 +1190,7 @@ namespace OCP.Editor
             string flavorText, string designerNotes, float rocketM, string warheadPath)
         {
             var def = FindOrCreateUnit(assetName, assetPath);
+            def.strategicSymbol = movement.StrategicSymbol ?? def.strategicSymbol;
             def.designerNotes = designerNotes;
             def.flavorText = flavorText;
             def.air = true;
@@ -1201,6 +1266,7 @@ namespace OCP.Editor
         static void EnsureSantiago(AirMovement movement)
         {
             var def = FindOrCreateUnit("Santiago", "Assets/_Project/Data/Units/Santiago.asset");
+            def.strategicSymbol = movement.StrategicSymbol ?? def.strategicSymbol;
             def.designerNotes = "High speed stealth hovercraft gunship. 2x Asteroid Belt door guns; bomb load later.";
             def.flavorText = "Bonnie plans a party. *Cocks chaingun*";
             def.air = true;
@@ -1280,6 +1346,7 @@ namespace OCP.Editor
         static void EnsureShark(AirMovement movement)
         {
             var def = FindOrCreateUnit("Shark", "Assets/_Project/Data/Units/Shark.asset");
+            def.strategicSymbol = movement.StrategicSymbol ?? def.strategicSymbol;
             def.designerNotes = "Tiger Shark carries an armor piercing warhead. Very fragile (defense is being small/fast), loud and easy to spot.";
             def.flavorText = "You don't like how common these are? I have bad news about your world.";
             def.air = true;
@@ -1382,6 +1449,7 @@ namespace OCP.Editor
                 1.4f, "Assets/_Project/Data/Weapons/Explosives/Warhead50kg.asset");
             EnsureSantiago(AirMovement.Read(Path.Combine(units, "Air/Shooting Santiago.md")));
             EnsureShark(AirMovement.Read(Path.Combine(units, "Basic/Shark, Tiger Shark, s-UAS and OWA.md")));
+            SyncArtilleryDelivery();
             AssetDatabase.SaveAssets();
             Debug.Log("OCP: unit defs synced from notes.");
         }
@@ -1681,7 +1749,7 @@ namespace OCP.Editor
                 {
                     id = "sprint",
                     displayName = "Sprint",
-                    description = "Once per 60s: when under fire while closing, doubles speed and cannot fire for 5s. Automatic."
+                    description = "Every 60s: triple top speed, acceleration and braking for 5s. Cannot fire during Sprint. Autocast on point moves farther than 20m."
                 },
                 new UnitAbility
                 {

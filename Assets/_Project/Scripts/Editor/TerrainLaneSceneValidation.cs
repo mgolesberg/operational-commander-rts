@@ -146,18 +146,23 @@ namespace OCP.Editor
                 {
                     var range = UnityEngine.Object.FindAnyObjectByType<FiringRangeDriver>();
                     if (range == null || range.LaneCount == 0) return;
-                    if (range.LaneCount != 4) throw new InvalidOperationException("Expected four firing lanes.");
+                    bool exchange = range.woundedExchangeLane >= 0;
+                    if (range.LaneCount != (exchange ? 5 : 4))
+                        throw new InvalidOperationException("Expected four static firing lanes and the configured exchange lane.");
                     for (int i = 0; i < range.LaneCount; i++)
                     {
                         if (range.Shots(i) == 0) return;
                         var shooter = range.shooters[i].GetComponent<Unit>();
                         var target = range.targets[i].GetComponent<Unit>();
+                        bool isExchange = i == range.woundedExchangeLane;
+                        if (isExchange && range.ReturnShots == 0) return;
                         if (shooter.unitId < 0 || target.unitId < 0 || shooter.side == target.side ||
-                            target.CurrentMaxHealth <= 0 || shooter.CurrentHealth <= 0)
+                            target.CurrentMaxHealth <= 0 || shooter.CurrentMaxHealth <= 0 ||
+                            (!isExchange && shooter.CurrentHealth <= 0))
                             throw new InvalidOperationException($"Missing gameplay snapshot in lane {i}, ids {shooter.unitId}/{target.unitId}, teams {shooter.side}/{target.side}, HP {shooter.CurrentHealth}/{target.CurrentMaxHealth}.");
                     }
                     if (range.targets.All(t => t.GetComponent<Unit>().HealthFraction >= 1f)) return;
-                    Debug.Log("OCP: all four Sim firing lanes emitted shots and target health changed.");
+                    Debug.Log("OCP: all Sim firing lanes emitted shots and target health changed.");
                     Finish(true);
                     return;
                 }

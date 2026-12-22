@@ -7,11 +7,14 @@ namespace OCP.Editor
     internal readonly struct GroundMovement
     {
         public readonly float Forward, Reverse, ForwardAcceleration, ReverseAcceleration, Braking;
+        public readonly string StrategicSymbol;
 
         public static GroundMovement Read(string path) => new GroundMovement(path, File.ReadAllLines(path));
 
         internal GroundMovement(string path, string[] lines)
         {
+            StrategicSymbol = ReadStrategicSymbol(lines);
+
             double Value(string key, bool allowZero = false)
             {
                 double result = 0;
@@ -43,6 +46,18 @@ namespace OCP.Editor
                 float.IsInfinity(ForwardAcceleration) || float.IsInfinity(ReverseAcceleration) || float.IsInfinity(Braking))
                 throw new InvalidDataException($"{path}: movement exceeds UnitDef numeric range");
         }
+
+        internal static string ReadStrategicSymbol(string[] lines)
+        {
+            const string key = "strategic_symbol::";
+            foreach (var line in lines)
+            {
+                var field = line.TrimStart();
+                if (field.StartsWith(key, StringComparison.Ordinal))
+                    return field.Substring(key.Length).Split('#')[0].Trim().ToLowerInvariant();
+            }
+            return null;
+        }
     }
 
     internal readonly struct AirMovement
@@ -57,11 +72,14 @@ namespace OCP.Editor
         public readonly bool TakeoffAssist, Detonates;
         public readonly float LengthM, WidthM, HeightM;
         public readonly int Health, DirectArmor, BlastArmor;
+        public readonly string StrategicSymbol;
 
         public static AirMovement Read(string path) => new AirMovement(path, File.ReadAllLines(path));
 
         internal AirMovement(string path, string[] lines)
         {
+            StrategicSymbol = GroundMovement.ReadStrategicSymbol(lines);
+
             double Required(string key)
             {
                 double result = 0;

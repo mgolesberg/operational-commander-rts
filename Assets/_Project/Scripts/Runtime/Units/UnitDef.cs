@@ -19,6 +19,8 @@ namespace OCP
         public string unitClass;
         [Tooltip("Note key: specialized_class (e.g. assault)")]
         public string specializedClass;
+        [Tooltip("SVG filename without the extension (e.g. heavy-infantry). Blank uses the prototype defaults.")]
+        public string strategicSymbol;
 
         [Header("Body")]
         [Tooltip("Milli-HP (1000 = 1 HP)")]

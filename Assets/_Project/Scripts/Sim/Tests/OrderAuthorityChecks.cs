@@ -427,7 +427,8 @@ namespace Sim.Tests
             {
                 Require(first.Gameplay.TryGetTrackedUnit(id, out var unit), "arrived flow unit remains tracked");
                 float dx = unit.x - moves[id].X / 100f, dz = unit.z - moves[id].Y / 100f;
-                Require(first.Gameplay.GetOrder(id) == OCP.UnitOrder.Idle && dx * dx + dz * dz <= 4f,
+                var order = first.Gameplay.GetOrder(id);
+                Require((order == OCP.UnitOrder.Idle || order == OCP.UnitOrder.HoldFire) && dx * dx + dz * dz <= 4f,
                     "units with distinct flow destinations arrive within 2 m");
             }
 
@@ -495,7 +496,8 @@ namespace Sim.Tests
             }
             var end = world.GetUnit(0);
             long dx = end.X - 104500, dy = end.Y - 4500;
-            Require(world.Gameplay.GetOrder(0) == OCP.UnitOrder.Idle && dx * dx + dy * dy <= 200L * 200 &&
+            var arrival = world.Gameplay.GetOrder(0);
+            Require((arrival == OCP.UnitOrder.Idle || arrival == OCP.UnitOrder.HoldFire) && dx * dx + dy * dy <= 200L * 200 &&
                 Hash(world) == Hash(copy), "detour crosses the region portal and replays to the same final hash");
         }
 

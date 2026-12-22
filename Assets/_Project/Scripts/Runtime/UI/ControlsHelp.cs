@@ -51,7 +51,7 @@ namespace OCP
             GUILayout.Label("CAMERA");
             GUILayout.Label("Wheel: zoom toward cursor");
             GUILayout.Label("Right-drag: rotate view");
-            GUILayout.Label("Q / E or J / L: turn - R / I: tilt up - K: tilt down");
+            GUILayout.Label("J / L or E: turn - R / I: tilt up - K: tilt down");
             GUILayout.Label("Arrows: pan (WASD free for orders)");
             GUILayout.Label("Middle-drag: grab pan");
             GUILayout.Label("Screen edge: pan (Shift = fast)");
@@ -77,6 +77,7 @@ namespace OCP
             GUILayout.Label("G, click: fire at point");
             GUILayout.Label("U: unload selected transports");
             GUILayout.Label("H: cycle selected aircraft flight height");
+            GUILayout.Label("Q: Sprint. Right-click Sprint to toggle autocast.");
             GUILayout.Label("Delete: destroy selected units after clicking Yes");
             GUILayout.Label("Shift + order: queue one leg (S clears)");
             GUILayout.Label("Queue colors: green move - blue priority - red attack");

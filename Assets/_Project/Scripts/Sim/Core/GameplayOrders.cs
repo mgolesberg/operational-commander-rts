@@ -5,6 +5,16 @@ using Sim.Protocol;
 
 namespace Sim.Core
 {
+    internal sealed class AutocastRule<T>
+    {
+        private readonly Predicate<T> condition;
+
+        internal AutocastRule(Predicate<T> condition) => this.condition = condition;
+
+        internal bool ShouldActivate(bool enabled, bool ready, T context) =>
+            enabled && ready && condition(context);
+    }
+
     public sealed partial class Simulation : IGameplayOrderView
     {
         private GameplayUnits gameplayOrders;
@@ -47,6 +57,16 @@ namespace Sim.Core
         {
             if (gameplayOrders == null || Tick != 0)
                 throw new InvalidOperationException("Gameplay units must be registered before the first tick.");
+            return SpawnReinforcement(unit, initialHealth);
+        }
+
+        // Player-called mid-game spawns (the assault's at-will reinforcements).
+        // Spawning is pure per-unit initialization plus a tracker add, so it is
+        // safe on any tick; the construction-phase guard above stays strict so
+        // scenario setup keeps its fixed registration order.
+        public int SpawnReinforcement(SpawnArgs unit, int? initialHealth = null)
+        {
+            if (gameplayOrders == null) throw new InvalidOperationException("Gameplay is not initialized.");
             if ((uint)unit.side >= byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(unit));
             int id = gameplayTracker.Add(unit.x, unit.z, unit.yaw, unit.radius);
             if (id < 0) throw new InvalidOperationException("Gameplay unit capacity was reached.");
@@ -80,6 +100,9 @@ namespace Sim.Core
             gameplayRayCount = -1;
         }
 
+        public int RestoreGameplayHealth(int id, int amountMhp) =>
+            gameplayOrders?.RestoreHealth(id, amountMhp) ?? 0;
+
         bool IGameplayOrderView.IsAlive(int id) => gameplayOrders.IsAlive(id);
         bool IGameplayOrderView.IsRiding(int id) => gameplayOrders.IsRiding(id);
         bool IGameplayOrderView.IsInside(int id) => gameplayOrders.IsInside(id);
@@ -90,6 +113,15 @@ namespace Sim.Core
         float IGameplayOrderView.BaseY(int id) => gameplayOrders.BaseY(id);
         int IGameplayOrderView.HP(int id) => gameplayOrders.HP(id);
         int IGameplayOrderView.MaxHP(int id) => gameplayOrders.MaxHP(id);
+        bool IGameplayOrderView.TryGetSprint(int id, out AbilityState state) =>
+            gameplayOrders.TryGetSprint(id, Tick / (float)SimMath.TickRate, out state);
+
+        bool IGameplayOrderView.TryGetArtilleryBurst(int id, out AbilityState state)
+        {
+            state = default;
+            return indirectWeapons != null && gameplayOrders.IsAlive(id) && !gameplayOrders.IsRiding(id) &&
+                indirectWeapons.TryGetBurst(id, checked((long)Tick * (1000 / SimMath.TickRate)), out state);
+        }
         UnitOrder IGameplayOrderView.GetOrder(int id) => gameplayOrderState.Active[id].order;
         OrderState IGameplayOrderView.GetOrderState(int id) => gameplayOrderState.Active[id];
         int IGameplayOrderView.QueuedCount(int id) => gameplayOrderState.Queues[id].Count;
@@ -158,12 +190,25 @@ namespace Sim.Core
         {
             if (command.Player == byte.MaxValue ||
                 (command.Kind != CommandKind.GameplayOrder && command.Kind != CommandKind.Unload &&
-                 command.Kind != CommandKind.SetAmmoPolicy && command.Kind != CommandKind.SetAirPreference))
+                 command.Kind != CommandKind.SetAmmoPolicy && command.Kind != CommandKind.SetAirPreference &&
+                 command.Kind != CommandKind.Sprint && command.Kind != CommandKind.SetSprintAutocast &&
+                 command.Kind != CommandKind.ArtilleryBurst && command.Kind != CommandKind.SetArtilleryBurstAutocast))
                 return CommandResult.Invalid;
             int id = unchecked((int)command.Unit);
             if (!gameplayOrders.IsAlive(id)) return CommandResult.UnknownUnit;
             if (!gameplayOrders.IsOnSide(id, command.Player)) return CommandResult.WrongPlayer;
             if (gameplayOrders.IsRiding(id)) return CommandResult.Invalid;
+            if (command.Kind == CommandKind.Sprint)
+                return gameplayOrders.TryStartSprint(id, now) ? CommandResult.Accepted : CommandResult.Invalid;
+            if (command.Kind == CommandKind.SetSprintAutocast)
+                return (uint)command.X <= 1 && gameplayOrders.SetSprintAutocast(id, command.X == 1)
+                    ? CommandResult.Accepted : CommandResult.Invalid;
+            if (command.Kind == CommandKind.ArtilleryBurst)
+                return indirectWeapons?.TryStartBurst(id, checked(((long)Tick + 1L) * (1000 / SimMath.TickRate))) == true
+                    ? CommandResult.Accepted : CommandResult.Invalid;
+            if (command.Kind == CommandKind.SetArtilleryBurstAutocast)
+                return (uint)command.X <= 1 && indirectWeapons?.SetBurstAutocast(id, command.X == 1) == true
+                    ? CommandResult.Accepted : CommandResult.Invalid;
             if (command.Kind == CommandKind.SetAirPreference)
             {
                 if ((uint)command.X > (uint)PreferredHeight.AsHighAsPossible || !gameplayOrders.IsAir(id))
@@ -251,6 +296,20 @@ namespace Sim.Core
 
 namespace OCP
 {
+    public readonly struct AbilityState
+    {
+        public readonly bool Autocast;
+        public readonly float ActiveSeconds, CooldownSeconds, CooldownFraction;
+
+        internal AbilityState(bool autocast, float activeSeconds, float cooldownSeconds, float cooldownFraction)
+        {
+            Autocast = autocast;
+            ActiveSeconds = activeSeconds;
+            CooldownSeconds = cooldownSeconds;
+            CooldownFraction = cooldownFraction;
+        }
+    }
+
     public interface IGameplayOrderView
     {
         bool IsAlive(int id);
@@ -263,6 +322,8 @@ namespace OCP
         float BaseY(int id);
         int HP(int id);
         int MaxHP(int id);
+        bool TryGetSprint(int id, out AbilityState state);
+        bool TryGetArtilleryBurst(int id, out AbilityState state);
         UnitOrder GetOrder(int id);
         OrderState GetOrderState(int id);
         int QueuedCount(int id);

@@ -480,8 +480,7 @@ namespace OCP
 
         static void ScenarioAccelerationAndBraking(TerrainSpeedTable terrainSpeeds)
         {
-            var names = new[] { "Grunt sprint", "Pulsar Buggy", "Iron Curtain Tank", "Mortar carrier", "Battlestar" };
-            // The infantry probe starts its stop at the worst-case sprint speed.
+            var names = new[] { "Grunt at 5 m/s", "Pulsar Buggy", "Iron Curtain Tank", "Mortar carrier", "Battlestar" };
             var caps = new[] { 5f, 34.72222f, 16.666667f, 18.055556f, 19.444445f };
             var rates = new[] { 2.5f, 9.920635f, 1.1111112f, 2.2569444f, 2.7777777f };
             var brakes = new[] { 8.333333f, 17.36111f, 5.5555553f, 4.513889f, 6.4814816f };
@@ -496,6 +495,8 @@ namespace OCP
                     topSpeed = caps[i], forwardAcceleration = rates[i], braking = brakes[i], rotRadS = 10f
                 };
                 var id = sim.Spawn(args);
+                if (sim.View.TryGetSprint(id, out _))
+                    sim.world.Step(new[] { new Command(0, 0, CommandKind.SetSprintAutocast, (uint)id) });
                 sim.Order(id, UnitOrder.Move, 380.5f, args.z);
                 var warmup = (int)Math.Ceiling((caps[i] / rates[i] + 0.5f) / Dt);
                 sim.Step(warmup);

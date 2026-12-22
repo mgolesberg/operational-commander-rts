@@ -8,7 +8,8 @@ namespace Sim.Protocol
         // GameplayOrder uses a scenario unit ID, order type, and queue bit in Z.
         // X/Y are centimeters for point orders. X is a scenario ID for Chase and Board.
         // SetAirPreference carries a PreferredHeight index in X.
-        GameplayOrder, Unload, SetAmmoPolicy, SetAirPreference
+        GameplayOrder, Unload, SetAmmoPolicy, SetAirPreference, Sprint, SetSprintAutocast,
+        ArtilleryBurst, SetArtilleryBurstAutocast
     }
     public enum CommandResult : byte { Accepted, Invalid, UnknownUnit, WrongPlayer, Capacity }
 

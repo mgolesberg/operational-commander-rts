@@ -1,0 +1,212 @@
+{
+  "entries": [
+    {
+      "name": "armor",
+      "friendly": true,
+      "x": 5,
+      "y": 408,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "armor-with-mortars",
+      "friendly": true,
+      "x": 133,
+      "y": 401,
+      "width": 118,
+      "height": 94
+    },
+    {
+      "name": "basic-helo-bomber",
+      "friendly": true,
+      "x": 265,
+      "y": 389,
+      "width": 109,
+      "height": 118
+    },
+    {
+      "name": "forward-only-attack-aircraft",
+      "friendly": true,
+      "x": 393,
+      "y": 389,
+      "width": 109,
+      "height": 118
+    },
+    {
+      "name": "heavy-infantry",
+      "friendly": true,
+      "x": 517,
+      "y": 408,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "infantry",
+      "friendly": true,
+      "x": 645,
+      "y": 408,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "mechanized-artillery",
+      "friendly": true,
+      "x": 773,
+      "y": 408,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "mechanized-mortars",
+      "friendly": true,
+      "x": 901,
+      "y": 408,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "missile",
+      "friendly": true,
+      "x": 9,
+      "y": 261,
+      "width": 109,
+      "height": 118
+    },
+    {
+      "name": "motorized-reconnaissance",
+      "friendly": true,
+      "x": 133,
+      "y": 280,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "quad-plus-attack-aircraft",
+      "friendly": true,
+      "x": 265,
+      "y": 261,
+      "width": 109,
+      "height": 118
+    },
+    {
+      "name": "uav",
+      "friendly": true,
+      "x": 393,
+      "y": 261,
+      "width": 109,
+      "height": 118
+    },
+    {
+      "name": "uav-attack-strike",
+      "friendly": true,
+      "x": 521,
+      "y": 261,
+      "width": 109,
+      "height": 118
+    },
+    {
+      "name": "armor",
+      "friendly": false,
+      "x": 4,
+      "y": 132,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "armor-with-mortars",
+      "friendly": false,
+      "x": 132,
+      "y": 134,
+      "width": 119,
+      "height": 117
+    },
+    {
+      "name": "basic-helo-bomber",
+      "friendly": false,
+      "x": 276,
+      "y": 140,
+      "width": 88,
+      "height": 104
+    },
+    {
+      "name": "forward-only-attack-aircraft",
+      "friendly": false,
+      "x": 404,
+      "y": 140,
+      "width": 88,
+      "height": 104
+    },
+    {
+      "name": "heavy-infantry",
+      "friendly": false,
+      "x": 516,
+      "y": 132,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "infantry",
+      "friendly": false,
+      "x": 644,
+      "y": 132,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "mechanized-artillery",
+      "friendly": false,
+      "x": 772,
+      "y": 132,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "mechanized-mortars",
+      "friendly": false,
+      "x": 900,
+      "y": 132,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "missile",
+      "friendly": false,
+      "x": 20,
+      "y": 12,
+      "width": 88,
+      "height": 104
+    },
+    {
+      "name": "motorized-reconnaissance",
+      "friendly": false,
+      "x": 132,
+      "y": 4,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "quad-plus-attack-aircraft",
+      "friendly": false,
+      "x": 276,
+      "y": 12,
+      "width": 88,
+      "height": 104
+    },
+    {
+      "name": "uav",
+      "friendly": false,
+      "x": 404,
+      "y": 12,
+      "width": 88,
+      "height": 104
+    },
+    {
+      "name": "uav-attack-strike",
+      "friendly": false,
+      "x": 532,
+      "y": 12,
+      "width": 88,
+      "height": 104
+    }
+  ]
+}

@@ -12,7 +12,10 @@ if (args.Length == 0)
     GroupPacingChecks.Run(terrainCsv);
     OrderAuthorityChecks.Run(terrainCsv);
     CombatSceneChecks.Run();
+    InfantryChecks.Run();
+    ArtilleryBurstChecks.Run();
     CrucibleBattleChecks.Run();
+    CrucibleAssaultChecks.Run();
     AirChecks.Run();
     WitnessChecks.Run();
     QuadChecks.Run();
@@ -26,6 +29,8 @@ else if (args[0] == "authored-map")
     AuthoredMapChecks.Run(args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "MapFixture.txt"));
 else if (args[0] == "crucible")
     CrucibleBattleChecks.Run();
+else if (args[0] == "crucible-assault")
+    CrucibleAssaultChecks.Run();
 else if (args[0] == "air")
     AirChecks.Run();
 else if (args[0] == "witness")
@@ -38,6 +43,10 @@ else if (args[0] == "movement-cards")
     MovementCardChecks.Run();
 else if (args[0] == "combat-scenes")
     CombatSceneChecks.Run();
+else if (args[0] == "infantry")
+    InfantryChecks.Run();
+else if (args[0] == "artillery-burst")
+    ArtilleryBurstChecks.Run();
 else if (args[0] == "benchmark-barrage")
     BarrageBenchmark.Run(args.Length > 1 ? int.Parse(args[1]) : 1000, args.Length > 2 && args[2] == "gate");
 else if (args.Length == 1 && args[0] == "benchmark-rays")

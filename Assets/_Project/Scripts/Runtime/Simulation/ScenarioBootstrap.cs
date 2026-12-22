@@ -34,6 +34,7 @@ namespace OCP
             MortarRange,
             Transport,
             Crucible,
+            CrucibleAssault,
             Gettysburg,
             GroundburstTest,
             InfantryAmbush,
@@ -41,13 +42,20 @@ namespace OCP
             BigBrother,
             CrucibleSmall,
             Witness,
-            WitnessSovereigns
+            WitnessSovereigns,
+            StrategicSymbols,
+            InfantrySprint,
+            WoundStatus
         }
 
         public PropelledWeaponDef[] testBursts;
         internal Simulation World => terrainWorld;
 
         [Header("Presentation")]
+        [Min(1f)] public float symbolShowBelowPixels = 14f;
+        [Min(1f)] public float symbolModelReturnPixels = 14f;
+        [Tooltip("Base symbol width at 1080p, before the 20% display scale.")]
+        [Min(1f)] public float symbolWidthPixels = 24f;
         public float tracerLife = 0.8f;
         public float tracerWidth = 0.15f;
         public int tracerPoolSize = 64;
@@ -56,14 +64,22 @@ namespace OCP
         public float heavyTracerScale = 3f;
 
         public static bool IsCrucible(DemoScenario value) =>
-            value == DemoScenario.Crucible || value == DemoScenario.CrucibleSmall;
+            value == DemoScenario.Crucible || value == DemoScenario.CrucibleSmall ||
+            value == DemoScenario.CrucibleAssault;
 
         public string bakedMapHash;
         internal bool RebuildBakedTerrain { get; private set; }
 
+        public static string LargeMapAssetName(DemoScenario scenario) =>
+            scenario == DemoScenario.CrucibleAssault ? "CrucibleAssault"
+            : IsCrucible(scenario) || scenario == DemoScenario.Witness || scenario == DemoScenario.WitnessSovereigns ? "Crucible" : "Gettysburg";
+
+        public static string LargeMapPreset(DemoScenario scenario) =>
+            scenario == DemoScenario.CrucibleAssault ? "Crucible" : LargeMapAssetName(scenario);
+
         public static TextAsset LargeMapAsset(DemoScenario scenario)
         {
-            string name = IsCrucible(scenario) || scenario == DemoScenario.Witness || scenario == DemoScenario.WitnessSovereigns ? "Crucible" : "Gettysburg";
+            string name = LargeMapAssetName(scenario);
             return Resources.Load<TextAsset>("OcpMaps/" + name)
                 ?? throw new System.InvalidOperationException("Missing authored map " + name);
         }
@@ -76,6 +92,8 @@ namespace OCP
         internal DemoScenarioScript Script { get; private set; }
         internal TerrainSnapshots Terrain { get; private set; }
         public IndirectBattery Battery => Presentation?.Battery;
+
+        public void SetUnitVisible(int unitId, bool visible) => Presentation?.SetUnitVisible(unitId, visible);
 
         void Start()
         {
@@ -120,16 +138,19 @@ namespace OCP
                     break;
                 case DemoScenario.Crucible:
                 case DemoScenario.CrucibleSmall:
+                case DemoScenario.CrucibleAssault:
                 case DemoScenario.Gettysburg:
                 case DemoScenario.Witness:
                 case DemoScenario.WitnessSovereigns:
                     var asset = LargeMapAsset(scenario);
                     var document = AuthoredMap.Parse(asset.text);
-                    if (document.Preset != asset.name) throw new System.FormatException("Mismatched scenario map " + asset.name);
+                    if (document.Preset != LargeMapPreset(scenario)) throw new System.FormatException("Mismatched scenario map " + asset.name);
                     int capacity = scenario == DemoScenario.CrucibleSmall ? CrucibleBattle.SmallCapacity :
                         scenario == DemoScenario.Crucible ? CrucibleBattle.Capacity : MaxUnits;
                     terrainWorld = scenario == DemoScenario.Witness
                         ? WitnessPracticePlan.BuildWorld(document, seed, capacity, out movementPaint)
+                        : scenario == DemoScenario.CrucibleAssault
+                        ? CrucibleAssaultPlan.BuildWorld(document, seed, CrucibleAssaultPlan.Capacity, out movementPaint)
                         : LargeMapPresets.BuildAuthored(document, seed, capacity, out movementPaint);
                     RebuildBakedTerrain = bakedMapHash != Hash128.Compute(asset.text).ToString();
                     break;
@@ -148,11 +169,13 @@ namespace OCP
             return new SimTerrainQueries(terrainWorld, mapSize, mapSize, movementPaint);
         }
 
-        internal static SpawnArgs MovementArgs(UnitDef def, int side, float x, float z, float yaw, bool interiorFixture = false)
+        internal static SpawnArgs MovementArgs(UnitDef def, int side, float x, float z, float yaw, bool interiorFixture = false,
+            float maxTargetZ = 0f)
         {
             var a = new SpawnArgs();
             a.x = x;
             a.z = z;
+            a.maxTargetZ = maxTargetZ;
             a.yaw = yaw;
             a.side = side;
             a.domain = def.air ? DirectFireDomain.Aircraft
@@ -261,13 +284,8 @@ namespace OCP
             return sl;
         }
 
-        internal int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false,
-            int? initialHealth = null, float? initialYaw = null, bool startLanded = false, float initialAltitudeM = 0f)
+        internal static void ApplyArmor(ref SpawnArgs a, UnitDef def, System.Func<WeaponDef, int> weaponId)
         {
-            var yaw = initialYaw ?? (side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f);
-            var a = MovementArgs(def, side, x, z, yaw, interiorFixture);
-            a.startLanded = startLanded;
-            a.spawnAltM = initialAltitudeM;
             a.armorMin = 0f;
             a.armorMax = 0f;
             a.armorDirect = def.directArmor;
@@ -283,11 +301,22 @@ namespace OCP
                 {
                     if (ability == null || ability.id != "own_weapon_protection" || ability.resistedWeapon == null)
                         continue;
-                    a.resistedWeaponId = WeaponId(ability.resistedWeapon);
+                    a.resistedWeaponId = weaponId(ability.resistedWeapon);
                     a.damageReduction = ability.damageReduction;
                     break;
                 }
             }
+        }
+
+        internal int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false,
+            int? initialHealth = null, float? initialYaw = null, bool startLanded = false, float initialAltitudeM = 0f,
+            float maxTargetZ = 0f)
+        {
+            var yaw = initialYaw ?? (side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f);
+            var a = MovementArgs(def, side, x, z, yaw, interiorFixture, maxTargetZ);
+            a.startLanded = startLanded;
+            a.spawnAltM = initialAltitudeM;
+            ApplyArmor(ref a, def, WeaponId);
             var slotCount = def.weapons.Count;
             if (slotCount > global::Sim.Core.Simulation.GameplayUnits.MaxSlots)
                 slotCount = global::Sim.Core.Simulation.GameplayUnits.MaxSlots;
@@ -306,7 +335,11 @@ namespace OCP
                 slots[s] = WeaponSlot(def, s, w, WeaponId(w));
             }
             a.slots = slots;
-            var id = terrainWorld.SpawnGameplayUnit(a, initialHealth);
+            // Construction (tick 0) uses the ordered registration path; player
+            // reinforcements after the start use the post-tick-safe path.
+            var id = terrainWorld.Tick == 0
+                ? terrainWorld.SpawnGameplayUnit(a, initialHealth)
+                : terrainWorld.SpawnReinforcement(a, initialHealth);
             Script.RegisterUnit(id, side, a.domain);
             Presentation.SpawnView(id, def, side, x, z);
             for (var s = 0; s < slotCount; s++)

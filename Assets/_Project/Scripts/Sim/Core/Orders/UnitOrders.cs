@@ -155,6 +155,11 @@ namespace OCP
         public int resistedWeaponId;
         public int damageReduction; // milli-HP subtracted when the resisted weapon hits
         public float indirectRange;
+        // Auto-acquisition engagement ceiling, meters south (map +Z). The unit
+        // only auto-targets enemies at or north of this line; explicit Chase
+        // and Attack Ground orders bypass it (user override wins). Zero or
+        // negative means unlimited.
+        public float maxTargetZ;
         public bool foldsIntoTwoSeats;
         public int internalSpots;
         public int externalSpots;
@@ -439,8 +444,10 @@ namespace OCP
         }
 
         // Order completion (arrival, target lost): runs the next queued
-        // order, else idles. Explicit orders clear the queue instead, so
-        // this is the only path that pops.
+        // order, else idles. A quiet Move that finishes with nothing queued
+        // anchors Hold Fire instead (the air arrival rule), so columns that
+        // walk in stay silent until ordered. Explicit orders clear the queue
+        // instead, so this is the only path that pops.
         internal void FinishOrder(int id)
         {
             if (Queues[id].Count > 0)
@@ -449,6 +456,8 @@ namespace OCP
                 st.holding = false;
                 Active[id] = st;
             }
+            else if (Active[id].order == UnitOrder.Move)
+                SetOrder(id, UnitOrder.HoldFire);
             else
                 SetOrder(id, UnitOrder.Idle);
         }

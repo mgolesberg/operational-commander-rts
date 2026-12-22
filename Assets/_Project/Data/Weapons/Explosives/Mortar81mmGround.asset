@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: Medium mortar, M821.
   maximumRangeM: 5600
   damagePerHit: 27000
-  secondsPerShot: 2
+  secondsPerShot: 4
   avoidInfantry: 0
   effectiveRangeM: 5600
   mountSpot: 
@@ -37,6 +37,8 @@ MonoBehaviour:
   alongToCrossRatio: 2
   highArc: 1
   sustainedSecondsPerShot: 4
+  burstSecondsPerShot: 2
+  burstRoundLimit: 15
   reloadPerTubeS: 0
   flight: 0
   launchSpeedMS: 250

@@ -51,6 +51,12 @@ namespace OCP
                     CommandKind.SetAirPreference, (uint)id, x: (int)preference));
         }
 
+        internal void IssueAbilityCommand(int id, CommandKind kind, int value = 0)
+        {
+            if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)
+                pendingOrders.Add(new Command(unit.Team, (uint)pendingOrders.Count, kind, (uint)id, x: value));
+        }
+
         public void IssueUnload(int id)
         {
             if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)

@@ -13,7 +13,11 @@ namespace Sim.Core
         private const uint FlightMotionCheckpointSchema = 0x47504C06;
         private const uint ScheduledAirContactCheckpointSchema = 0x47504C07;
         private const uint AirAdvisoryCheckpointSchema = 0x47504C08;
-        private const uint GameplayCheckpointSchema = 0x47504C09;
+        private const uint OwaApproachCheckpointSchema = 0x47504C09;
+        private const uint SprintCheckpointSchema = 0x47504C0A;
+        private const uint BurstCheckpointSchema = 0x47504C0B;
+        private const uint EngagementCeilingCheckpointSchema = 0x47504C0C;
+        private const uint GameplayCheckpointSchema = 0x47504C0C;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -70,7 +74,7 @@ namespace Sim.Core
             if (reader.ReadBoolean())
             {
                 indirectWeapons = new IndirectWeaponState(this);
-                indirectWeapons.ReadState(reader);
+                indirectWeapons.ReadState(reader, schema >= BurstCheckpointSchema);
             }
             if (reader.BaseStream.ReadByte() != -1)
                 throw new InvalidDataException("Unexpected data after gameplay checkpoint.");
@@ -170,7 +174,7 @@ namespace Sim.Core
                 writer.Write(stoodAt[id]);
                 writer.Write(sprintUntil[id]);
                 writer.Write(sprintReadyAt[id]);
-                writer.Write(lastDamageAt[id]);
+                writer.Write(0f); // Former damage timestamp. Keep the slot for older checkpoints.
                 writer.Write(hasArmor[id]);
                 writer.Write(kneeling[id]);
                 writer.Write(onFire[id]);
@@ -179,11 +183,12 @@ namespace Sim.Core
                 writer.Write(critRolled[id]);
                 // Preserve the original byte for units without a folding ability.
                 writer.Write((byte)((int)locomotion[id] | (foldsIntoTwoSeats[id] ? 0x80 : 0) |
-                    (saveAmmo[id] ? 0x40 : 0)));
+                    (saveAmmo[id] ? 0x40 : 0) | (sprintAutocastOff[id] ? 0x20 : 0)));
                 writer.Write((byte)domain[id]);
                 writer.Write((byte)airClass[id]);
                 writer.Write(detonates[id]);
                 writer.Write(engageAny[id]);
+                writer.Write(maxTargetZ[id]);
                 writer.Write(takeoffAssist[id]);
                 writer.Write(gravityCapable[id]);
                 writer.Write((byte)prefHeight[id]);
@@ -308,7 +313,7 @@ namespace Sim.Core
                 stoodAt[id] = reader.ReadSingle();
                 sprintUntil[id] = reader.ReadSingle();
                 sprintReadyAt[id] = reader.ReadSingle();
-                lastDamageAt[id] = reader.ReadSingle();
+                reader.ReadSingle(); // Former damage timestamp.
                 hasArmor[id] = reader.ReadBoolean();
                 kneeling[id] = reader.ReadBoolean();
                 onFire[id] = reader.ReadBoolean();
@@ -321,7 +326,8 @@ namespace Sim.Core
                 byte movement = reader.ReadByte();
                 foldsIntoTwoSeats[id] = (movement & 0x80) != 0;
                 saveAmmo[id] = (movement & 0x40) != 0;
-                locomotion[id] = (LocomotionClass)(movement & 0x3F);
+                sprintAutocastOff[id] = (movement & 0x20) != 0;
+                locomotion[id] = (LocomotionClass)(movement & 0x1F);
                 domain[id] = (DirectFireDomain)reader.ReadByte();
                 airClass[id] = (AirMovementClass)reader.ReadByte();
                 isAir[id] = airClass[id] != AirMovementClass.None;
@@ -332,6 +338,10 @@ namespace Sim.Core
                 }
                 detonates[id] = reader.ReadBoolean();
                 engageAny[id] = reader.ReadBoolean();
+                if (schema >= EngagementCeilingCheckpointSchema)
+                    maxTargetZ[id] = reader.ReadSingle();
+                else
+                    maxTargetZ[id] = float.PositiveInfinity;
                 takeoffAssist[id] = reader.ReadBoolean();
                 gravityCapable[id] = reader.ReadBoolean();
                 prefHeight[id] = (PreferredHeight)reader.ReadByte();
@@ -377,7 +387,7 @@ namespace Sim.Core
                                 Steering = ReadAirVector(reader), Floor = reader.ReadSingle()
                             };
                         }
-                        if (schema >= GameplayCheckpointSchema)
+                        if (schema >= OwaApproachCheckpointSchema)
                         {
                             byte angle = reader.ReadByte();
                             if (angle != 0)

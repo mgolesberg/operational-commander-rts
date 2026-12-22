@@ -3,7 +3,7 @@ using UnityEngine;
 namespace OCP
 {
     // Full-map RTS camera. Wheel zooms toward the cursor, right-drag,
-    // Q/E or J/L turn, R/I tilt up, K tilts down, arrows/middle-drag/
+    // E or J/L turn, R/I tilt up, K tilts down, arrows/middle-drag/
     // edge pan (WASD and F stay free for order hotkeys). The focus stays on the
     // ground plane inside the map rect,
     // and pan speed scales with distance so the feel is constant from
@@ -117,7 +117,8 @@ namespace OCP
                     pitch -= RtsInput.MouseDelta.y * rotateSpeed;
                 }
             }
-            if (RtsInput.KeyHeld(KeyCode.Q) || RtsInput.KeyHeld(KeyCode.J))
+            bool qTurns = orderInput == null || !orderInput.Ready || orderInput.sprintKey != KeyCode.Q;
+            if ((qTurns && RtsInput.KeyHeld(KeyCode.Q)) || RtsInput.KeyHeld(KeyCode.J))
                 yaw -= keyYawSpeed * fast * Time.deltaTime;
             if (RtsInput.KeyHeld(KeyCode.E) || RtsInput.KeyHeld(KeyCode.L))
                 yaw += keyYawSpeed * fast * Time.deltaTime;

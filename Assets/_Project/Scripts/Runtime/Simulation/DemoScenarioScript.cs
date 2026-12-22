@@ -9,6 +9,7 @@ namespace OCP
         const int LogSize = 8;
         readonly ScenarioBootstrap scene;
         readonly List<int> trenchIds = new List<int>();
+        int assaultSpawns;
         readonly List<(int Id, int Side, DirectFireDomain Domain)> livingUnits =
             new List<(int, int, DirectFireDomain)>();
         readonly string[] log = new string[LogSize];
@@ -88,6 +89,29 @@ namespace OCP
 
         internal void SpawnForces()
         {
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.WoundStatus)
+            {
+                // Seed 1234 rolls On Fire, Weapon Broken, Lucky and an empty result in order.
+                for (int i = 0; i < 5; i++)
+                    scene.SpawnUnit(scene.infantryDef, scene.playerSide, 192f + i * 4f, 200f,
+                        initialHealth: i < 4 ? (int?)(scene.infantryDef.health / 5) : null, initialYaw: 0f);
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.InfantrySprint)
+            {
+                scene.SpawnUnit(scene.infantryDef, scene.playerSide, 190f, 180f, initialYaw: 0f);
+                scene.SpawnUnit(scene.infantryDef, scene.playerSide, 210f, 180f, initialYaw: 0f);
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.StrategicSymbols)
+            {
+                int friendlyTank = scene.SpawnUnit(scene.tankDef, scene.playerSide, 182f, 200f);
+                int aircraft = scene.SpawnUnit(scene.santiagoDef, 1 - scene.playerSide, 218f, 200f,
+                    initialAltitudeM: 30f);
+                scene.Match.IssueOrder(friendlyTank, UnitOrder.HoldFire);
+                scene.Match.IssueOrder(aircraft, UnitOrder.HoldFire);
+                return;
+            }
             if (scene.scenario == ScenarioBootstrap.DemoScenario.BigBrother)
             {
                 scene.SpawnUnit(scene.bigBrotherDef, scene.playerSide, 200f, 200f, initialYaw: Mathf.PI);
@@ -130,6 +154,11 @@ namespace OCP
                 combat.StartRange(scene.World, (kind, x, z) => scene.SpawnUnit(defs[kind], scene.playerSide, x, z),
                     index => IndirectBattery.SettingsFor(scene.testBursts[index]));
                 ShowSite(0);
+                return;
+            }
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault)
+            {
+                SpawnCrucibleAssault();
                 return;
             }
             if (ScenarioBootstrap.IsCrucible(scene.scenario))
@@ -452,6 +481,49 @@ namespace OCP
         // walk the attack modes (attack-move, chase, attack-ground)
         // onto the Hide tank. Camera: F1-F4 recall views, Ctrl+F1-F4
         // stores, I/J/K/L rotates right-handed, ' jumps to selection.
+        // Crucible assault: hostile trench lines at 1/3/5 km from the north
+        // edge, armor and extra infantry across the north half, Sovereigns on
+        // the north rim gated to the north 3.5 km, mortars in the north
+        // quarter gated to the north 5.5 km. Everything holds Idle (fire at
+        // will); the ceilings are the Sim-side auto-acquisition filter, so
+        // explicit player orders still override them.
+        void SpawnCrucibleAssault()
+        {
+            CrucibleAssaultPlan.Deploy(scene.seed, scene.playerSide, record =>
+            {
+                var def = record.Kind switch
+                {
+                    CrucibleAssaultPlan.UnitKind.TrenchInfantry => scene.infantryDef,
+                    CrucibleAssaultPlan.UnitKind.Infantry => scene.infantryDef,
+                    CrucibleAssaultPlan.UnitKind.BigBrother => scene.bigBrotherDef,
+                    CrucibleAssaultPlan.UnitKind.Buggy => scene.buggyDef,
+                    CrucibleAssaultPlan.UnitKind.IronCurtain => scene.tankDef,
+                    CrucibleAssaultPlan.UnitKind.Mortar => scene.mortarDef,
+                    CrucibleAssaultPlan.UnitKind.Sovereign => scene.sovereignDef,
+                    _ => throw new System.ArgumentOutOfRangeException(nameof(record.Kind))
+                };
+                int id = scene.SpawnUnit(def, record.Side, record.X, record.Z,
+                    initialYaw: record.Yaw, maxTargetZ: record.MaxTargetZ);
+                scene.Match.IssueOrder(id, UnitOrder.Idle);
+            });
+            PushLog("Crucible assault: trenches held, sovereigns/mortars gated, spawn at the south lip");
+        }
+
+        // Player-called spawner for the assault's south lip: drops a friendly
+        // unit at the spawn point and walks it 2 km north on quiet move.
+        // Air units spawn airborne at their staging altitude and fly the leg.
+        internal void SpawnAssaultFriendly(UnitDef def, float altitudeM = 0f)
+        {
+            float jx = (assaultSpawns % 8) * 4f - 14f;
+            float jz = ((assaultSpawns / 8) % 8) * 4f - 14f;
+            assaultSpawns++;
+            int id = scene.SpawnUnit(def, scene.playerSide,
+                CrucibleAssaultPlan.SpawnX + jx, CrucibleAssaultPlan.SpawnZ + jz,
+                initialYaw: Mathf.PI, initialAltitudeM: altitudeM);
+            scene.Match.IssueOrder(id, UnitOrder.Move, CrucibleAssaultPlan.RallyX, CrucibleAssaultPlan.RallyZ);
+            PushLog("Spawned " + def.name + ", quiet move 2 km north");
+        }
+
         // Friendly-only probe for the large maps: five infantry, a buggy, a
         // tank, and the mortar carrier when the builder assigned its def.
         // Everyone holds position on scene.playerSide; the squad leader starts
@@ -604,6 +676,8 @@ namespace OCP
                 title = "Trench rat";
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.CrucibleSmall)
                 title = $"The Crucible | {CrucibleBattle.SmallCapacity:N0} units";
+            else if (scene.scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault)
+                title = $"Crucible assault | {CrucibleAssaultPlan.HostileTotal:N0} hostiles in trenches";
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.Crucible)
                 title = "The Crucible | 5 ? 4 km battlefield";
             else if (scene.scenario == ScenarioBootstrap.DemoScenario.Gettysburg)
@@ -639,6 +713,29 @@ namespace OCP
             GUI.Label(new Rect(10f, y, 800f, 20f),
                 "Alive -- blue " + blue + ", red " + red);
             y += 30f;
+            if (scene.scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault)
+            {
+                GUI.Label(new Rect(10f, y, 800f, 20f),
+                    "Spawn at the south lip, quiet move 2 km north -- sovereigns gated to 3.5 km, mortars to 5.5 km");
+                y += 22f;
+                var defs = new[] { scene.infantryDef, scene.buggyDef, scene.tankDef, scene.mortarDef, scene.sovereignDef };
+                var names = new[] { "Spawn Grunt", "Spawn Buggy", "Spawn Tank", "Spawn Mortar", "Spawn Sovereign" };
+                for (int i = 0; i < defs.Length; i++)
+                {
+                    if (defs[i] != null && GUI.Button(new Rect(10f + i * 130f, y, 124f, 24f), names[i]))
+                        SpawnAssaultFriendly(defs[i]);
+                }
+                y += 30f;
+                var airDefs = new[] { scene.witnessDef, scene.retributionDef, scene.santiagoDef, scene.sharkDef };
+                var airNames = new[] { "Spawn Witness", "Spawn Retribution", "Spawn Santiago", "Spawn Shark" };
+                var airAltitudes = new[] { 250f, 1500f, 250f, 50f };
+                for (int i = 0; i < airDefs.Length; i++)
+                {
+                    if (airDefs[i] != null && GUI.Button(new Rect(10f + i * 130f, y, 124f, 24f), airNames[i]))
+                        SpawnAssaultFriendly(airDefs[i], airAltitudes[i]);
+                }
+                y += 30f;
+            }
             var first = logCount > LogSize ? logCount - LogSize : 0;
             for (var i = first; i < logCount; i++)
             {

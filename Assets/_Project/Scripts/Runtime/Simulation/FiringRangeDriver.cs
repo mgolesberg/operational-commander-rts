@@ -10,6 +10,8 @@ namespace OCP
         public DirectWeaponDef weapon;
         public Transform[] shooters = new Transform[4];
         public Transform[] targets = new Transform[4];
+        [Tooltip("Zero-based lane for the 40%-health versus fresh exchange.")]
+        public int woundedExchangeLane = -1;
         [Tooltip("Same seed = same shots, hits, and damage every run.")]
         public uint seed = 1234;
 
@@ -27,6 +29,7 @@ namespace OCP
         int[] hits;
         float[] damage;
         float[] laneRange;
+        public int ReturnShots { get; private set; }
 
         public int LaneCount => laneCount;
         public int Shots(int lane) => fired[lane];
@@ -74,8 +77,16 @@ namespace OCP
                 var args = ScenarioBootstrap.MovementArgs(shooter.def, 0, origin.x, origin.z,
                     Mathf.Atan2(goal.x - origin.x, goal.z - origin.z));
                 args.slots = new[] { ScenarioBootstrap.WeaponSlot(shooter.def, 0, weapon, 1) };
-                shooter.BindSimulation(world, world.SpawnGameplayUnit(args), terrain);
+                bool exchange = lane == woundedExchangeLane;
                 var dummy = ScenarioBootstrap.MovementArgs(target.def, 1, goal.x, goal.z, Mathf.PI);
+                if (exchange)
+                {
+                    int RangeWeaponId(WeaponDef candidate) => candidate == weapon ? 1 : 0;
+                    ScenarioBootstrap.ApplyArmor(ref args, shooter.def, RangeWeaponId);
+                    ScenarioBootstrap.ApplyArmor(ref dummy, target.def, RangeWeaponId);
+                    dummy.slots = new[] { ScenarioBootstrap.WeaponSlot(target.def, 0, weapon, 1) };
+                }
+                shooter.BindSimulation(world, world.SpawnGameplayUnit(args, exchange ? args.hp * 2 / 5 : (int?)null), terrain);
                 target.BindSimulation(world, world.SpawnGameplayUnit(dummy), terrain);
                 laneRange[lane] = (goal - origin).magnitude;
                 var runner = runners[lane] = new MatchRunner(world);
@@ -87,8 +98,7 @@ namespace OCP
             tracerObjects = new GameObject[tracerPoolSize];
             tracerMaterials = new Material[tracerPoolSize];
             tracerAge = new float[tracerPoolSize];
-            var shader = Shader.Find("Standard")
-                ?? Shader.Find("Universal Render Pipeline/Lit");
+            var shader = DirectFireTracer.TracerShader();
             var tint = DirectFireTracer.CurrentTracerColor(DirectFireDomain.Infantry);
             for (var i = 0; i < tracerPoolSize; i++)
             {
@@ -138,6 +148,21 @@ namespace OCP
         {
             var shots = runners[lane].Orders.FiredShots;
             if (shots.Count == 0) return;
+            if (lane == woundedExchangeLane)
+            {
+                var wounded = shooters[lane].GetComponent<Unit>();
+                var fresh = victims[lane];
+                foreach (var shot in shots)
+                {
+                    if (shot.shooterId == wounded.unitId) fired[lane]++;
+                    else ReturnShots++;
+                    DrawTracer(shot);
+                }
+                if (wounded.CurrentHealth <= 0f) wounded.gameObject.SetActive(false);
+                if (fresh.CurrentHealth <= 0f) fresh.gameObject.SetActive(false);
+                PushLog(ExchangeSummary(wounded, fresh));
+                return;
+            }
             var target = victims[lane];
             float total = target.CurrentMaxHealth - target.CurrentHealth;
             if (target.CurrentHealth <= 0)
@@ -151,9 +176,16 @@ namespace OCP
             if (dealt > 0) hits[lane]++;
             PushLog("Lane " + (lane + 1) + (dealt > 0 ? " HIT for " + dealt.ToString("F1") : " MISS"));
             foreach (var shot in shots)
-                SpawnTracer(new Vector3(shot.ox, shot.oy, shot.oz), new Vector3(shot.dx, shot.dy, shot.dz),
-                    shot.dist, shot.domain);
+                DrawTracer(shot);
         }
+
+        void DrawTracer(FiredShot shot) =>
+            SpawnTracer(new Vector3(shot.ox, shot.oy, shot.oz), new Vector3(shot.dx, shot.dy, shot.dz),
+                shot.dist, shot.domain);
+
+        string ExchangeSummary(Unit wounded, Unit fresh) =>
+            $"{laneRange[woundedExchangeLane]:0} m exchange | Wounded {wounded.CurrentHealth:0.##} HP, {Shots(woundedExchangeLane)} shots" +
+            $" | Fresh {fresh.CurrentHealth:0.##} HP, {ReturnShots} shots";
 
         void SpawnTracer(Vector3 from, Vector3 dir, float distance, DirectFireDomain domain)
         {
@@ -191,6 +223,13 @@ namespace OCP
             y += 22f;
             for (var lane = 0; lane < laneCount; lane++)
             {
+                if (lane == woundedExchangeLane)
+                {
+                    GUI.Label(new Rect(10f, y, 800f, 20f),
+                        ExchangeSummary(shooters[lane].GetComponent<Unit>(), victims[lane]));
+                    y += 22f;
+                    continue;
+                }
                 var acc = fired[lane] > 0 ? 100f * hits[lane] / fired[lane] : 0f;
                 GUI.Label(new Rect(10f, y, 800f, 20f), "Lane " + (lane + 1)
                     + " (" + laneRange[lane].ToString("F0") + "m): fired " + fired[lane]

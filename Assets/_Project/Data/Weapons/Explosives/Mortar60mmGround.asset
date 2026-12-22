@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: Light mortar, M720.
   maximumRangeM: 3490
   damagePerHit: 23000
-  secondsPerShot: 2
+  secondsPerShot: 3
   avoidInfantry: 0
   effectiveRangeM: 3490
   mountSpot: 
@@ -35,6 +35,8 @@ MonoBehaviour:
   alongToCrossRatio: 2
   highArc: 1
   sustainedSecondsPerShot: 3
+  burstSecondsPerShot: 2
+  burstRoundLimit: 15
   reloadPerTubeS: 0
   flight: 0
   launchSpeedMS: 200

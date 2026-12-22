@@ -16,7 +16,7 @@ MonoBehaviour:
   flavorText: Heavy mortar, M933.
   maximumRangeM: 7240
   damagePerHit: 34000
-  secondsPerShot: 3.75
+  secondsPerShot: 15
   avoidInfantry: 0
   effectiveRangeM: 7240
   mountSpot: 
@@ -35,6 +35,8 @@ MonoBehaviour:
   alongToCrossRatio: 2
   highArc: 1
   sustainedSecondsPerShot: 15
+  burstSecondsPerShot: 3.75
+  burstRoundLimit: 8
   reloadPerTubeS: 0
   flight: 0
   launchSpeedMS: 300

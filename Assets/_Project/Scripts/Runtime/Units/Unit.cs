@@ -67,6 +67,9 @@ namespace OCP
         };
         GameObject ring;
         static Material ringMaterial;
+        Transform flame, flameCore;
+        static Mesh flameMesh;
+        static Material flameMaterial, flameCoreMaterial;
 
         // Start, not Awake: UnitFactory assigns def after AddComponent,
         // and the health bar is sized from it.
@@ -114,8 +117,10 @@ namespace OCP
             if (!TrySnapshot(out var snapshot) || snapshot.Health == 0 || snapshot.IsInside)
             {
                 barRoot.SetActive(false);
+                UpdateFlame(false);
                 return;
             }
+            UpdateFlame(snapshot.Critical == CriticalCondition.OnFire);
             float currentHealth = snapshot.Health / 1000f;
             float maximumHealth = snapshot.MaxHealth / 1000f;
             var show = HealthBars.Visible(GameSettings.healthBarMode,
@@ -150,6 +155,63 @@ namespace OCP
             barFill.localScale = new Vector3(BarWidth * fraction, BarHeight, 1f);
             barFill.localPosition = new Vector3(-BarWidth * (1f - fraction) / 2f, 0f, -0.01f);
             barRenderer.sharedMaterial = barFillMaterials[HealthBars.ColorIndex(fraction)];
+        }
+
+        void UpdateFlame(bool burning)
+        {
+            if (!burning)
+            {
+                if (flame != null && flame.gameObject.activeSelf)
+                    flame.gameObject.SetActive(false);
+                return;
+            }
+            if (flame == null)
+                BuildFlame();
+            if (!flame.gameObject.activeSelf)
+                flame.gameObject.SetActive(true);
+
+            float phase = Time.time * 14f + unitId * 0.73f;
+            float pulse = Mathf.Sin(phase);
+            float size = Mathf.Clamp(def.heightM * 0.35f, 0.2f, 1.4f);
+            float bodyHeight = simulation.Gameplay.IsKneeling(unitId) ? 1f : def.heightM;
+            flame.localPosition = Vector3.up * (bodyHeight * 0.72f);
+            flame.localScale = new Vector3(size, size * (1f + 0.18f * pulse), size);
+            flame.localRotation = Quaternion.Euler(0f, 22f, 10f * Mathf.Sin(phase * 0.65f));
+            flameCore.localScale = new Vector3(0.53f, 0.56f + 0.1f * Mathf.Cos(phase * 1.3f), 0.53f);
+        }
+
+        void BuildFlame()
+        {
+            if (flameMesh == null)
+            {
+                flameMesh = new Mesh { name = "Crossed flame" };
+                flameMesh.vertices = new[]
+                {
+                    new Vector3(-0.35f, 0f, 0f), new Vector3(0.35f, 0f, 0f), new Vector3(0.08f, 1f, 0f),
+                    new Vector3(0f, 0f, -0.35f), new Vector3(0f, 0f, 0.35f), new Vector3(0f, 1f, 0.08f)
+                };
+                flameMesh.triangles = new[] { 0, 1, 2, 2, 1, 0, 3, 4, 5, 5, 4, 3 };
+                flameMesh.RecalculateBounds();
+                flameMaterial = new Material(BarShader());
+                SetBarColor(flameMaterial, new Color(1f, 0.26f, 0.035f));
+                flameCoreMaterial = new Material(BarShader());
+                SetBarColor(flameCoreMaterial, new Color(1f, 0.78f, 0.13f));
+            }
+            flame = AddFlameFace("Burning", transform, flameMaterial);
+            flameCore = AddFlameFace("Flame core", flame, flameCoreMaterial);
+            flameCore.localRotation = Quaternion.Euler(0f, 45f, 0f);
+        }
+
+        static Transform AddFlameFace(string name, Transform parent, Material material)
+        {
+            var visual = new GameObject(name);
+            visual.transform.SetParent(parent, false);
+            visual.AddComponent<MeshFilter>().sharedMesh = flameMesh;
+            var renderer = visual.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return visual.transform;
         }
 
         public static Color HealthColor(float fraction)

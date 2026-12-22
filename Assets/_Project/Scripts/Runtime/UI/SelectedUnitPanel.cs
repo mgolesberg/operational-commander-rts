@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Sim.Core;
 using UnityEngine;
 
 namespace OCP
@@ -9,6 +10,7 @@ namespace OCP
         readonly List<Unit> units = new List<Unit>();
         Vector2 scroll;
         GUIStyle nameStyle;
+        GUIStyle criticalStyle;
 
         public void Refresh()
         {
@@ -23,6 +25,7 @@ namespace OCP
             if (bounds.width <= 4f || bounds.height <= 20f)
                 return;
             nameStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11, clipping = TextClipping.Clip };
+            criticalStyle ??= new GUIStyle(nameStyle) { fontStyle = FontStyle.Bold };
             Fill(bounds, new Color(0.075f, 0.13f, 0.17f));
             var title = units.Count == 0 ? "No units selected" : units.Count + " selected";
             GUI.Label(new Rect(bounds.x + 6f, bounds.y, bounds.width - 12f, 21f), title);
@@ -118,18 +121,46 @@ namespace OCP
         {
             Fill(rect, new Color(0.12f, 0.20f, 0.26f));
             var name = unit.def != null ? unit.def.name : unit.gameObject.name;
-            GUI.Label(new Rect(rect.x + 2f, rect.y, rect.width - 4f, 16f), name, nameStyle);
+            var line = new Rect(rect.x + 2f, rect.y, rect.width - 4f, 16f);
+            GUI.Label(line, name, nameStyle);
+            unit.TrySnapshot(out var snapshot);
+            var critical = snapshot.Critical;
+            if (critical != CriticalCondition.None && rect.height >= 32f)
+            {
+                line.y += 15f;
+                DrawCritical(line, critical);
+            }
             var portrait = unit.def != null ? unit.def.billboard : null;
-            if (portrait != null && rect.height > 40f)
-                GUI.DrawTexture(new Rect(rect.x + 4f, rect.y + 16f, rect.width - 8f, rect.height - 38f), portrait, ScaleMode.ScaleToFit);
-            var health = unit.CurrentHealth.ToString("0.#") + " / " + unit.CurrentMaxHealth.ToString("0.#");
-            if (rect.height >= 35f)
-                GUI.Label(new Rect(rect.x, rect.yMax - 22f, rect.width, 15f), health, nameStyle);
+            var portraitTop = critical == CriticalCondition.None ? 16f : 32f;
+            if (portrait != null && rect.height > portraitTop + 24f)
+                GUI.DrawTexture(new Rect(rect.x + 4f, rect.y + portraitTop, rect.width - 8f, rect.height - portraitTop - 22f),
+                    portrait, ScaleMode.ScaleToFit);
+            float health = snapshot.Health / 1000f;
+            float maximumHealth = unit.CurrentMaxHealth;
+            if (rect.height >= (critical == CriticalCondition.None ? 35f : 54f))
+                GUI.Label(new Rect(rect.x, rect.yMax - 22f, rect.width, 15f), $"{health:0.#} / {maximumHealth:0.#}", nameStyle);
             var track = new Rect(rect.x + 4f, rect.yMax - 6f, rect.width - 8f, 4f);
             Fill(track, new Color(0.025f, 0.04f, 0.05f));
-            var fraction = unit.HealthFraction;
+            var fraction = HealthBars.Fraction(health, maximumHealth);
             track.width *= fraction;
             Fill(track, Unit.HealthColor(fraction));
+        }
+
+        void DrawCritical(Rect rect, CriticalCondition critical)
+        {
+            string label = critical switch
+            {
+                CriticalCondition.OnFire => "On fire",
+                CriticalCondition.WeaponBroken => "Weapon broken",
+                CriticalCondition.Lucky => "Lucky",
+                _ => "Critical wounds"
+            };
+            var positive = critical == CriticalCondition.Lucky;
+            Fill(rect, positive ? new Color(0.10f, 0.30f, 0.20f) : new Color(0.37f, 0.17f, 0.10f));
+            var previous = GUI.contentColor;
+            GUI.contentColor = positive ? new Color(0.66f, 1f, 0.75f) : new Color(1f, 0.80f, 0.62f);
+            GUI.Label(rect, label, criticalStyle);
+            GUI.contentColor = previous;
         }
 
         internal static void Fill(Rect rect, Color color)

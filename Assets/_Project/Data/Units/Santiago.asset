@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: 
   specializedClass: 
+  strategicSymbol: basic-helo-bomber
   health: 200000
   directArmor: 5000
   blastArmor: 5000

@@ -125,6 +125,8 @@ namespace OCP
 
         void Update()
         {
+            TeamMarker.UpdateColors();
+            UnitFactory.UpdateTeamPanelColors();
             if (blocks != null && blocks.activeSelf)
             {
                 for (var i = 0; i < mounts.Length; i++)

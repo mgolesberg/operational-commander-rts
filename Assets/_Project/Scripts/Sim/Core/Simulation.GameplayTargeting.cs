@@ -52,9 +52,12 @@ namespace Sim.Core
                 long originX = MmRound(x), originZ = MmRound(z);
                 var best = -1;
                 long bestD2 = long.MaxValue;
+                float ceiling = maxTargetZ[id];
                 for (var k = 0; k < found; k++)
                 {
                     var u = tracker.Slot(queryBuf[k]);
+                    if (u.z > ceiling)
+                        continue;
                     if (!IsTargetCandidate(id, u.id, skipInfantry))
                         continue;
                     long d2 = DistanceSquaredMm(u, originX, originZ);
@@ -99,9 +102,12 @@ namespace Sim.Core
                 long originX = MmRound(x), originZ = MmRound(z);
                 var best = -1;
                 long bestMultiplier = 0;
+                float ceiling = maxTargetZ[id];
                 for (var k = 0; k < found; k++)
                 {
                     var u = tracker.Slot(queryBuf[k]);
+                    if (u.z > ceiling)
+                        continue;
                     var tid = u.id;
                     if (!IsTargetCandidate(id, tid, skipInfantry))
                         continue;
