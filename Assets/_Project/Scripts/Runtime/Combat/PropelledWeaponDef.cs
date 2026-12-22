@@ -51,6 +51,8 @@ namespace OCP
 
         [Header("Flight (see Ballistics.cs; damage lives in ExplosionEquations.cs)")]
         public PropelledFlight flight;
+        [Tooltip("Note key: can_target_air. Permits targeting aircraft.")]
+        public bool canTargetAir;
         [Tooltip("m/s launch/release speed")] public float launchSpeedMS;
         [Tooltip("Quadratic drag coefficient (~2e-5 shells, ~1e-4 mortars)")]
         public float ballisticDrag;

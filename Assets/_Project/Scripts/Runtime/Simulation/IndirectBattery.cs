@@ -70,7 +70,8 @@ namespace OCP
                 CasualtyUm = Micrometers(weapon.casualtyRadiusM),
                 BlastMhp = checked(weapon.maxBlastDamage * 1000),
                 FragMhp = checked(weapon.maxFragDamage * 1000),
-                HighArc = weapon.highArc
+                HighArc = weapon.highArc,
+                CanTargetAir = weapon.canTargetAir
             };
 
         public void Install(int id, int slot, PropelledWeaponDef weapon, int capacity)
@@ -96,6 +97,12 @@ namespace OCP
         }
 
         public Mount At(int id, int slot) => mounts[id, slot];
+
+        internal void ClearMounts(int id)
+        {
+            for (int slot = 0; slot < Simulation.GameplayUnits.MaxSlots; slot++)
+                mounts[id, slot] = null;
+        }
 
         public bool Forecast(int id, Mount mount, Vector3 point, int target,
             out Vector3 origin, out Vector3 aim, out float cep)

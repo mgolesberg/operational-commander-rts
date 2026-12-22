@@ -12,7 +12,7 @@ internal static class MovementCardChecks
             ("BigBrother", "Vehicles/Big Brother"),
             ("Grunt", "Basic/Grunt_Infantry_Base"),
             ("PulsarBuggy", "Basic/Pulsar Buggy"),
-            ("SelfPropelledMediumMortar", "Basic/Sub-Orbital SPG"),
+            ("SubOrbitalSPG", "Basic/Sub-Orbital SPG"),
             ("BattlestarTank", "Vehicles/Tank, Battlestar"),
             ("IronCurtainTank", "Vehicles/Tank, Iron Curtain") })
         {

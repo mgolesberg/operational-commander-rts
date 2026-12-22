@@ -95,11 +95,11 @@ namespace OCP
         public float minimumFlightHeightM = 15f;
         [Tooltip("Note key: detonates")]
         public bool detonates;
-        [Tooltip("Charge used by aircraft that detonate on contact.")]
+        [Tooltip("Legacy payload for detonating aircraft without a propelled weapon in slot 1.")]
         public PropelledWeaponDef airWarhead;
         [Tooltip("F-036 preferred height preset: Medium, AsLowAsPossible, Low, AsHighAsPractical, AsHighAsPossible")]
         public string preferredHeight = "Medium";
-        [Tooltip("F-036 detonation trigger: ExplicitOnly or AnyTarget")]
+        [Tooltip("Default propelled engagement mode: ExplicitOnly or AnyTarget")]
         public string engageMode = "ExplicitOnly";
         [Tooltip("F-037 placeholder hardpoint count; no behavior yet")]
         public int hardpoints;
@@ -133,6 +133,8 @@ namespace OCP
         [Header("Loadout (up to 3 weapon slots per template)")]
         [Tooltip("References to weapon def assets (plain refs: SerializeReference cannot hold ScriptableObjects)")]
         public List<WeaponDef> weapons = new List<WeaponDef>();
+        public PropelledWeaponDef TerminalWarhead =>
+            detonates ? (weapons.Count > 0 ? weapons[0] as PropelledWeaponDef : null) ?? airWarhead : null;
         [Tooltip("Onboard projectile capacity by weapon slot.")]
         public List<int> projectileAmmoCapacity = new List<int>();
         [Tooltip("One entry per weapon slot. Legacy assets without an entry use the weapon's original mount.")]

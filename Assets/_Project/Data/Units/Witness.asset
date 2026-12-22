@@ -49,7 +49,7 @@ MonoBehaviour:
   minimumTakeoffDistanceM: 5
   minimumFlightHeightM: 30
   detonates: 1
-  airWarhead: {fileID: 11400000, guid: 57ecc6e8239940d29171e8029e227207, type: 2}
+  airWarhead: {fileID: 0}
   preferredHeight: Medium
   engageMode: ExplicitOnly
   hardpoints: 0
@@ -66,7 +66,8 @@ MonoBehaviour:
   internalSpots: 
   externalSpots: 
   carryValue: 
-  weapons: []
+  weapons:
+  - {fileID: 11400000, guid: 57ecc6e8239940d29171e8029e227207, type: 2}
   projectileAmmoCapacity: 
   directMounts: []
   abilities: []

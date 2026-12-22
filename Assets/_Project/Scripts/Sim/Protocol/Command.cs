@@ -9,7 +9,7 @@ namespace Sim.Protocol
         // X/Y are centimeters for point orders. X is a scenario ID for Chase and Board.
         // SetAirPreference carries a PreferredHeight index in X.
         GameplayOrder, Unload, SetAmmoPolicy, SetAirPreference, Sprint, SetSprintAutocast,
-        ArtilleryBurst, SetArtilleryBurstAutocast
+        ArtilleryBurst, SetArtilleryBurstAutocast, SetEngageMode, SetAutoEngageDistance
     }
     public enum CommandResult : byte { Accepted, Invalid, UnknownUnit, WrongPlayer, Capacity }
 

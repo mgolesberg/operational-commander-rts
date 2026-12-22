@@ -46,7 +46,7 @@ namespace OCP.Editor
         private static void VerifyAssetsAndSavedViews()
         {
             UnitDef buggy = UnitAsset("PulsarBuggy");
-            UnitDef mortar = UnitAsset("SelfPropelledMediumMortar");
+            UnitDef mortar = UnitAsset("SubOrbitalSPG");
             UnitDef tank = UnitAsset("IronCurtainTank");
             CheckDimensions(buggy, 3f, 2.5f, 6f, 6f);
             CheckDimensions(mortar, 2.7f, 2.2f, 4.9f, 4.9f);

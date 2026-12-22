@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: armor
+  strategicSymbol: 
   health: 200000
   directArmor: 17000
   blastArmor: 30000
@@ -34,7 +35,7 @@ MonoBehaviour:
   topSpeedReverseMS: 9.444445
   accelerationReverseMS2: 1.8888888
   brakingMS2: 6.4814816
-  turnRadiusM: 3
+  turnRadiusM: 0
   rotationDegS: 36
   reverseMoveDistanceM: 0
   airMovementClass: 

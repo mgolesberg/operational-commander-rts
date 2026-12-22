@@ -754,8 +754,10 @@ internal static class AirChecks
         hover.preferredHeight = PreferredHeight.AsLowAsPossible;
         hover.minFlightHeightM = 150f;
         int target = sim.Spawn(hover);
-        int owa = sim.Spawn(Owa(1000, 400, 100));
-        Require(sim.Order(owa, UnitOrder.Chase, target: target) == CommandResult.Accepted, "OWA elevated target");
+        var args = Owa(1000, 400, 100);
+        args.warheadCanTargetAir = true;
+        int owa = sim.Spawn(args);
+        Require(sim.Order(owa, UnitOrder.Chase, target: target) == CommandResult.Accepted, "air-capable OWA accepts elevated target");
         for (int tick = 0; tick < 250 && sim.View.IsAlive(owa); tick++)
         {
             sim.Step(1);
@@ -1260,6 +1262,7 @@ internal static class AirChecks
             args.minLandingDistanceM = 0f;
             args.preferredHeight = PreferredHeight.AsLowAsPossible;
             args.slots = new[] { Gun };
+            args.engageMode = EngageMode.AnyTarget;
             int aircraft = sim.Spawn(args);
             sim.Spawn(GroundBase(1000, 1200, 1));
             sim.world.InstallIndirectWeapon(aircraft, 1, new IndirectWeaponSettings

@@ -49,6 +49,7 @@ internal static class CrucibleAssaultChecks
         CeilingCheckpointContinuation();
         DeploymentShape();
         ReinforcementSpawns();
+        GroundReinforcementReusesAircraftSlot();
         StagingAreaSilence();
         SpawnMarchSurvival();
         MapFileParse();
@@ -103,6 +104,8 @@ internal static class CrucibleAssaultChecks
         var mortar = Grunt(60.5f, 60.5f, 0, ceiling: 80f);
         mortar.slots = new SlotArgs[0];
         mortar.indirectRange = 5000f;
+        mortar.engageMode = EngageMode.AnyTarget;
+        mortar.autoEngageDistance = AutoEngageDistance.Full;
         int gun = sim.Spawn(mortar);
         int north = sim.Spawn(Sponge(60.5f, 20.5f, 1));
         int south = sim.Spawn(Sponge(60.5f, 90.5f, 1));
@@ -169,6 +172,10 @@ internal static class CrucibleAssaultChecks
             Require(s.Side == 1, "every assault unit is hostile");
             Require(s.X >= 0f && s.X < 10000f && s.Z >= 0f && s.Z < 10000f, "deployment inside the map");
             Require(cells.Add(((int)s.X / 5, (int)s.Z / 5)), "unique deployment cells");
+            bool artillery = s.Kind == CrucibleAssaultPlan.UnitKind.Mortar || s.Kind == CrucibleAssaultPlan.UnitKind.Sovereign;
+            Require(artillery
+                ? s.EngageModeOverride == EngageMode.AnyTarget && s.EngageDistance == AutoEngageDistance.Full
+                : !s.EngageModeOverride.HasValue, "only hostile artillery receives Fire at Will at full range");
             switch (s.Kind)
             {
                 case CrucibleAssaultPlan.UnitKind.TrenchInfantry:
@@ -232,6 +239,8 @@ internal static class CrucibleAssaultChecks
             {
                 args.slots = new SlotArgs[0];
                 args.indirectRange = 7240f;
+                args.engageMode = s.EngageModeOverride ?? EngageMode.ExplicitOnly;
+                args.autoEngageDistance = s.EngageDistance;
             }
             int id = world.SpawnGameplayUnit(args);
             kinds[id] = s.Kind;
@@ -239,6 +248,8 @@ internal static class CrucibleAssaultChecks
             if (s.Kind == CrucibleAssaultPlan.UnitKind.Mortar)
                 world.InstallIndirectWeapon(id, 0, MortarSettings(), 10);
         }
+        for (int i = 0; i < 10; i++)
+            match.Advance(0.1f);
         var friendlies = new List<int>();
         for (int n = 0; n < 3; n++)
         {
@@ -247,7 +258,7 @@ internal static class CrucibleAssaultChecks
                 ? Grunt(CrucibleAssaultPlan.SpawnX + jx, CrucibleAssaultPlan.SpawnZ + jz, 0,
                     domain: DirectFireDomain.Vehicle)
                 : Grunt(CrucibleAssaultPlan.SpawnX + jx, CrucibleAssaultPlan.SpawnZ + jz, 0);
-            int id = world.SpawnGameplayUnit(args);
+            int id = world.SpawnReinforcement(args);
             kinds[id] = (CrucibleAssaultPlan.UnitKind)(-1);
             match.IssueOrder(id, UnitOrder.Move, CrucibleAssaultPlan.RallyX, CrucibleAssaultPlan.RallyZ);
             friendlies.Add(id);
@@ -296,14 +307,22 @@ internal static class CrucibleAssaultChecks
         world.Gameplay.TryGetTrackedUnit(victim >= 0 ? victim : friendlies[0], out var end);
         if (bloodTick >= 0)
         {
-            Require(end.z < 8950f, "first blood lands inside a real weapon envelope, never at staging");
             Console.WriteLine($"  march: first blood at staging+{(300 + bloodTick) / 10}s, " +
                 $"victim z={end.z:F0}, in-envelope shooters: {killers}, " +
                 $"enemy shots so far {enemyShots}, longest {maxShotDist:F0} m.");
         }
         else
+        {
             Console.WriteLine($"  march: no contact in 12000 ticks, column at z={end.z:F0}, " +
                 $"enemy shots {enemyShots}, longest {maxShotDist:F0} m.");
+        }
+        foreach (int id in friendlies)
+        {
+            Require(world.Gameplay.HP(id) == Health &&
+                world.Gameplay.TryGetTrackedUnit(id, out var pose) &&
+                Math.Abs(pose.z - CrucibleAssaultPlan.RallyZ) <= 5f,
+                "late ground reinforcements reach the rally at full health");
+        }
     }
 
     // Lethal reach by kind: rifles 200 m, buggy guns 3 km, tank guns 4 km,
@@ -331,6 +350,8 @@ internal static class CrucibleAssaultChecks
             }
             args.slots = new SlotArgs[0];
             args.indirectRange = 7240f;
+            args.engageMode = s.EngageModeOverride ?? EngageMode.ExplicitOnly;
+            args.autoEngageDistance = s.EngageDistance;
             int gun = sim.Spawn(args);
             sim.world.InstallIndirectWeapon(gun, 0, new IndirectWeaponSettings
             {
@@ -368,6 +389,8 @@ internal static class CrucibleAssaultChecks
         var gunArgs = Grunt(70.5f, 70.5f, 0, ceiling: 80f);
         gunArgs.slots = new SlotArgs[0];
         gunArgs.indirectRange = 5000f;
+        gunArgs.engageMode = EngageMode.AnyTarget;
+        gunArgs.autoEngageDistance = AutoEngageDistance.Full;
         int gun = sim.world.SpawnReinforcement(gunArgs);
         Require(sim.View.HP(gun) == Health, "reinforcement spawns after the first tick");
         int north = sim.world.SpawnReinforcement(Sponge(70.5f, 20.5f, 1));
@@ -389,8 +412,56 @@ internal static class CrucibleAssaultChecks
         Require(sim.world.IndirectLaunchCount > before, "reinforcement mortar launches");
         Require(sim.View.HP(north) < Health, "reinforcement mortar hits the in-zone target");
         Require(sim.View.HP(south) == Health, "reinforcement mortar respects the ceiling");
+        sim.world.ApplyGameplayExplosionDamage(gun, Health * 2, 11f);
+        sim.Step();
+        Require(!sim.View.TryGetTrackedUnit(gun, out _), "destroyed gun releases its gameplay slot");
+
+        int infantry = sim.world.SpawnReinforcement(bystander);
+        Require(infantry == gun, "infantry reuses the destroyed artillery slot");
+        Require(sim.world.IndirectAmmoCapacity(infantry, 0) == 0 &&
+            !sim.View.TryGetArtilleryBurst(infantry, out _), "infantry inherits no artillery mount or ability");
+        var match = new MatchRunner(sim.world);
+        match.IssueOrder(infantry, UnitOrder.Move, 60.5f, 40.5f);
+        match.Advance(0.1f);
+        Require(sim.View.HP(infantry) == Health && sim.View.GetOrder(infantry) == UnitOrder.Move,
+            "reused infantry slot starts at full health on its quiet move");
+
+        sim.world.ApplyGameplayExplosionDamage(infantry, Health * 2, 12f);
+        sim.Step();
+        int replacement = sim.world.SpawnReinforcement(gunArgs);
+        Require(replacement == gun, "replacement gun reuses the same gameplay slot");
+        sim.world.InstallIndirectWeapon(replacement, 0, settings, 10);
+        Require(sim.world.IndirectAmmo(replacement, 0) == 10, "replacement gun starts with full ammo");
         Console.WriteLine($"  reinforcement: post-tick spawn and fresh mount fight, " +
-            $"{sim.world.IndirectLaunchCount - before} launches, ceiling holds.");
+            $"{sim.world.IndirectLaunchCount - before} launches, ceiling holds, recycled slot is clean.");
+    }
+
+    static void GroundReinforcementReusesAircraftSlot()
+    {
+        var sim = GameplaySim.Flat(400, 400, Seed, 2);
+        var aircraft = Sponge(60.5f, 60.5f, 0);
+        aircraft.domain = DirectFireDomain.Aircraft;
+        aircraft.airClass = AirMovementClass.QuadPlus;
+        aircraft.spawnAltM = 50f;
+        int id = sim.Spawn(aircraft);
+        sim.Step();
+        Require(sim.View.IsAlive(id), "aircraft survives its initial tick");
+        sim.world.ApplyGameplayExplosionDamage(id, Health * 2, 0.1f);
+        sim.Step();
+        Require(!sim.View.TryGetTrackedUnit(id, out _), "destroyed aircraft releases its slot");
+
+        var ground = Sponge(60.5f, 60.5f, 0);
+        Require(sim.world.SpawnReinforcement(ground) == id, "ground unit reuses the aircraft slot");
+        var match = new MatchRunner(sim.world);
+        match.IssueOrder(id, UnitOrder.Move, 60.5f, 40.5f);
+        for (int i = 0; i < 10; i++)
+        {
+            match.Advance(0.1f);
+            Require(sim.View.HP(id) == Health, "air contact cannot crash a ground reinforcement");
+        }
+        Require(sim.View.TryGetTrackedUnit(id, out var pose) && pose.z < ground.z,
+            "ground reinforcement moves north from the recycled aircraft slot");
+        Console.WriteLine("  aircraft reuse: ground reinforcement keeps full health and moves north.");
     }
 
     // The authored assault map parses against the Crucible baseline; the

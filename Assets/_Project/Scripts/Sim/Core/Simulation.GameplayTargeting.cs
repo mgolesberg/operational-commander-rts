@@ -33,20 +33,31 @@ namespace Sim.Core
             // Nearest enemy to self in the slot's range. avoidInfantry slots
             // run two passes: non-infantry first, everything if that finds
             // nothing (explicit orders bypass this and always override).
-            public int Acquire(int id, float x, float z, int slot, float now)
+            public int Acquire(int id, float x, float z, int slot, float now) =>
+                Acquire(id, x, z, slot, null);
+
+            int Acquire(int id, float x, float z, int slot, TrackedUnit? trenchShooter)
             {
                 var i = id * MaxSlots + slot;
                 if (!SlotLive(id, slot))
                     return -1;
+                WeaponPoint? muzzle = trenchShooter.HasValue ? DirectMuzzle(id, trenchShooter.Value, i) : null;
                 if (!avoidInf[i])
-                    return AcquirePass(id, x, z, directMounts[i].RangeMm, false);
-                var best = AcquirePass(id, x, z, directMounts[i].RangeMm, true);
+                    return AcquirePass(id, x, z, directMounts[i].RangeMm, false, muzzle, i);
+                var best = AcquirePass(id, x, z, directMounts[i].RangeMm, true, muzzle, i);
                 if (best < 0)
-                    best = AcquirePass(id, x, z, directMounts[i].RangeMm, false);
+                    best = AcquirePass(id, x, z, directMounts[i].RangeMm, false, muzzle, i);
                 return best;
             }
 
-            internal int AcquirePass(int id, float x, float z, long rangeMm, bool skipInfantry)
+            internal bool IsAircraftTarget(int target) =>
+                IsAir(target) || domain[target] == DirectFireDomain.Aircraft;
+
+            internal int AcquirePropelledTarget(int id, float x, float z, long rangeMm, bool canTargetAir) =>
+                AcquirePass(id, x, z, rangeMm, false, null, 0, canTargetAir);
+
+            int AcquirePass(int id, float x, float z, long rangeMm, bool skipInfantry,
+                WeaponPoint? muzzle, int mountIndex, bool canTargetAir = true)
             {
                 var found = tracker.Query(x, z, rangeMm / 1000f, queryBuf, maxUnits);
                 long originX = MmRound(x), originZ = MmRound(z);
@@ -56,18 +67,39 @@ namespace Sim.Core
                 for (var k = 0; k < found; k++)
                 {
                     var u = tracker.Slot(queryBuf[k]);
-                    if (u.z > ceiling)
+                    if (u.z > ceiling || !canTargetAir && IsAircraftTarget(u.id))
                         continue;
                     if (!IsTargetCandidate(id, u.id, skipInfantry))
                         continue;
                     long d2 = DistanceSquaredMm(u, originX, originZ);
                     if (d2 <= rangeMm * rangeMm && d2 < bestD2)
                     {
+                        if (muzzle.HasValue && !TrenchShotClear(muzzle.Value, UnitAim(u.id, u), mountIndex))
+                            continue;
                         bestD2 = d2;
                         best = u.id;
                     }
                 }
                 return best;
+            }
+
+            bool TrenchShotClear(WeaponPoint muzzle, WeaponPoint target, int mountIndex)
+            {
+                long dx = target.X - muzzle.X, dy = target.Y - muzzle.Y, dz = target.Z - muzzle.Z;
+                long planar = (long)SimBallistics.ISqrt((ulong)(dx * dx + dz * dz));
+                var mount = directMounts[mountIndex];
+                if (planar > Math.Min(mount.RangeMm, SimDirectResolve.MaxRayMm) * 1000L)
+                    return false;
+                if (mount.HasPitchLimit)
+                {
+                    long pitch = SimBallistics.Atan2Udeg(dy, planar);
+                    if (pitch < mount.MinPitch - AimEpsilonUdeg || pitch > mount.MaxPitch + AimEpsilonUdeg)
+                        return false;
+                }
+                double length = Math.Sqrt((double)planar * planar + (double)dy * dy);
+                return length == 0d || !terrain.RayTerrain(muzzle.X / 1000000f, muzzle.Y / 1000000f,
+                    muzzle.Z / 1000000f, (float)(dx / length), (float)(dy / length), (float)(dz / length),
+                    (float)(length / 1000000d), out _);
             }
 
             long DistanceSquaredMm(TrackedUnit unit, long x, long z)

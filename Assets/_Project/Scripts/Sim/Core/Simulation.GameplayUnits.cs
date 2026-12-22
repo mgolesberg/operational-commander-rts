@@ -61,13 +61,15 @@ namespace Sim.Core
             readonly float[] rotRad;
             readonly float[] turnRadius;
             readonly bool[] foldsIntoTwoSeats;
-            internal readonly bool[] saveAmmo;
+            internal readonly bool[] engageAny;
+            internal readonly AutoEngageDistance[] autoEngageDistance;
             readonly LocomotionClass[] locomotion;
             readonly TerrainSpeedTable terrainSpeeds;
             internal readonly float[] groundY;
             readonly int[] side;
             readonly DirectFireDomain[] domain;
             internal readonly bool[] hasArmor;
+            internal readonly bool[] frontalArmor;
             internal readonly long[] armorMinQ;
             internal readonly long[] armorMaxQ;
             internal readonly int[] armorDirect;
@@ -134,13 +136,14 @@ namespace Sim.Core
                 reverseMoveDistance = new float[maxUnits];
                 rotRad = new float[maxUnits];
                 turnRadius = new float[maxUnits];
-                saveAmmo = new bool[maxUnits];
+                autoEngageDistance = new AutoEngageDistance[maxUnits];
                 foldsIntoTwoSeats = new bool[maxUnits];
                 locomotion = new LocomotionClass[maxUnits];
                 groundY = nativePositions == null ? new float[maxUnits] : null;
                 side = new int[maxUnits];
                 domain = new DirectFireDomain[maxUnits];
                 hasArmor = new bool[maxUnits];
+                frontalArmor = new bool[maxUnits];
                 armorMinQ = new long[maxUnits];
                 armorMaxQ = new long[maxUnits];
                 armorDirect = new int[maxUnits];
@@ -174,6 +177,7 @@ namespace Sim.Core
                 airClass = new AirMovementClass[maxUnits];
                 detonates = new bool[maxUnits];
                 engageAny = new bool[maxUnits];
+                warheadCanTargetAir = new bool[maxUnits];
                 takeoffAssist = new bool[maxUnits];
                 gravityCapable = new bool[maxUnits];
                 prefHeight = new PreferredHeight[maxUnits];
@@ -214,7 +218,7 @@ namespace Sim.Core
                 var capacity = internalSpots[id] + Math.Max(0, a.externalSpots);
                 passengers[id] = a.domain == DirectFireDomain.Vehicle && capacity > 0 ? new int[capacity] : null;
                 spawned[id] = true;
-                OrderState st;
+                OrderState st = default;
                 st.order = UnitOrder.Idle;
                 st.destX = a.x;
                 st.destZ = a.z;
@@ -242,11 +246,13 @@ namespace Sim.Core
                 side[id] = a.side;
                 domain[id] = a.domain;
                 foldsIntoTwoSeats[id] = a.foldsIntoTwoSeats;
-                saveAmmo[id] = false;
+                engageAny[id] = a.engageMode == EngageMode.AnyTarget;
+                autoEngageDistance[id] = a.autoEngageDistance;
                 locomotion[id] = a.locomotion;
                 if (locomotion[id] == LocomotionClass.Unspecified && a.domain == DirectFireDomain.Infantry)
                     locomotion[id] = LocomotionClass.Leg;
                 hasArmor[id] = a.armorMin > 0f || a.armorMax > 0f;
+                frontalArmor[id] = a.frontalArmor;
                 armorMinQ[id] = Q30(a.armorMin);
                 resistedWeaponIds[id] = a.resistedWeaponId;
                 damageReductions[id] = Math.Max(0, a.damageReduction);
@@ -483,11 +489,11 @@ namespace Sim.Core
                 return orders[id];
             }
 
-            internal bool CanAutoFireAmmo(int id)
+            internal bool CanAcquireIndirectTarget(int id)
             {
                 var order = orders[id].order;
-                return !saveAmmo[id] && (order == UnitOrder.Idle ||
-                    order == UnitOrder.AttackMove || order == UnitOrder.PriorityMove);
+                return order == UnitOrder.AttackMove || engageAny[id] &&
+                    (order == UnitOrder.Idle || order == UnitOrder.PriorityMove);
             }
 
             public bool TryGetIndirectFireOrder(int id, out float x, out float z, out int target)
@@ -526,11 +532,6 @@ namespace Sim.Core
             internal void SetHoldFire(int id)
             {
                 SetOrder(id, UnitOrder.HoldFire);
-            }
-
-            internal void SetHide(int id)
-            {
-                orderState.SetHide(id, tracker);
             }
 
             internal void SetMove(int id, float x, float z)
@@ -669,90 +670,193 @@ namespace Sim.Core
                 }
                 movementFractionQ[id] = 0;
                 var g = terrain.HeightAt((int)u.x, (int)u.z);
+                combatMemory.NoteGround(id, g * 100, phase.nowUs);
+                tracker.Stop(id);
                 if (locomotion[id] == LocomotionClass.Leg)
                 {
-                    // Trench Rat: infantry climb at most 1 m/s vertically.
-                    // Idle or holding fire in a trench: sit a block up (legs
-                    // in, head out). Idle fires from there; HoldFire just watches.
-                    var target = (float)g;
-                    if (orders[id].order == UnitOrder.Idle || orders[id].order == UnitOrder.HoldFire)
-                    {
-                        var rim = RimHeight(u.x, u.z);
-                        if (rim - g >= 2)
-                            target = rim - 1;
-                    }
-                    var baseY = BaseY(id);
-                    var dy = target - baseY;
-                    var step = dt;
-                    if (dy > step)
-                        dy = step;
-                    else if (dy < -step)
-                        dy = -step;
-                    SetBaseY(id, baseY + dy);
+                    if (UpdateInfantryHeight(id, ref u, g, dt, now))
+                        return;
                 }
                 else
-                {
                     SetBaseY(id, g);
-                }
-                combatMemory.NoteGround(id, g * 100, phase.nowUs);
-                TrackStance(id, ref u, now);
-                tracker.Stop(id);
                 orderState.AdvanceOrder(this, id, ref u, dt, now);
             }
 
+            const int TrenchExposureCm = 36;
+
+            bool UpdateInfantryHeight(int id, ref TrackedUnit u, int ground, float dt, float now)
+            {
+                ref var order = ref orders[id];
+                float baseY = BaseY(id);
+                int rim = RimHeight(u.x, u.z);
+                bool inTrench = rim - ground >= 2;
+                bool climbingOut = !inTrench && order.trenchChecked && baseY < ground;
+                if (!inTrench && !climbingOut)
+                    order.trenchChecked = false;
+
+                bool attackCheck = inTrench && order.order == UnitOrder.AttackMove &&
+                    (order.trenchChecked || LeavesTrench(u, order, rim));
+                bool risingToFire = inTrench && (order.order == UnitOrder.Idle || attackCheck);
+                float target = ground;
+                if (risingToFire)
+                    target = Math.Max(ground, rim + TrenchExposureCm / 100f - heightUm[id] / 1000000f);
+                else if (inTrench && baseY > ground && order.order != UnitOrder.HoldFire &&
+                    (order.order != UnitOrder.Move || LeavesTrench(u, order, rim)))
+                    target = baseY;
+
+                // Always start the climb from the last simulated height.
+                SetBaseY(id, baseY + Math.Clamp(target - baseY, -dt, dt));
+                TrackStance(id, ref u, now, inTrench);
+                if (climbingOut)
+                {
+                    // Complete the exit before going back to ordinary attack-move acquisition.
+                    Travel(id, ref u, order.destX, order.destZ, dt, now);
+                    return true;
+                }
+                if (!risingToFire)
+                    return false;
+
+                bool atFiringHeight = Math.Abs(BaseY(id) - target) < 0.005f;
+                if (!attackCheck)
+                {
+                    if (!atFiringHeight)
+                        Decelerate(id, ref u, dt, now);
+                    return !atFiringHeight;
+                }
+
+                if (atFiringHeight && order.trenchChecked && !EngageFromTrench(id, ref u, dt, now))
+                {
+                    Travel(id, ref u, order.destX, order.destZ, dt, now);
+                    return true;
+                }
+
+                speedMmPerSec[id] = 0;
+                if (atFiringHeight && !order.trenchChecked)
+                {
+                    order.trenchChecked = true;
+                    EngageFromTrench(id, ref u, dt, now);
+                }
+                return true;
+            }
+
+            bool LeavesTrench(TrackedUnit unit, OrderState order, int rim)
+            {
+                if (terrain.HeightAt((int)order.destX, (int)order.destZ) > rim - 2)
+                    return true;
+                float dx = order.destX - unit.x, dz = order.destZ - unit.z;
+                float length = MathF.Sqrt(dx * dx + dz * dz);
+                return length > ArrivalM && terrain.RayTerrain(unit.x, rim - 1.99f, unit.z,
+                    dx / length, 0f, dz / length, length, out _);
+            }
+
+            bool EngageFromTrench(int id, ref TrackedUnit unit, float dt, float now)
+            {
+                bool engaged = false;
+                int exclude = tracker.SlotOf(id);
+                for (int slot = 0; slot < MaxSlots; slot++)
+                {
+                    int target = Acquire(id, unit.x, unit.z, slot, unit);
+                    if (target < 0 || !tracker.TryGet(target, out var enemy))
+                        continue;
+                    engaged = true;
+                    if (slot == 0 && !PrimaryBearsOn(id, ref unit, target))
+                        FaceTarget(id, ref unit, target, dt);
+                    if (!Sprinting(id, now))
+                        TryFireDirect(id, id * MaxSlots + slot, exclude, unit, UnitAim(target, enemy), false);
+                }
+                return engaged;
+            }
+
+            // F-045: idle and holding-fire units never turn the hull toward
+            // enemies. Idle still fires every live slot through its own
+            // acquisition (the turret aims, not the hull); HoldFire stays
+            // silent. This also drops one acquisition per unit per tick.
             internal void IdleAct(int id, ref TrackedUnit u, float dt, float now)
             {
                 Decelerate(id, ref u, dt, now);
-                var target = Acquire(id, u.x, u.z, 0, now);
-                if (target >= 0)
-                    FaceTarget(id, ref u, target, dt);
                 FireAll(id, ref u, dt, now);
             }
 
             internal void HoldFireAct(int id, ref TrackedUnit u, float dt, float now)
             {
                 Decelerate(id, ref u, dt, now);
-                var target = Acquire(id, u.x, u.z, 0, now);
-                if (target >= 0)
-                    FaceTarget(id, ref u, target, dt);
             }
 
             internal void AttackMoveAct(int id, ref TrackedUnit u, float dt, float now)
             {
                 var st = orders[id];
-                var maxRange = MaxRangeOf(id);
+                var maxRange = AttackMoveHoldRange(id);
+                bool indirectTarget = airWorld.indirectWeapons?.HasAttackMoveTarget(id, u) == true;
                 if (st.holding)
                 {
-                    if (!AnyEnemyInRange(id, u.x, u.z, maxRange * ResumeMargin))
+                    if (!indirectTarget && !AnyEnemyInRange(id, u.x, u.z, maxRange * ResumeMargin))
                     {
                         st.holding = false;
                         orders[id] = st;
                     }
                     else
                     {
-                        Decelerate(id, ref u, dt, now);
-                        var target = Acquire(id, u.x, u.z, 0, now);
-                        if (target >= 0)
-                            FaceTarget(id, ref u, target, dt);
-                        FireAll(id, ref u, dt, now);
+                        HoldToEngage(id, ref u, dt, now);
                         return;
                     }
                 }
                 if (!st.holding)
                 {
-                    if (AnyEnemyInRange(id, u.x, u.z, maxRange))
+                    if (indirectTarget || AnyEnemyInRange(id, u.x, u.z, maxRange))
                     {
                         st.holding = true;
                         orders[id] = st;
-                        Decelerate(id, ref u, dt, now);
-                        var target = Acquire(id, u.x, u.z, 0, now);
-                        if (target >= 0)
-                            FaceTarget(id, ref u, target, dt);
-                        FireAll(id, ref u, dt, now);
+                        HoldToEngage(id, ref u, dt, now);
                         return;
                     }
                     Travel(id, ref u, st.destX, st.destZ, dt, now);
                 }
+            }
+
+            // F-045 stationary engagement shared by both attack-move hold
+            // branches. The hull only turns when it must: frontal-armor tanks
+            // point their front plate at the threat, everyone else holds the
+            // hull still unless the primary mount cannot bear on the target
+            // (the hull then creeps or pivots until the turret can engage).
+            void HoldToEngage(int id, ref TrackedUnit u, float dt, float now)
+            {
+                Decelerate(id, ref u, dt, now);
+                var target = Acquire(id, u.x, u.z, 0, now);
+                if (target >= 0 && (frontalArmor[id] || !PrimaryBearsOn(id, ref u, target)))
+                    FaceTarget(id, ref u, target, dt);
+                FireAll(id, ref u, dt, now);
+            }
+
+            // F-045: frontal-armor tanks hold at primary-weapon range (moving
+            // until it is in range, then rotating, then resuming or picking a
+            // new enemy). Other units hold at their best slot range.
+            float AttackMoveHoldRange(int id) =>
+                (frontalArmor[id] && SlotLive(id, 0)) ? SlotRange(id, 0) : MaxRangeOf(id);
+
+            // F-045: true when the live primary mount (slot 1) can bear on
+            // the target from the current hull yaw, within aim tolerance.
+            // A broken or missing primary never bears (and yields no
+            // acquisition, so the hull holds for the turret instead).
+            bool PrimaryBearsOn(int id, ref TrackedUnit u, int target)
+            {
+                TrackedUnit t;
+                if (!tracker.TryGet(target, out t))
+                    return false;
+                return PrimaryBearsOnPoint(id, ref u, t.x, t.z);
+            }
+
+            bool PrimaryBearsOnPoint(int id, ref TrackedUnit u, float tx, float tz)
+            {
+                if (!SlotLive(id, 0))
+                    return false;
+                var mount = directMounts[id * MaxSlots];
+                float rel = WrapPi(MathF.Atan2(tx - u.x, tz - u.z) - (u.yaw + Radians(mount.Offset)));
+                // A mount that cannot slew (or has no arc) is hull-aimed: the
+                // turret snaps to the hull line, so only an aligned hull bears.
+                float allow = (mount.YawRate <= 0 || mount.HalfArc <= 0)
+                    ? AimEpsilonRad
+                    : Radians(mount.HalfArc) + AimEpsilonRad;
+                return rel <= allow && rel >= -allow;
             }
 
             internal void ChaseAct(int id, ref TrackedUnit u, float dt, float now)
@@ -776,11 +880,14 @@ namespace Sim.Core
                 }
                 else
                 {
+                    // F-045: the hull only turns for a frontal-armor tank
+                    // facing its targeted enemy, or when the primary mount
+                    // cannot bear (explicit Chase still fires every slot).
                     Decelerate(id, ref u, dt, now);
-                    FaceTarget(id, ref u, tid, dt);
+                    if (frontalArmor[id] || !PrimaryBearsOnPoint(id, ref u, t.x, t.z))
+                        FaceTarget(id, ref u, tid, dt);
                 }
-                if (indirectRange[id] <= 0f)
-                    FireAt(id, ref u, tid, dt, now);
+                FireAt(id, ref u, tid, dt, now);
             }
 
             internal void AttackGroundAct(int id, ref TrackedUnit u, float dt, float now)
@@ -794,20 +901,21 @@ namespace Sim.Core
                     Steer(id, ref u, st.attackX, st.attackZ, dt, now, stoppingRadius: holdAt);
                     return;
                 }
+                // F-045: the hull only turns when the primary mount cannot
+                // bear on the ordered point.
                 Decelerate(id, ref u, dt, now);
-                FacePoint(id, ref u, st.attackX, st.attackZ, dt);
-                if (indirectRange[id] <= 0f)
-                    FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
+                if (!PrimaryBearsOnPoint(id, ref u, st.attackX, st.attackZ))
+                    FacePoint(id, ref u, st.attackX, st.attackZ, dt);
+                FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
             }
 
-            // Take Cover: infantry kneel after 2s stationary, except against a
-            // trench lip (2-4m step) where they stand to observe/fire over it.
-            // Next to a 1m rise they kneel only in Hide; otherwise they stand
-            // for observability. Any displacement stands them back up.
-            void TrackStance(int id, ref TrackedUnit u, float now)
+            // Take Cover: infantry stand in trenches to keep firing height
+            // based on standing body size. On other terrain the local rise
+            // and time since movement determine whether they kneel.
+            void TrackStance(int id, ref TrackedUnit u, float now, bool inTrench)
             {
-                if (locomotion[id] != LocomotionClass.Leg)
-                    return;
+                if (inTrench)
+                    Stand(id, now);
                 if (u.x != lastX[id] || u.z != lastZ[id])
                 {
                     lastX[id] = u.x;
@@ -820,7 +928,7 @@ namespace Sim.Core
                     }
                     return;
                 }
-                if (now - lastMovedAt[id] < KneelStillS)
+                if (inTrench || now - lastMovedAt[id] < KneelStillS)
                     return;
                 float lip;
                 float rise;
@@ -832,10 +940,7 @@ namespace Sim.Core
                 }
                 if (rise >= 1f && rise < 2f)
                 {
-                    if (orders[id].order == UnitOrder.Hide)
-                        kneeling[id] = true;
-                    else
-                        Stand(id, now);
+                    Stand(id, now);
                     return;
                 }
                 kneeling[id] = true;
@@ -849,9 +954,6 @@ namespace Sim.Core
                     stoodAt[id] = now;
                 }
             }
-
-            // Hide seeks the nearest trench bottom this far, one scan per order.
-            public const float HideSeekM = 20f;
 
             // Highest terrain in a 5x5 window: the local rim for sit tests.
             int RimHeight(float x, float z)
@@ -869,33 +971,6 @@ namespace Sim.Core
                     }
                 }
                 return rim;
-            }
-
-            // Hide holds once the cached trench depth is reached.
-            internal void HideAct(int id, ref TrackedUnit u, float dt, float now)
-            {
-                if (locomotion[id] != LocomotionClass.Leg)
-                {
-                    Decelerate(id, ref u, dt, now);
-                    return;
-                }
-                var st = orders[id];
-                // Deep enough anywhere counts: a 1m stop radius strands units
-                // on the ramp next to a 1m-wide floor, so depth rules and
-                // only exact arrival backs it up.
-                if (terrain.HeightAt((int)u.x, (int)u.z) <= terrain.HeightAt((int)st.destX, (int)st.destZ))
-                {
-                    Decelerate(id, ref u, dt, now);
-                    return;
-                }
-                var dx = st.destX - u.x;
-                var dz = st.destZ - u.z;
-                if (dx * dx + dz * dz <= 0.09f)
-                {
-                    Decelerate(id, ref u, dt, now);
-                    return;
-                }
-                Steer(id, ref u, st.destX, st.destZ, dt, now, stoppingRadius: 0.3f);
             }
 
             // Logical base height (terrain for vehicles; eased + sit offset
@@ -1091,7 +1166,7 @@ namespace Sim.Core
                 return a;
             }
 
-            float MaxRangeOf(int id)
+            internal float MaxRangeOf(int id)
             {
                 var best = 0f;
                 for (var s = 0; s < MaxSlots; s++)

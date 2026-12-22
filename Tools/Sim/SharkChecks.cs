@@ -86,8 +86,9 @@ internal static class SharkChecks
         Require(airClass != null && airClass.Contains("quad-plus"), "asset is quad-plus");
         var detonates = Array.Find(lines, l => l.StartsWith("  detonates:", StringComparison.Ordinal));
         Require(detonates != null && detonates.Contains("1"), "asset detonates");
-        var warhead = Array.Find(lines, l => l.StartsWith("  airWarhead:", StringComparison.Ordinal));
-        Require(warhead != null && warhead.Contains("ec83bce4e4eb4bd4bfec37f251cc663d"), "asset carries Small Shaped Charge");
+        int primary = Array.IndexOf(lines, "  weapons:") + 1;
+        Require(primary > 0 && lines[primary].Contains("ec83bce4e4eb4bd4bfec37f251cc663d"),
+            "asset carries Small Shaped Charge in slot 1");
         var shape = Array.Find(lines, l => l.StartsWith("  prototypeVehicleShape:", StringComparison.Ordinal));
         Require(shape?.Trim() == "prototypeVehicleShape: 8", "asset uses the BlockyQuad prototype shape");
         Console.WriteLine("  Shark: card parity ok.");
@@ -274,26 +275,39 @@ internal static class SharkChecks
         }
     }
 
-    // F-040 trench step: a Shark Chases HoldFire infantry sitting in the
-    // trench and damages it, flying the 1 m floor down into the depression.
+    // F-040 trench step with the two F-046 postures and the same approach.
     static void TrenchStrike()
+    {
+        TrenchStrike(UnitOrder.Idle, -1.64f);
+        TrenchStrike(UnitOrder.HoldFire, -3f);
+    }
+
+    static void TrenchStrike(UnitOrder posture, float baseY)
     {
         var sim = GameplaySim.TrenchRat(1234, 8);
         int infantry = sim.Spawn(HoldInfantry(350.5f, 298.5f, 1));
         var args = SharkArgs(350, 100, 30);
         args.preferredHeight = PreferredHeight.AsLowAsPossible;
         int shark = sim.Spawn(args);
-        Require(sim.Order(infantry, UnitOrder.HoldFire) == CommandResult.Accepted, "trench infantry holds");
+        Require(sim.Order(infantry, posture) == CommandResult.Accepted, "trench infantry posture accepted");
         for (int t = 0; t < 20; t++) sim.Step(1);
-        Require(sim.View.BaseY(infantry) > -1.6f && sim.View.BaseY(infantry) < -0.4f,
-            "infantry sits in the trench, basey=" + sim.View.BaseY(infantry));
+        Require(Math.Abs(sim.View.BaseY(infantry) - baseY) < 0.01f,
+            "infantry reaches its ordered trench height, basey=" + sim.View.BaseY(infantry));
         Require(sim.Order(shark, UnitOrder.Chase, target: infantry) == CommandResult.Accepted, "shark trench chase");
         bool detonated = false;
         float minAgl = float.MaxValue;
+        float cruiseSpeed = 0f;
+        float entrySpeed = float.NaN;
         for (int t = 0; t < 900; t++)
         {
             sim.Step(1);
-            if (sim.View.IsAlive(shark)) minAgl = Math.Min(minAgl, sim.View.AltitudeAGL(shark));
+            if (sim.View.IsAlive(shark))
+            {
+                minAgl = Math.Min(minAgl, sim.View.AltitudeAGL(shark));
+                float range = 298.5f - sim.Pose(shark).z;
+                if (range > 60f) cruiseSpeed = Math.Max(cruiseSpeed, sim.View.AirSpeed(shark));
+                if (range is >= 1f and <= 4f) entrySpeed = sim.View.AirSpeed(shark);
+            }
             foreach (var e in sim.world.AirEvents)
                 if (e.kind == AirEventKind.Detonated && e.unitId == shark)
                 {
@@ -304,8 +318,10 @@ internal static class SharkChecks
         }
         Require(detonated, "shark detonates on the trench target");
         Require(!sim.View.IsAlive(shark), "shark consumed in the trench strike");
-        Require(sim.View.HP(infantry) < 10000, "trench infantry damaged, hp=" + sim.View.HP(infantry));
-        Console.WriteLine($"  trench strike: min AGL {minAgl:F2} m, infantry hp {sim.View.HP(infantry)}.");
+        int hp = sim.View.HP(infantry);
+        Require(posture == UnitOrder.Idle ? hp < 10000 : hp == 10000, $"trench infantry {posture}, HP {hp}");
+        Require(cruiseSpeed >= 20f && entrySpeed <= 10f, "Lowest Shark brakes on the trench approach");
+        Console.WriteLine($"  trench strike against {posture}: min AGL {minAgl:F2} m, infantry HP {hp}.");
     }
 
     static void WitnessPractice()
@@ -337,11 +353,13 @@ internal static class SharkChecks
         for (int i = 0; i < targets.Length; i++)
         {
             float x = WitnessPracticePlan.LaneX(i);
-            float z = WitnessPracticePlan.InfantryZ;
-            Require(sim.map.HeightAt((int)x, (int)z) == -3f &&
-                sim.map.HeightAt((int)x, (int)z - 4) == 0f, "practice trench floor and lip");
+            float z = WitnessPracticePlan.InfantryZ(i);
+            Require(world.GetSurface((int)MathF.Round(x * 100f), (int)MathF.Round(z * 100f)).ElevationCm == -300,
+                "practice infantry spawn inside the trench on its floor");
+            Require(i < sharks.Length ? z < WitnessPracticePlan.TrenchCenterZ : z > WitnessPracticePlan.TrenchCenterZ,
+                "visible infantry are on the Shark side and reserves are on the far side");
             targets[i] = sim.Spawn(HoldInfantry(x, z, 1));
-            match.IssueOrder(targets[i], UnitOrder.HoldFire);
+            match.IssueOrder(targets[i], i < sharks.Length ? UnitOrder.Idle : UnitOrder.HoldFire);
         }
         for (int i = 0; i < sharks.Length; i++)
         {
@@ -353,8 +371,14 @@ internal static class SharkChecks
         match.Advance(10f);
         Require(sharks.All(id => sim.View.IsAlive(id) && sim.View.GetOrder(id) == UnitOrder.HoldFire),
             "practice Sharks start alive on Hold Fire");
-        Require(targets.All(id => sim.View.HP(id) == 10000 && sim.View.GetOrder(id) == UnitOrder.HoldFire &&
-            Math.Abs(sim.View.BaseY(id) + 1f) < 0.05f), "practice infantry hold in the trench");
+        for (int i = 0; i < targets.Length; i++)
+        {
+            int id = targets[i];
+            bool inStrikeLane = i < sharks.Length;
+            float expectedBase = inStrikeLane ? -1.64f : -3f;
+            Require(sim.View.HP(id) == 10000 && sim.View.GetOrder(id) == (inStrikeLane ? UnitOrder.Idle : UnitOrder.HoldFire) &&
+                Math.Abs(sim.View.BaseY(id) - expectedBase) <= 0.01f, "practice infantry reach their trench postures");
+        }
 
         for (int i = 0; i < sharks.Length; i++)
         {
@@ -363,27 +387,10 @@ internal static class SharkChecks
             if (lowest)
                 Require(Math.Abs(sim.View.AltitudeAGL(attacker) - 1f) <= 0.1f, "Lowest strike starts at deck clearance");
             match.IssueOrder(attacker, UnitOrder.Chase, target: target);
-            float cruiseSpeed = 0f;
-            float entrySpeed = float.NaN;
-            void SampleApproach(float _)
-            {
-                if (!sim.View.IsAlive(attacker)) return;
-                var pose = sim.Pose(attacker);
-                float range = WitnessPracticePlan.InfantryZ - pose.z;
-                if (range > 60f) cruiseSpeed = Math.Max(cruiseSpeed, sim.View.AirSpeed(attacker));
-                if (range is >= 1f and <= 4f) entrySpeed = sim.View.AirSpeed(attacker);
-            }
-            if (lowest) match.AfterTick += SampleApproach;
             var impact = RequireDetonation(attacker, 20f);
             Console.WriteLine($"  practice lane {i}: ({impact.x:F2}, {impact.y:F2}, {impact.z:F2}) pitch {impact.pitch:F2}, target HP {sim.View.HP(target)}.");
             Require(sim.View.HP(target) < 10000, "practice lane damages its target: " + i);
             Require(targets.Skip(i + 1).All(id => sim.View.HP(id) == 10000), "practice leaves reserve targets intact");
-            if (lowest)
-            {
-                match.AfterTick -= SampleApproach;
-                Console.WriteLine($"    Lowest cruise {cruiseSpeed:F1} m/s, pre-lip {entrySpeed:F1} m/s.");
-                Require(cruiseSpeed >= 20f && entrySpeed <= 10f, "Lowest Shark brakes on the trench approach");
-            }
         }
 
         // Replay oblique approaches to the two spare tank positions from
@@ -450,19 +457,24 @@ internal static class SharkChecks
         Console.WriteLine("  short oblique strikes: both starts damaged infantry within 4 s.");
     }
 
-    // F-040 OWA weapon conditions: ExplicitOnly Sharks never self-engage.
-    // AttackMove marches past a nearby enemy and Idle holds next to one;
-    // only Chase/AttackGround (covered above) dive.
+    // Attack Move triggers the terminal payload in the default engagement mode.
+    // The same default still forbids an unprompted dive on Idle.
     static void OwaWeaponConditions()
     {
         var march = GameplaySim.Flat(2000, 2000, 1234, 8);
-        int foe = march.Spawn(GroundTank(1000, 1000, 1));
-        int shark = march.Spawn(SharkArgs(1000, 400, 30));
+        int foe = march.Spawn(GroundTank(1000, 1000, 1, direct: 0));
+        var args = SharkArgs(1000, 400, 30);
+        args.preferredHeight = PreferredHeight.AsLowAsPossible;
+        int shark = march.Spawn(args);
         Require(march.Order(shark, UnitOrder.AttackMove, 1000, 1600) == CommandResult.Accepted, "shark attack move");
-        for (int t = 0; t < 500; t++) march.Step(1);
-        Require(march.View.IsAlive(shark), "attack move never detonates the shark");
-        Require(!march.world.AirEvents.Any(e => e.kind == AirEventKind.Detonated), "attack move fires no warhead");
-        Require(march.View.HP(foe) == 180000, "attack move holds fire past the enemy");
+        bool detonated = false;
+        for (int t = 0; t < 500 && !detonated; t++)
+        {
+            march.Step();
+            detonated = march.world.AirEvents.Any(e => e.unitId == shark && e.kind == AirEventKind.Detonated);
+        }
+        Require(detonated && !march.View.IsAlive(shark) && march.View.HP(foe) < 180000,
+            "explicit Attack Move detonates the Shark and damages the tank within 500 ticks");
 
         var idle = GameplaySim.Flat(2000, 2000, 1234, 8);
         int near = idle.Spawn(GroundTank(520, 500, 1));
@@ -471,6 +483,6 @@ internal static class SharkChecks
         Require(idle.View.IsAlive(holder), "explicit-only idles next to the enemy");
         Require(idle.View.HP(near) == 180000, "explicit-only holds fire on idle");
         Require(!idle.world.AirEvents.Any(e => e.kind == AirEventKind.Detonated), "idle fires no warhead");
-        Console.WriteLine("  weapon conditions: AttackMove and Idle hold fire, Chase dives.");
+        Console.WriteLine("  weapon conditions: Attack Move damages the tank and default Idle holds fire.");
     }
 }

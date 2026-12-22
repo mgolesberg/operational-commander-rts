@@ -12,12 +12,11 @@ namespace OCP
         static readonly (Command command, string label, string icon, string description)[] Commands =
         {
             (Command.AttackMove, "Attack move", ".....#.../....###../...#####./.....#.../.....#.../.......#./..#...#../...#.#.../....#....", "Advance to firing range. Click an enemy to chase."),
-            (Command.Stop, "Stop", "........./........./..#####../..#####../..#####../..#####../..#####../........./.........", "Stop and fire at will."),
+            (Command.Stop, "Stop", "........./........./..#####../..#####../..#####../..#####../..#####../........./.........", "Stop movement and follow the current engagement mode."),
             (Command.PriorityMove, "Priority Move", "........./....#..../.....#.../......#../.#######./......#../.....#.../....#..../.........", "Move and fire along the way."),
-            (Command.HoldFire, "Hold fire", "........./..##.##../..##.##../..##.##../..##.##../..##.##../..##.##../..##.##../.........", "Hold position and withhold fire."),
+            (Command.HoldFire, "Hold fire", "........./..##.##../..##.##../..##.##../..##.##../..##.##../..##.##../..##.##../.........", "Hold position and withhold fire. Infantry lower to the trench floor."),
             (Command.AttackGround, "Attack ground", "....#..../....#..../..#####../..#...#../###.#.###/..#...#../..#####../....#..../....#....", "Fire at point."),
             (Command.QuietMove, "Quiet Move", "........./........./....#..../.....#.../..#####../.....#.../....#..../........./.........", "Move without firing."),
-            (Command.Hide, "Hide", "........./....#..../...###.../..#####../.#######./..#...#../..#...#../........./.........", "Seek trench cover and hold fire."),
             (Command.Unload, "Unload", "....#..../....#..../....#..../.#..#..#./..#.#.#../...###.../....#..../.#######./.........", "Dismount infantry from selected transports."),
             (Command.Land, "Land", "....#..../....#..../....#..../..#.#.#../...###.../....#..../........./..#####../.........", "Land and stop at the selected point."),
             (Command.FlightHeight, "Flight height", "........./....#..../....#..../....#..../..#####../........./........./........./.........", "Cycle preferred flight altitude (H)."),

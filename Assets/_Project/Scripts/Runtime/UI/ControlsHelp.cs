@@ -71,7 +71,7 @@ namespace OCP
             GUILayout.Label("Right-click ground / ally: move + fire");
             GUILayout.Label("Infantry + right-click friendly transport: board");
             GUILayout.Label("A, click: attack-move (enemy = chase)");
-            GUILayout.Label("S: stop and fire at will");
+            GUILayout.Label("S: stop and resume the selected engagement mode");
             GUILayout.Label("D, click: priority move (move and fire)");
             GUILayout.Label("F: hold fire. Double-tap F, then click: quiet move.");
             GUILayout.Label("G, click: fire at point");

@@ -10,7 +10,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a1f36cfdaebd5b94f9f35a715a82e236, type: 3}
-  m_Name: SelfPropelledMediumMortar
+  m_Name: SubOrbitalSPG
   m_EditorClassIdentifier: OCP.Runtime::OCP.UnitDef
   designerNotes: 
   flavorText: 
@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: artillery
+  strategicSymbol: mortar
   health: 82000
   directArmor: 7000
   blastArmor: 10000
@@ -68,7 +69,7 @@ MonoBehaviour:
   weapons:
   - {fileID: 11400000, guid: 49d78075203b419890406d40383303b3, type: 2}
   - {fileID: 11400000, guid: 2970538ef0f83c5439b5bafcbbc14b5a, type: 2}
-  projectileAmmoCapacity: 72000000i
+  projectileAmmoCapacity: 72000000
   directMounts:
   - mountSpot: 
     mountDirectionDeg: 0

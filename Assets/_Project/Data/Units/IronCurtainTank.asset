@@ -20,6 +20,7 @@ MonoBehaviour:
   naval: 0
   unitClass: vehicle
   specializedClass: armor
+  strategicSymbol: 
   health: 180000
   directArmor: 14000
   blastArmor: 24000

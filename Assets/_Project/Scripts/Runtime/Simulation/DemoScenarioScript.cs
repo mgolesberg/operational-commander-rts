@@ -83,7 +83,7 @@ namespace OCP
                     if (unit.Domain == DirectFireDomain.Infantry) KilledEnemyInfantry++;
                     else KilledEnemyVehicles++;
                 }
-                PushLog("Unit " + unit.Id + " destroyed");
+                PushLog($"Unit {unit.Id} destroyed at {clock:F1}s");
             }
         }
 
@@ -242,8 +242,8 @@ namespace OCP
             // Blue specialists.
             var tank = scene.SpawnUnit(scene.tankDef, 0, 120f, 200f);
             scene.Match.IssueOrder(tank, UnitOrder.Idle);
-            var hider = scene.SpawnUnit(scene.infantryDef, 0, 120f, 160f);
-            scene.Match.IssueOrder(hider, UnitOrder.Hide);
+            var holder = scene.SpawnUnit(scene.infantryDef, 0, 120f, 160f);
+            scene.Match.IssueOrder(holder, UnitOrder.HoldFire);
             var gunner = scene.SpawnUnit(scene.infantryDef, 0, 120f, 240f);
             scene.Match.IssueOrder(gunner, UnitOrder.AttackGround, 320f, 200f);
             // Red holders.
@@ -330,8 +330,8 @@ namespace OCP
             for (int i = 0; i < WitnessPracticePlan.InfantryCount; i++)
             {
                 int infantry = scene.SpawnUnit(scene.infantryDef, enemy, WitnessPracticePlan.LaneX(i),
-                    WitnessPracticePlan.InfantryZ);
-                scene.Match.IssueOrder(infantry, UnitOrder.HoldFire);
+                    WitnessPracticePlan.InfantryZ(i), initialYaw: 0f);
+                scene.Match.IssueOrder(infantry, i < WitnessPracticePlan.SharkCount ? UnitOrder.Idle : UnitOrder.HoldFire);
             }
         }
 
@@ -347,16 +347,13 @@ namespace OCP
         }
 
         // Trench Rat test: 5 infantry start on the trench floor with an
-        // enemy tank 300m north. The trench is open on the south
-        // (friendly) side via a -1m ramp step; the north lip stays a
-        // full wall. They wait 5s in the trench on Hide (feet on -3,
-        // head below -1) so the hold is visible, then swap to Idle and
-        // rise to the sit (rim-1, head out) to fire from the trench.
-        // Nobody leaves: the cell markers stay over the trench.
+        // enemy tank 300m north facing the trench on Idle. After 5s on Hold
+        // Fire the infantry go Idle and rise until 36 cm clears the north lip.
+        // The south ramp gives players a clear route out for manual orders.
         void SpawnTrenchRat()
         {
             var enemy = scene.playerSide == 0 ? 1 : 0;
-            trenchTank = scene.SpawnUnit(scene.tankDef, enemy, 350f, 600f);
+            trenchTank = scene.SpawnUnit(scene.tankDef, enemy, 350f, 600f, initialYaw: Mathf.PI);
             scene.Match.IssueOrder(trenchTank, UnitOrder.Idle);
             var placed = 0;
             for (var x = 340; x <= 360 && placed < 5; x += 5)
@@ -364,9 +361,10 @@ namespace OCP
                 var floor = FindTrenchFloor(x);
                 if (floor < 0)
                     continue;
-                var id = scene.SpawnUnit(scene.infantryDef, scene.playerSide, x + 0.5f, floor + 0.5f);
+                var id = scene.SpawnUnit(scene.infantryDef, scene.playerSide, x + 0.5f, floor + 0.5f,
+                    initialYaw: 0f);
                 trenchIds.Add(id);
-                scene.Match.IssueOrder(id, UnitOrder.Hide);
+                scene.Match.IssueOrder(id, UnitOrder.HoldFire);
                 placed++;
             }
         }
@@ -471,7 +469,7 @@ namespace OCP
                 if (Sim.IsAlive(id))
                     scene.Match.IssueOrder(id, UnitOrder.Idle);
             }
-            PushLog("Trench team rising to the sit, weapons free");
+            PushLog("Trench team rising to firing height, weapons free");
         }
 
         // Order Queue verification (F-001 + F-002): a blue idle squad
@@ -479,7 +477,7 @@ namespace OCP
         // player and nothing shoots back: select blue, queue legs with
         // Shift+M/A/G or shift+right-click, S clears the queue, and
         // walk the attack modes (attack-move, chase, attack-ground)
-        // onto the Hide tank. Camera: F1-F4 recall views, Ctrl+F1-F4
+        // onto the tank on Hold Fire. Camera: F1-F4 recall views, Ctrl+F1-F4
         // stores, I/J/K/L rotates right-handed, ' jumps to selection.
         // Crucible assault: hostile trench lines at 1/3/5 km from the north
         // edge, armor and extra infantry across the north half, Sovereigns on
@@ -503,7 +501,8 @@ namespace OCP
                     _ => throw new System.ArgumentOutOfRangeException(nameof(record.Kind))
                 };
                 int id = scene.SpawnUnit(def, record.Side, record.X, record.Z,
-                    initialYaw: record.Yaw, maxTargetZ: record.MaxTargetZ);
+                    initialYaw: record.Yaw, maxTargetZ: record.MaxTargetZ, engageMode: record.EngageModeOverride,
+                    autoEngageDistance: record.EngageDistance);
                 scene.Match.IssueOrder(id, UnitOrder.Idle);
             });
             PushLog("Crucible assault: trenches held, sovereigns/mortars gated, spawn at the south lip");
@@ -521,7 +520,7 @@ namespace OCP
                 CrucibleAssaultPlan.SpawnX + jx, CrucibleAssaultPlan.SpawnZ + jz,
                 initialYaw: Mathf.PI, initialAltitudeM: altitudeM);
             scene.Match.IssueOrder(id, UnitOrder.Move, CrucibleAssaultPlan.RallyX, CrucibleAssaultPlan.RallyZ);
-            PushLog("Spawned " + def.name + ", quiet move 2 km north");
+            PushLog($"Spawned {def.name} ({id}) at {clock:F1}s, quiet move 2 km north");
         }
 
         // Friendly-only probe for the large maps: five infantry, a buggy, a
@@ -560,7 +559,7 @@ namespace OCP
                 scene.SpawnUnit(scene.infantryDef, scene.playerSide, 100f, 170f + i * 20f);
             scene.SpawnUnit(scene.buggyDef, scene.playerSide, 100f, 140f);
             var t1 = scene.SpawnUnit(scene.tankDef, enemy, 300f, 200f, initialHealth: int.MaxValue);
-            scene.Match.IssueOrder(t1, UnitOrder.Hide);
+            scene.Match.IssueOrder(t1, UnitOrder.HoldFire);
         }
 
         void SpawnBuggyVsInfantry()
@@ -718,17 +717,17 @@ namespace OCP
                 GUI.Label(new Rect(10f, y, 800f, 20f),
                     "Spawn at the south lip, quiet move 2 km north -- sovereigns gated to 3.5 km, mortars to 5.5 km");
                 y += 22f;
-                var defs = new[] { scene.infantryDef, scene.buggyDef, scene.tankDef, scene.mortarDef, scene.sovereignDef };
-                var names = new[] { "Spawn Grunt", "Spawn Buggy", "Spawn Tank", "Spawn Mortar", "Spawn Sovereign" };
+                var defs = new[] { scene.infantryDef, scene.buggyDef, scene.tankDef, scene.mortarDef, scene.sovereignDef, scene.battlestarDef };
+                var names = new[] { "Spawn Grunt", "Spawn Buggy", "Spawn Tank", "Spawn Sub-Orbital SPG", "Spawn Sovereign", "Spawn Battlestar" };
                 for (int i = 0; i < defs.Length; i++)
                 {
                     if (defs[i] != null && GUI.Button(new Rect(10f + i * 130f, y, 124f, 24f), names[i]))
                         SpawnAssaultFriendly(defs[i]);
                 }
                 y += 30f;
-                var airDefs = new[] { scene.witnessDef, scene.retributionDef, scene.santiagoDef, scene.sharkDef };
-                var airNames = new[] { "Spawn Witness", "Spawn Retribution", "Spawn Santiago", "Spawn Shark" };
-                var airAltitudes = new[] { 250f, 1500f, 250f, 50f };
+                var airDefs = new[] { scene.witnessDef, scene.retributionDef, scene.sharkDef };
+                var airNames = new[] { "Spawn Witness", "Spawn Retribution", "Spawn Shark" };
+                var airAltitudes = new[] { 250f, 1500f, 50f };
                 for (int i = 0; i < airDefs.Length; i++)
                 {
                     if (airDefs[i] != null && GUI.Button(new Rect(10f + i * 130f, y, 124f, 24f), airNames[i]))

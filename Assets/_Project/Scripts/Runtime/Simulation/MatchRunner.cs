@@ -34,16 +34,6 @@ namespace OCP
                 queue ? 1 : 0, (ushort)order));
         }
 
-        internal bool UnitHasAmmo(int id) => world.HasLimitedAmmo(id);
-        internal bool UnitSavesAmmo(int id) => world.SavesAmmo(id);
-
-        internal void IssueAmmoPolicy(int id, bool save)
-        {
-            if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)
-                pendingOrders.Add(new Command(unit.Team, (uint)pendingOrders.Count,
-                    CommandKind.SetAmmoPolicy, (uint)id, x: save ? 1 : 0));
-        }
-
         public void IssueAirPreference(int id, PreferredHeight preference)
         {
             if (world.TryGetUnit((uint)id, out var unit) && unit.Health > 0)

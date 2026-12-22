@@ -14,12 +14,14 @@ if (args.Length == 0)
     CombatSceneChecks.Run();
     InfantryChecks.Run();
     ArtilleryBurstChecks.Run();
+    PropelledEngagementChecks.Run();
     CrucibleBattleChecks.Run();
     CrucibleAssaultChecks.Run();
     AirChecks.Run();
     WitnessChecks.Run();
     QuadChecks.Run();
     SharkChecks.Run();
+    RotationChecks.Run();
 }
 else if (args[0] == "export-editor-presets")
     LargeMapEditorChecks.Export();
@@ -39,12 +41,16 @@ else if (args[0] == "quad")
     QuadChecks.Run();
 else if (args[0] == "shark")
     SharkChecks.Run();
+else if (args[0] == "rotation")
+    RotationChecks.Run();
 else if (args[0] == "movement-cards")
     MovementCardChecks.Run();
 else if (args[0] == "combat-scenes")
     CombatSceneChecks.Run();
 else if (args[0] == "infantry")
     InfantryChecks.Run();
+else if (args[0] == "engagement")
+    PropelledEngagementChecks.Run();
 else if (args[0] == "artillery-burst")
     ArtilleryBurstChecks.Run();
 else if (args[0] == "benchmark-barrage")

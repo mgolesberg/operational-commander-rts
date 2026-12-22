@@ -67,10 +67,14 @@ internal static class CrucibleBattleChecks
                     $"center order on unit {id}");
         }
         if (small)
-            Require(world.IndirectLaunchCount == 18 && world.IndirectLaunches.Count == 18,
-                "both sides launch all eighteen opening artillery rounds while idle");
-        if (small)
         {
+            Require(world.IndirectLaunchCount == 0, "artillery outside Crucible Assault defaults to explicit orders");
+            for (int id = 0; id < world.Count; id++)
+                if (world.HasLimitedAmmo(id))
+                    match.IssueOrder(id, UnitOrder.AttackMove, 5000, 5000);
+            match.Advance(.101f);
+            Require(world.IndirectLaunchCount == 18 && world.IndirectLaunches.Count == 18,
+                "both sides launch all eighteen opening artillery rounds on Attack Move");
             int mortars = 0, howitzers = 0;
             foreach (var launch in world.IndirectLaunches)
             {

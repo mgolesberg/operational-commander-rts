@@ -54,8 +54,8 @@ namespace OCP
         [Header("Presentation")]
         [Min(1f)] public float symbolShowBelowPixels = 14f;
         [Min(1f)] public float symbolModelReturnPixels = 14f;
-        [Tooltip("Base symbol width at 1080p, before the 20% display scale.")]
-        [Min(1f)] public float symbolWidthPixels = 24f;
+        [Tooltip("Symbol width in pixels at the 1080p reference height; scales with viewport height.")]
+        [Min(1f)] public float symbolWidthPixels = 28f;
         public float tracerLife = 0.8f;
         public float tracerWidth = 0.15f;
         public int tracerPoolSize = 64;
@@ -197,6 +197,8 @@ namespace OCP
             a.reverseMoveDistance = def.reverseMoveDistanceM;
             a.rotRadS = def.rotationDegS * Mathf.Deg2Rad;
             a.turnRadius = def.turnRadiusM;
+            if (System.Enum.TryParse(def.engageMode, true, out EngageMode engagement))
+                a.engageMode = engagement;
             if (def.air)
             {
                 a.airClass = def.airMovementClass?.Trim().ToLowerInvariant() switch
@@ -221,22 +223,22 @@ namespace OCP
                 a.detonates = def.detonates;
                 if (System.Enum.TryParse(def.preferredHeight, true, out PreferredHeight preferred))
                     a.preferredHeight = preferred;
-                if (System.Enum.TryParse(def.engageMode, true, out EngageMode engagement))
-                    a.engageMode = engagement;
                 a.hardpoints = def.hardpoints;
                 a.gravityBombCapable = def.gravityBombCapable;
                 if (def.secondsToTopSpeed > 0f)
                     a.forwardAcceleration = a.topSpeed / def.secondsToTopSpeed;
                 if (def.secondsToBrake > 0f)
                     a.braking = a.topSpeed / def.secondsToBrake;
-                if (a.detonates && def.airWarhead != null)
+                var payload = def.TerminalWarhead;
+                if (payload != null)
                 {
-                    a.warheadForwardReachCm = Mathf.RoundToInt(def.airWarhead.forwardDamageReachM * 100f);
-                    a.warheadMaxDirectMhp = checked(def.airWarhead.maxDirectionalDamage * 1000);
-                    a.warheadBlastMhp = checked(def.airWarhead.maxBlastDamage * 1000);
-                    a.warheadFragMhp = checked(def.airWarhead.maxFragDamage * 1000);
-                    a.warheadLethalCm = Mathf.RoundToInt(def.airWarhead.lethalRadiusM * 100f);
-                    a.warheadCasualtyCm = Mathf.RoundToInt(def.airWarhead.casualtyRadiusM * 100f);
+                    a.warheadForwardReachCm = Mathf.RoundToInt(payload.forwardDamageReachM * 100f);
+                    a.warheadMaxDirectMhp = checked(payload.maxDirectionalDamage * 1000);
+                    a.warheadBlastMhp = checked(payload.maxBlastDamage * 1000);
+                    a.warheadFragMhp = checked(payload.maxFragDamage * 1000);
+                    a.warheadLethalCm = Mathf.RoundToInt(payload.lethalRadiusM * 100f);
+                    a.warheadCasualtyCm = Mathf.RoundToInt(payload.casualtyRadiusM * 100f);
+                    a.warheadCanTargetAir = payload.canTargetAir;
                 }
             }
             return a;
@@ -290,7 +292,10 @@ namespace OCP
             a.armorMax = 0f;
             a.armorDirect = def.directArmor;
             a.armorBlast = def.blastArmor;
-            if (def.HasAbility("frontal_armor"))
+            // F-045: the hull-facing rule keys off the ability, not the armor
+            // values, so future non-frontal armor stays opt-in.
+            a.frontalArmor = def.HasAbility("frontal_armor");
+            if (a.frontalArmor)
             {
                 a.armorMin = BodyArmor.FrontalArmorMin;
                 a.armorMax = BodyArmor.FrontalArmorMax;
@@ -310,10 +315,12 @@ namespace OCP
 
         internal int SpawnUnit(UnitDef def, int side, float x, float z, bool interiorFixture = false,
             int? initialHealth = null, float? initialYaw = null, bool startLanded = false, float initialAltitudeM = 0f,
-            float maxTargetZ = 0f)
+            float maxTargetZ = 0f, EngageMode? engageMode = null, AutoEngageDistance autoEngageDistance = default)
         {
             var yaw = initialYaw ?? (side == playerSide ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f);
             var a = MovementArgs(def, side, x, z, yaw, interiorFixture, maxTargetZ);
+            a.engageMode = engageMode ?? a.engageMode;
+            a.autoEngageDistance = autoEngageDistance;
             a.startLanded = startLanded;
             a.spawnAltM = initialAltitudeM;
             ApplyArmor(ref a, def, WeaponId);
@@ -324,7 +331,7 @@ namespace OCP
             for (var s = 0; s < slotCount; s++)
             {
                 var w = def.weapons[s];
-                if (w == null)
+                if (w == null || s == 0 && a.detonates && w == def.TerminalWarhead)
                     continue;
                 if (w is PropelledWeaponDef propelled)
                 {
@@ -344,7 +351,8 @@ namespace OCP
             Presentation.SpawnView(id, def, side, x, z);
             for (var s = 0; s < slotCount; s++)
             {
-                if (def.weapons[s] is PropelledWeaponDef propelled && propelled.flight == PropelledFlight.Ballistic)
+                if (def.weapons[s] is PropelledWeaponDef propelled && propelled.flight == PropelledFlight.Ballistic &&
+                    !(s == 0 && a.detonates && propelled == def.TerminalWarhead))
                 {
                     Presentation.EnsureBattery();
                     var capacity = s < def.projectileAmmoCapacity.Count ? def.projectileAmmoCapacity[s] : 0;

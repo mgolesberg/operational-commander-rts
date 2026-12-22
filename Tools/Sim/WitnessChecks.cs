@@ -145,8 +145,8 @@ internal static class WitnessChecks
         Require(airClass.Contains("forward-only"), assetName + " is forward-only");
         var assist = lines.Single(l => l.StartsWith("  takeoffAssist:", StringComparison.Ordinal));
         Require(assist.Contains(movement.TakeoffAssist ? "1" : "0"), assetName + " assist matches card");
-        var warhead = lines.Single(l => l.StartsWith("  airWarhead:", StringComparison.Ordinal));
-        Require(warhead.Contains(warheadGuid), assetName + " carries its card warhead");
+        int primary = Array.IndexOf(lines, "  weapons:") + 1;
+        Require(primary > 0 && lines[primary].Contains(warheadGuid), assetName + " carries its card warhead in slot 1");
         var detonates = lines.Single(l => l.StartsWith("  detonates:", StringComparison.Ordinal));
         Require(detonates.Contains("1"), assetName + " detonates");
         Console.WriteLine($"  {assetName}: card parity ok.");

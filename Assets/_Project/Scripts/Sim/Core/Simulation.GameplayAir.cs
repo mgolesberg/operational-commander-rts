@@ -35,7 +35,11 @@ namespace Sim.Core
             readonly bool[] isAir;
             readonly AirMovementClass[] airClass;
             readonly bool[] detonates;
-            readonly bool[] engageAny;
+            readonly bool[] warheadCanTargetAir;
+
+            internal bool IsDetonating(int id) => detonates[id];
+            internal bool CanDiveAtAircraft(int id) => warheadCanTargetAir[id];
+            bool CanDiveAt(int id, int target) => warheadCanTargetAir[id] || !IsAircraftTarget(target);
             readonly bool[] takeoffAssist;
             readonly bool[] gravityCapable;
             internal readonly PreferredHeight[] prefHeight;
@@ -219,11 +223,14 @@ namespace Sim.Core
 
             void InitAir(int id, SpawnArgs a)
             {
+                // The position registry can give this slot to a ground reinforcement.
+                if (isAir[id])
+                    airSlots.Remove(id);
                 bool air = a.airClass != AirMovementClass.None;
                 isAir[id] = air;
                 airClass[id] = a.airClass;
                 detonates[id] = air && a.detonates;
-                engageAny[id] = air && a.engageMode == EngageMode.AnyTarget;
+                warheadCanTargetAir[id] = a.warheadCanTargetAir;
                 takeoffAssist[id] = air && a.takeoffAssist;
                 gravityCapable[id] = air && a.gravityBombCapable;
                 prefHeight[id] = a.preferredHeight;
@@ -251,10 +258,12 @@ namespace Sim.Core
                 landings[id] = default;
                 airHoldPoints[id] = air ? new AirHoldPoint { Set = true, X = a.x, Z = a.z } : default;
                 owaApproaches[id] = default;
+                airAdvisories[id] = default;
                 if (air)
                 {
                     airCheckPhase[id] = PickAirCheckPhase(airWorld.Seed, id);
-                    airSlots.Add(id);
+                    // Keep contact resolution in the same ID order as checkpoint restore.
+                    airSlots.Insert(~airSlots.BinarySearch(id), id);
                     float ground = terrain.HeightAt((int)a.x, (int)a.z);
                     if (a.startLanded)
                     {
@@ -306,8 +315,10 @@ namespace Sim.Core
                     DecelerateAir(id, ref u, dt);
                     return;
                 }
-                int autoTarget = (order == UnitOrder.AttackMove || order == UnitOrder.Idle && queued[id].Count == 0)
-                    && AirMayAutoEngage(id) ? AirAcquire(id, u, now) : -1;
+                bool acquire = order == UnitOrder.AttackMove ||
+                    order == UnitOrder.Idle && queued[id].Count == 0 && (!detonates[id] || engageAny[id]) ||
+                    order == UnitOrder.PriorityMove && detonates[id] && engageAny[id];
+                int autoTarget = acquire ? AirAcquire(id, u, now) : -1;
                 // Use the advisory from the latest scheduled scan. Waypoint and
                 // separation steering share a turn, while edge avoidance may
                 // apply its own additional yaw/bank step.
@@ -322,10 +333,6 @@ namespace Sim.Core
                 if (order == UnitOrder.Land)
                 {
                     AirLanding(id, ref u, dt, now);
-                }
-                else if (order == UnitOrder.Hide)
-                {
-                    AirHold(id, ref u, dt, now, terrainH, pref);
                 }
                 else if (order == UnitOrder.Idle || order == UnitOrder.HoldFire)
                 {
@@ -343,6 +350,11 @@ namespace Sim.Core
                 }
                 else if (order == UnitOrder.Move || order == UnitOrder.PriorityMove)
                 {
+                    if (autoTarget >= 0)
+                    {
+                        AirEngage(id, ref u, autoTarget, dt, now, terrainH, pref);
+                        return;
+                    }
                     float dx = orders[id].destX, dz = orders[id].destZ;
                     if (AirTravel(id, ref u, dx, dz, pref, topSpeed[id], dt, now))
                     {
@@ -372,7 +384,8 @@ namespace Sim.Core
                 {
                     int target = orders[id].targetId;
                     TrackedUnit t;
-                    if (target < 0 || !IsAlive(target) || IsInside(target) || !tracker.TryGet(target, out t))
+                    if (!IsAlive(target) || IsInside(target) || detonates[id] && !CanDiveAt(id, target) ||
+                        !tracker.TryGet(target, out t))
                     {
                         ResetOwaApproach(id);
                         DecelerateAir(id, ref u, dt);
@@ -407,37 +420,20 @@ namespace Sim.Core
                 }
             }
 
-            bool AirMayAutoEngage(int id)
-            {
-                if (!detonates[id]) return true;
-                return engageAny[id];
-            }
-
             int AirAcquire(int id, float x, float z, int slot, float now) => Acquire(id, x, z, slot, now);
 
             int AirAcquire(int id, TrackedUnit u, float now)
             {
+                // The terminal payload uses the OWA's provisional 1000 m sensor radius.
+                if (detonates[id])
+                    return AcquirePropelledTarget(id, u.x, u.z, 1000000L, warheadCanTargetAir[id]);
+
                 int best = -1;
                 for (int s = 0; s < MaxSlots; s++)
                 {
                     if (!SlotLive(id, s)) continue;
                     int t = Acquire(id, u.x, u.z, s, now);
                     if (t >= 0 && (best < 0 || t < best)) best = t;
-                }
-                if (best >= 0 || !detonates[id])
-                    return best;
-                // Munitions without guns still pick the nearest enemy inside
-                // the provisional 1000 m sensor radius.
-                int found = tracker.Query(u.x, u.z, 1000f, queryBuf, maxUnits);
-                long bestD2 = long.MaxValue;
-                long ox = MmRound(u.x), oz = MmRound(u.z);
-                for (int k = 0; k < found; k++)
-                {
-                    var c = tracker.Slot(queryBuf[k]);
-                    if (!IsTargetCandidate(id, c.id, false))
-                        continue;
-                    long d2 = DistanceSquaredMm(c, ox, oz);
-                    if (d2 < bestD2) { bestD2 = d2; best = c.id; }
                 }
                 return best;
             }
@@ -471,7 +467,7 @@ namespace Sim.Core
                     return;
                 if (detonates[id])
                 {
-                    float aimY = BaseY(target) + TopHeightM(target) * 0.5f;
+                    float aimY = UnitAim(target, t).Y / 1000000f;
                     AirDiveToTarget(id, ref u, t.x, aimY, t.z, dt, target);
                     return;
                 }
@@ -1402,7 +1398,7 @@ namespace Sim.Core
                     FinishOrder(id);
                     return;
                 }
-                if (order == UnitOrder.Idle || order == UnitOrder.HoldFire || order == UnitOrder.Hide ||
+                if (order == UnitOrder.Idle || order == UnitOrder.HoldFire ||
                     order == UnitOrder.Board)
                 {
                     SetBaseY(id, terrainH);

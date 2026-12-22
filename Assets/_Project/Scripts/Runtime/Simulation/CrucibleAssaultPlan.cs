@@ -86,6 +86,10 @@ namespace OCP
             public readonly float Z;
             public readonly float Yaw;
             public readonly float MaxTargetZ;
+            public EngageMode? EngageModeOverride =>
+                Kind == UnitKind.Mortar || Kind == UnitKind.Sovereign ? EngageMode.AnyTarget : (EngageMode?)null;
+            public AutoEngageDistance EngageDistance =>
+                EngageModeOverride.HasValue ? AutoEngageDistance.Full : AutoEngageDistance.ThreeQuarters;
 
             public Spawn(UnitKind kind, int side, float x, float z, float yaw, float maxTargetZ)
             {

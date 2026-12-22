@@ -94,7 +94,7 @@ namespace Sim.Tests
             {
                 Order(0, 1, infantry, OCP.UnitOrder.AttackGround, x: 12000, y: 10000, queue: true),
                 Order(0, 0, infantry, OCP.UnitOrder.AttackMove, x: 13000, y: 10000),
-                Order(1, 0, infantry, OCP.UnitOrder.Hide),
+                Order(1, 0, infantry, OCP.UnitOrder.HoldFire),
                 Order(0, 2, infantry, OCP.UnitOrder.Chase, x: carrier, queue: true),
                 Order(0, 3, infantry, OCP.UnitOrder.Chase, x: enemy, queue: true)
             });
@@ -129,8 +129,8 @@ namespace Sim.Tests
             Require(restored.Step(unload)[0] == CommandResult.Accepted && Hash(world) == Hash(restored),
                 "restored carrier unloads the same rider to the same position");
             Require(!book.IsRiding(infantry), "Unload returns the rider to the map");
-            world.Step(new[] { Order(0, 0, infantry, OCP.UnitOrder.Hide) });
-            Require(book.GetOrder(infantry) == OCP.UnitOrder.Hide, "Hide is accepted through Step");
+            Require(world.Step(new[] { Order(0, 0, infantry, (OCP.UnitOrder)1) })[0] == CommandResult.Invalid,
+                "retired order value is rejected through Step");
             world.Step(new[] { Order(0, 0, infantry, OCP.UnitOrder.HoldFire) });
             Require(book.GetOrder(infantry) == OCP.UnitOrder.HoldFire, "Hold Fire is accepted through Step");
             world.Step(new[]
@@ -601,9 +601,9 @@ namespace Sim.Tests
                     new Command(0, 1, CommandKind.GameplayOrder, (uint)gun,
                         order == OCP.UnitOrder.Chase ? enemy : 15000, 10000, type: (ushort)order)
                 });
-                bool automatic = order == OCP.UnitOrder.Idle || order == OCP.UnitOrder.AttackMove ||
-                    order == OCP.UnitOrder.PriorityMove;
-                bool expected = order == OCP.UnitOrder.Chase || order == OCP.UnitOrder.AttackGround || (automatic && !save);
+                bool automatic = order == OCP.UnitOrder.Idle || order == OCP.UnitOrder.PriorityMove;
+                bool expected = order == OCP.UnitOrder.Chase || order == OCP.UnitOrder.AttackGround ||
+                    order == OCP.UnitOrder.AttackMove || (automatic && !save);
                 Require(results[0] == CommandResult.Accepted && results[1] == CommandResult.Accepted,
                     "policy and order use authoritative commands");
                 Require(world.IndirectLaunches.Count == (expected ? 1 : 0) &&

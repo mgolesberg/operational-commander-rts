@@ -19,7 +19,8 @@ namespace Sim.Core
         {
             using var reader = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true);
             uint schema = reader.ReadUInt32();
-            bool gameplay = schema == GameplayCheckpointSchema ||
+            bool gameplay = schema == GameplayCheckpointSchema || schema == TrenchCheckCheckpointSchema ||
+                schema == FrontalHullCheckpointSchema || schema == EngagementCeilingCheckpointSchema ||
                 schema == BurstCheckpointSchema || schema == SprintCheckpointSchema ||
                 schema == OwaApproachCheckpointSchema ||
                 schema == AirAdvisoryCheckpointSchema ||

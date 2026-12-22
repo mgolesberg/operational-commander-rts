@@ -18,6 +18,7 @@ MonoBehaviour:
   naval: 0
   unitClass: motorized
   specializedClass: light
+  strategicSymbol: 
   health: 48000
   directArmor: 2000
   blastArmor: 2000

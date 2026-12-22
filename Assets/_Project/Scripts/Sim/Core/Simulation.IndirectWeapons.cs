@@ -12,7 +12,7 @@ namespace Sim.Core
         public long BurstHeightMm, LethalUm, CasualtyUm;
         public long LaunchSpeedMmPerSecond, ExplosiveYieldGrams;
         public int BlastMhp, FragMhp, BurstRoundLimit;
-        public bool HighArc;
+        public bool HighArc, CanTargetAir;
         internal ExplosionEquations Equations;
 
         internal IndirectWeaponSettings Prepare()
@@ -54,7 +54,7 @@ namespace Sim.Core
         public readonly long OriginHeightMm, ImpactHeightMm, ArcHeightMm, FiredAtMs, DurationMs, LethalUm;
 
         internal IndirectRoundView(ulong id, IndirectFireForecast forecast, IndirectPointMm impact,
-            long heightMm, long arcMm, long firedAt, long duration, IndirectWeaponSettings settings)
+            long heightMm, long arcMm, long firedAt, long duration, IndirectWeaponSettings settings, bool groundBurst)
         {
             Id = id;
             Origin = forecast.Origin;
@@ -65,7 +65,7 @@ namespace Sim.Core
             FiredAtMs = firedAt;
             DurationMs = duration;
             LethalUm = settings.LethalUm;
-            IsGroundBurst = settings.BurstHeightMm == 0;
+            IsGroundBurst = groundBurst;
             ExplosiveYieldGrams = settings.ExplosiveYieldGrams;
         }
     }
@@ -110,10 +110,29 @@ namespace Sim.Core
         }
 
         public bool SavesAmmo(int id) =>
-            gameplayOrders != null && (uint)id < (uint)Capacity && gameplayOrders.saveAmmo[id];
+            HasLimitedAmmo(id) && !gameplayOrders.engageAny[id];
 
         public int IndirectAmmo(int id, int slot) => indirectWeapons?.Ammo(id, slot) ?? 0;
         public int IndirectAmmoCapacity(int id, int slot) => indirectWeapons?.AmmoCapacity(id, slot) ?? 0;
+
+        public bool TryGetPropelledWeaponStatus(int id, int slot, out int rounds, out int capacity,
+            out long? millisecondsUntilReady)
+        {
+            rounds = capacity = 0;
+            millisecondsUntilReady = null;
+            if (gameplayOrders == null || !gameplayOrders.IsAlive(id) || (uint)slot >= GameplayUnits.MaxSlots)
+                return false;
+            if (slot == 0 && gameplayOrders.IsDetonating(id))
+            {
+                rounds = capacity = 1;
+                if (!gameplayOrders.WeaponBroken(id, slot))
+                    millisecondsUntilReady = 0L;
+                return true;
+            }
+            return indirectWeapons != null && indirectWeapons.TryGetMountStatus(id, slot,
+                checked((long)Tick * (1000 / SimMath.TickRate)), out rounds, out capacity, out millisecondsUntilReady);
+        }
+
         public int IndirectLaunchCount => indirectWeapons?.LaunchCount ?? 0;
         public int IndirectImpactCount => indirectWeapons?.ImpactCount ?? 0;
         public IReadOnlyList<IndirectRoundView> IndirectLaunches => indirectWeapons?.Launches ?? Array.Empty<IndirectRoundView>();
@@ -156,14 +175,19 @@ namespace Sim.Core
 
                 internal bool SupportsBurst => Settings.BurstMs > 0;
 
-                internal bool Ready(long now, in BurstControl burst)
+                internal bool Ready(long now, in BurstControl burst) => now >= ReadyAt(now, burst);
+
+                internal long ReadyAt(long now, in BurstControl burst)
                 {
-                    if (!SupportsBurst) return now >= Next;
-                    if (!FiredBefore) return true;
-                    if (now >= burst.ActiveUntil) return now - Last >= Settings.SustainedMs;
+                    if (!SupportsBurst) return Next;
+                    if (!FiredBefore) return now;
+                    long sustainedDue = Last + Settings.SustainedMs;
+                    if (now >= burst.ActiveUntil) return sustainedDue;
                     int spent = RoundsSpentIn(burst);
                     long due = spent > 0 ? Next : Last + Settings.BurstMs;
-                    return now >= due && spent < Settings.BurstRoundLimit;
+                    // If this Burst has no shot left, the sustained cadence resumes when it ends.
+                    return spent < Settings.BurstRoundLimit && due < burst.ActiveUntil
+                        ? due : Math.Max(burst.ActiveUntil, sustainedDue);
                 }
 
                 private int RoundsSpentIn(in BurstControl burst) => Last >= burst.ActivatedAt ? BurstRoundsSpent : 0;
@@ -251,13 +275,32 @@ namespace Sim.Core
             internal void Install(int id, int slot, IndirectWeaponSettings settings, int rounds) =>
                 mounts[id, slot] = new Mount { Settings = settings, Capacity = rounds, Rounds = rounds };
 
+            internal void ResetForSpawn(int id, bool reused, PointCm position)
+            {
+                previous[id] = Planar(position);
+                velocity[id] = default;
+                if (!reused) return;
+
+                for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
+                    mounts[id, slot] = null;
+                burstControls[id] = default;
+                for (int team = 0; team < byte.MaxValue && correction.Count > 0; team++)
+                    correction.Remove(((byte)team, id));
+                for (int i = 0; i < inFlight.Count; i++)
+                {
+                    var round = inFlight[i];
+                    if (round.Target == id)
+                        inFlight[i] = new Round(round.View, round.Settings, round.Team, -1);
+                }
+            }
+
             internal void Schedule(IndirectPointMm point, IndirectWeaponSettings settings, int tick)
             {
                 if (!Inside(point)) throw new ArgumentOutOfRangeException(nameof(point));
                 long height = GroundMm(point);
                 var forecast = new IndirectFireForecast(point, point, height, height, 0);
                 var view = new IndirectRoundView((ulong)++LaunchCount, forecast, point, height, 0, 0,
-                    tick * 1000L / SimMath.TickRate, settings);
+                    tick * 1000L / SimMath.TickRate, settings, groundBurst: true);
                 inFlight.Add(new Round(view, settings, 0, -1));
             }
 
@@ -266,9 +309,58 @@ namespace Sim.Core
 
             internal bool HasMount(int id, int slot) => ReadMount(id, slot) != null;
 
+            internal bool HasWeapon(int id, bool airTargetOnly = false)
+            {
+                for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
+                {
+                    var mount = ReadMount(id, slot);
+                    if (mount != null && (!airTargetOnly || mount.Settings.CanTargetAir))
+                        return true;
+                }
+                return false;
+            }
+
+            internal bool HasAttackMoveTarget(int id, TrackedUnit shooter)
+            {
+                for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
+                {
+                    var mount = mounts[id, slot];
+                    if (mount != null && mount.Rounds != 0 && !units.WeaponBroken(id, slot) &&
+                        AcquireTarget(id, shooter, mount.Settings, explicitAttackMove: true) >= 0)
+                        return true;
+                }
+                return false;
+            }
+
+            private int AcquireTarget(int id, TrackedUnit shooter, IndirectWeaponSettings settings, bool explicitAttackMove)
+            {
+                long range = settings.RangeMm;
+                if (!explicitAttackMove && !units.IsAir(id) && HasMount(id, 0))
+                    range = units.autoEngageDistance[id] switch
+                    {
+                        AutoEngageDistance.Half => range / 2,
+                        AutoEngageDistance.ThreeQuarters => range * 3 / 4,
+                        _ => range
+                    };
+                return units.AcquirePropelledTarget(id, shooter.x, shooter.z, range, settings.CanTargetAir);
+            }
+
             internal int Ammo(int id, int slot) => ReadMount(id, slot)?.Rounds ?? 0;
 
             internal int AmmoCapacity(int id, int slot) => ReadMount(id, slot)?.Capacity ?? 0;
+
+            internal bool TryGetMountStatus(int id, int slot, long now, out int rounds, out int capacity,
+                out long? millisecondsUntilReady)
+            {
+                var mount = ReadMount(id, slot);
+                rounds = mount?.Rounds ?? 0;
+                capacity = mount?.Capacity ?? 0;
+                millisecondsUntilReady = null;
+                if (mount == null) return false;
+                if (rounds > 0 && !units.WeaponBroken(id, slot))
+                    millisecondsUntilReady = Math.Max(0L, mount.ReadyAt(now, burstControls[id]) - now);
+                return true;
+            }
 
             private bool HasBurstWeapon(int id)
             {
@@ -351,11 +443,13 @@ namespace Sim.Core
                     WriteSettings(writer, round.Settings);
                     writer.Write(round.Team);
                     writer.Write(round.Target);
+                    writer.Write(view.IsGroundBurst);
                 }
             }
 
-            internal void ReadState(BinaryReader reader, bool hasBurstControl)
+            internal void ReadState(BinaryReader reader, uint schema)
             {
+                bool hasBurstControl = schema >= BurstCheckpointSchema;
                 rng = new SimXorShift(reader.ReadUInt32());
                 LaunchCount = ReadGameplayCount(reader);
                 ImpactCount = ReadGameplayCount(reader);
@@ -405,8 +499,11 @@ namespace Sim.Core
                     long impactHeight = reader.ReadInt64(), arc = reader.ReadInt64();
                     long firedAt = reader.ReadInt64(), duration = reader.ReadInt64();
                     var settings = ReadSettings(reader);
-                    var view = new IndirectRoundView(id, forecast, impact, impactHeight, arc, firedAt, duration, settings);
-                    inFlight.Add(new Round(view, settings, reader.ReadByte(), reader.ReadInt32()));
+                    byte team = reader.ReadByte();
+                    int target = reader.ReadInt32();
+                    bool groundBurst = schema >= GameplayCheckpointSchema ? reader.ReadBoolean() : settings.BurstHeightMm == 0;
+                    var view = new IndirectRoundView(id, forecast, impact, impactHeight, arc, firedAt, duration, settings, groundBurst);
+                    inFlight.Add(new Round(view, settings, team, target));
                 }
             }
 
@@ -437,7 +534,8 @@ namespace Sim.Core
                 byte flags = (byte)((settings.HighArc ? 1 : 0) |
                     (settings.LaunchSpeedMmPerSecond > 0 ? 2 : 0) |
                     (settings.ExplosiveYieldGrams > 0 ? 4 : 0) |
-                    (settings.BurstMs > 0 ? 8 : 0));
+                    (settings.BurstMs > 0 ? 8 : 0) |
+                    (settings.CanTargetAir ? 16 : 0));
                 writer.Write(flags);
                 if ((flags & 2) != 0) writer.Write(settings.LaunchSpeedMmPerSecond);
                 if ((flags & 4) != 0) writer.Write(settings.ExplosiveYieldGrams);
@@ -468,6 +566,7 @@ namespace Sim.Core
                 };
                 byte flags = reader.ReadByte();
                 settings.HighArc = (flags & 1) != 0;
+                settings.CanTargetAir = (flags & 16) != 0;
                 if ((flags & 2) != 0) settings.LaunchSpeedMmPerSecond = reader.ReadInt64();
                 if ((flags & 4) != 0) settings.ExplosiveYieldGrams = reader.ReadInt64();
                 if ((flags & 8) != 0)
@@ -489,10 +588,14 @@ namespace Sim.Core
                 var origin = Planar(shooter);
                 long originHeight = shooter.Z * 10L + units.heightUm[id] / 1000L;
                 int observations = 0;
-                if (units.IsAlive(target) && !units.IsInside(target) && world.gameplayTracker.SlotOf(target) >= 0)
+                bool trackedTarget = units.IsAlive(target) && !units.IsInside(target) &&
+                    world.gameplayTracker.SlotOf(target) >= 0;
+                if (trackedTarget)
                 {
                     var tracked = world.gameplayTracker.Center(target);
                     heightMm = tracked.Z * 10L;
+                    if (units.IsAir(target))
+                        heightMm += Millimeters(units.TopHeightM(target)) / 2;
                     point = SimIndirectTrajectory.Lead(origin, Planar(tracked), velocity[target],
                         settings.RangeMm, settings.HighArc, settings.LaunchSpeedMmPerSecond);
                     correction.TryGetValue((world.team[id], target), out observations);
@@ -501,7 +604,8 @@ namespace Sim.Core
                 long cep = SimIndirectTrajectory.CepMm(range, settings.RangeMm, settings.MinCepMm, settings.MaxCepMm,
                     settings.ExponentQ30, observations * SimFixed.OneQ30 / 10);
                 forecast = new IndirectFireForecast(origin, point, originHeight, heightMm, cep);
-                return settings.RangeMm > 0 && range <= settings.RangeMm;
+                bool legalTarget = target < 0 || trackedTarget && (settings.CanTargetAir || !units.IsAircraftTarget(target));
+                return legalTarget && settings.RangeMm > 0 && range <= settings.RangeMm;
             }
 
             internal void Step(long now)
@@ -538,7 +642,8 @@ namespace Sim.Core
                     if (!units.IsAlive(id) || units.IsRiding(id) || units.AirWeaponsLocked(id) ||
                         units.Sprinting(id, now / 1000f)) continue;
                     bool explicitOrder = units.TryGetIndirectFireOrder(id, out float x, out float y, out int orderedTarget);
-                    if (!explicitOrder && !units.CanAutoFireAmmo(id)) continue;
+                    if (!explicitOrder && !units.CanAcquireIndirectTarget(id)) continue;
+                    bool attackMove = units.GetOrder(id) == UnitOrder.AttackMove;
                     var point = new IndirectPointMm(Millimeters(x), Millimeters(y));
                     ref var burst = ref burstControls[id];
                     for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
@@ -555,7 +660,7 @@ namespace Sim.Core
                                 indexCurrent = true;
                             }
                             if (!world.gameplayTracker.TryGet(id, out var shooter)) continue;
-                            target = units.AcquirePass(id, shooter.x, shooter.z, mount.Settings.RangeMm, false);
+                            target = AcquireTarget(id, shooter, mount.Settings, attackMove);
                             if (target < 0) continue;
                         }
                         if (Forecast(id, slot, point, 0, target, out var solution))
@@ -573,13 +678,16 @@ namespace Sim.Core
                 var settings = mount.Settings;
                 var impact = SimIndirectTrajectory.Scatter(solution.Origin, solution.Aim,
                     solution.CepMm, settings.AspectQ30, ref rng);
-                long elevation = GroundMm(impact) + settings.BurstHeightMm;
+                long surface = GroundMm(impact);
+                bool airTarget = units.IsAlive(target) && units.IsAir(target) && !units.IsLanded(target);
+                long elevation = (airTarget ? Math.Max(surface, solution.AimHeightMm) : surface) + settings.BurstHeightMm;
                 long flightRange = SimIndirectTrajectory.RangeMm(solution.Origin, impact);
                 long arc = settings.HighArc ? flightRange * 65 / 100 + 8000L : flightRange * 18 / 100 + 4000L;
                 long duration = SimIndirectTrajectory.DurationMs(flightRange, settings.RangeMm, settings.HighArc,
                     settings.LaunchSpeedMmPerSecond);
                 mount.Spend(now, burst);
-                var view = new IndirectRoundView((ulong)++LaunchCount, solution, impact, elevation, arc, now, duration, settings);
+                var view = new IndirectRoundView((ulong)++LaunchCount, solution, impact, elevation, arc,
+                    now, duration, settings, !airTarget && settings.BurstHeightMm == 0);
                 inFlight.Add(new Round(view, settings, world.team[id], target));
                 launches.Add(view);
             }

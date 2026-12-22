@@ -74,6 +74,7 @@ namespace Sim.Core
             gameplayTracker.TryGet(id, out var position);
             unit.x = position.x;
             unit.z = position.z;
+            indirectWeapons?.ResetForSpawn(id, gameplayOrders.spawned[id], gameplayTracker.Center(id));
             gameplayOrders.Spawn(id, unit);
             if (initialHealth.HasValue) gameplayOrders.SetHP(id, initialHealth.Value);
             return id;
@@ -185,6 +186,31 @@ namespace Sim.Core
             return gameplayResults.AsSpan(0, batch.Length);
         }
 
+        bool TryGetEngagement(int id, out EngageMode mode, out AutoEngageDistance distance, out bool hasDistance)
+        {
+            mode = EngageMode.ExplicitOnly;
+            distance = AutoEngageDistance.ThreeQuarters;
+            hasDistance = false;
+            if (!gameplayOrders.IsAlive(id) ||
+                (!gameplayOrders.IsDetonating(id) && indirectWeapons?.HasWeapon(id) != true))
+                return false;
+            mode = gameplayOrders.engageAny[id] ? EngageMode.AnyTarget : EngageMode.ExplicitOnly;
+            distance = gameplayOrders.autoEngageDistance[id];
+            hasDistance = !gameplayOrders.IsAir(id) && indirectWeapons?.HasMount(id, 0) == true;
+            return true;
+        }
+
+        bool IGameplayOrderView.TryGetEngagement(int id, out EngageMode mode, out AutoEngageDistance distance,
+            out bool hasDistance) => TryGetEngagement(id, out mode, out distance, out hasDistance);
+
+        private bool CanChaseAircraft(int id)
+        {
+            if (gameplayOrders.IsDetonating(id))
+                return gameplayOrders.CanDiveAtAircraft(id);
+            return indirectWeapons?.HasWeapon(id) != true || gameplayOrders.MaxRangeOf(id) > 0f ||
+                indirectWeapons.HasWeapon(id, airTargetOnly: true);
+        }
+
         // Gameplay commands address scenario unit IDs directly.
         private CommandResult ApplyGameplayCommand(Command command, float now)
         {
@@ -192,7 +218,8 @@ namespace Sim.Core
                 (command.Kind != CommandKind.GameplayOrder && command.Kind != CommandKind.Unload &&
                  command.Kind != CommandKind.SetAmmoPolicy && command.Kind != CommandKind.SetAirPreference &&
                  command.Kind != CommandKind.Sprint && command.Kind != CommandKind.SetSprintAutocast &&
-                 command.Kind != CommandKind.ArtilleryBurst && command.Kind != CommandKind.SetArtilleryBurstAutocast))
+                 command.Kind != CommandKind.ArtilleryBurst && command.Kind != CommandKind.SetArtilleryBurstAutocast &&
+                 command.Kind != CommandKind.SetEngageMode && command.Kind != CommandKind.SetAutoEngageDistance))
                 return CommandResult.Invalid;
             int id = unchecked((int)command.Unit);
             if (!gameplayOrders.IsAlive(id)) return CommandResult.UnknownUnit;
@@ -220,7 +247,22 @@ namespace Sim.Core
             {
                 if ((uint)command.X > 1 || !HasLimitedAmmo(id))
                     return CommandResult.Invalid;
-                gameplayOrders.saveAmmo[id] = command.X == 1;
+                gameplayOrders.engageAny[id] = command.X == 0;
+                return CommandResult.Accepted;
+            }
+            if (command.Kind == CommandKind.SetEngageMode)
+            {
+                if ((uint)command.X > (uint)EngageMode.AnyTarget || !TryGetEngagement(id, out _, out _, out _))
+                    return CommandResult.Invalid;
+                gameplayOrders.engageAny[id] = command.X == (int)EngageMode.AnyTarget;
+                return CommandResult.Accepted;
+            }
+            if (command.Kind == CommandKind.SetAutoEngageDistance)
+            {
+                if ((uint)command.X > (uint)AutoEngageDistance.Half ||
+                    !TryGetEngagement(id, out _, out _, out bool hasDistance) || !hasDistance)
+                    return CommandResult.Invalid;
+                gameplayOrders.autoEngageDistance[id] = (AutoEngageDistance)command.X;
                 return CommandResult.Accepted;
             }
             if (command.Kind == CommandKind.Unload)
@@ -228,7 +270,7 @@ namespace Sim.Core
                     gameplayOrders.RadiusOf, gameplayOrders.PlaceRider)
                     ? CommandResult.Accepted : CommandResult.Invalid;
 
-            if (command.Type > (ushort)UnitOrder.Delete || (uint)command.Z > 1)
+            if (command.Type == 1 || command.Type > (ushort)UnitOrder.Delete || (uint)command.Z > 1)
                 return CommandResult.Invalid;
             var order = (UnitOrder)command.Type;
             bool append = command.Z == 1;
@@ -240,7 +282,7 @@ namespace Sim.Core
                 gameplayRayCount = -1;
                 return CommandResult.Accepted;
             }
-            if (append && (order == UnitOrder.Idle || order == UnitOrder.Hide || order == UnitOrder.HoldFire))
+            if (append && (order == UnitOrder.Idle || order == UnitOrder.HoldFire))
                 return CommandResult.Invalid;
             float x = command.X / 100f;
             float z = command.Y / 100f;
@@ -252,9 +294,6 @@ namespace Sim.Core
             {
                 case UnitOrder.Idle:
                     gameplayOrders.SetIdle(id);
-                    break;
-                case UnitOrder.Hide:
-                    gameplayOrderState.SetHide(id, gameplayTracker);
                     break;
                 case UnitOrder.HoldFire:
                     if (gameplayOrders.IsAir(id))
@@ -278,6 +317,8 @@ namespace Sim.Core
                 case UnitOrder.Chase:
                     if (!gameplayOrders.IsAlive(command.X)) return CommandResult.UnknownUnit;
                     if (gameplayOrders.IsOnSide(command.X, command.Player) || gameplayOrders.IsInside(command.X))
+                        return CommandResult.Invalid;
+                    if (gameplayOrders.IsAircraftTarget(command.X) && !CanChaseAircraft(id))
                         return CommandResult.Invalid;
                     if (append) gameplayOrderState.QueueChase(id, command.X);
                     else gameplayOrderState.SetChase(id, command.X);
@@ -343,6 +384,8 @@ namespace OCP
         float VisualMountPitch(int id, int slot);
         int QuickestKill(int id, float x, float z, int slot, float now);
         bool TryGetIndirectFireOrder(int id, out float x, out float z, out int target);
+        bool TryGetEngagement(int id, out EngageMode mode, out AutoEngageDistance distance, out bool hasDistance);
+        bool TryGetPropelledWeaponStatus(int id, int slot, out int rounds, out int capacity, out long? millisecondsUntilReady);
         IReadOnlyList<FiredShot> FiredShots { get; }
     }
 }

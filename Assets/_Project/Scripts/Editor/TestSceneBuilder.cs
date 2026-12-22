@@ -238,7 +238,7 @@ namespace OCP.Editor
                 LoadUnit("Grunt"),
                 LoadUnit("PulsarBuggy"),
                 LoadUnit("IronCurtainTank"),
-                LoadUnit("SelfPropelledMediumMortar")
+                LoadUnit("SubOrbitalSPG")
             };
             driver.courseCamera = camera;
             EditorSceneManager.SaveScene(scene, scenePath);
@@ -337,7 +337,7 @@ namespace OCP.Editor
             driver.infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
             driver.buggyDef = RequireFixtureAsset<UnitDef>("Units/PulsarBuggy");
             driver.tankDef = RequireFixtureAsset<UnitDef>("Units/IronCurtainTank");
-            driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
+            driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SubOrbitalSPG");
             if (ScenarioBootstrap.IsCrucible(scenario) || scenario == ScenarioBootstrap.DemoScenario.WitnessSovereigns)
             {
                 driver.bigBrotherDef = RequireFixtureAsset<UnitDef>("Units/BigBrother");
@@ -602,7 +602,7 @@ namespace OCP.Editor
                 throw new InvalidDataException(key + " must use the BlockyQuad prototype shape");
             if (def.directMounts.Count != 0 || def.weapons.Count != 0)
                 throw new InvalidDataException(key + " carries no guns, only its warhead");
-            if (!def.detonates || def.airWarhead == null)
+            if (!def.detonates || def.TerminalWarhead == null)
                 throw new InvalidDataException(key + " must detonate its air warhead");
             var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, key, true, out _);
             try
@@ -732,7 +732,7 @@ namespace OCP.Editor
             if (symbols) driver.santiagoDef = RequireFixtureAsset<UnitDef>("Units/Santiago");
             if (range)
             {
-                driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SelfPropelledMediumMortar");
+                driver.mortarDef = RequireFixtureAsset<UnitDef>("Units/SubOrbitalSPG");
                 driver.testBursts = new[]
                 {
                     RequireFixtureAsset<PropelledWeaponDef>("Weapons/Explosives/Grenade"),
@@ -779,7 +779,7 @@ namespace OCP.Editor
 
             if (fixture) return;
             Debug.Log("OCP: verify F-001 (box-select blue west, Shift+M/A/G legs run in order, S clears;"
-                + " walk attack-move/chase/attack-ground onto the Hide tank;"
+                + " walk attack-move/chase/attack-ground onto the tank on Hold Fire;"
                 + " legs green/blue/red, red X marks attack-ground)"
                 + " and F-002 (F1-F4 recall, Ctrl+F1-F4 store, I/J/K/L rotate, ' jumps to selection)");
         }
@@ -1225,7 +1225,8 @@ namespace OCP.Editor
             def.minimumTakeoffDistanceM = movement.MinTakeoffM;
             def.minimumFlightHeightM = movement.MinFlightM;
             def.detonates = movement.Detonates;
-            def.airWarhead = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(warheadPath);
+            var payload = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(warheadPath);
+            def.airWarhead = null;
             def.preferredHeight = "Medium";
             def.engageMode = "ExplicitOnly";
             def.hardpoints = 0;
@@ -1241,7 +1242,7 @@ namespace OCP.Editor
             def.internalSpots = null;
             def.externalSpots = null;
             def.carryValue = null;
-            def.weapons = new System.Collections.Generic.List<WeaponDef>();
+            def.weapons = new System.Collections.Generic.List<WeaponDef> { payload };
             def.projectileAmmoCapacity = new System.Collections.Generic.List<int>();
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>();
             def.abilities = new System.Collections.Generic.List<UnitAbility>();
@@ -1381,8 +1382,9 @@ namespace OCP.Editor
             def.minimumTakeoffDistanceM = movement.MinTakeoffM;
             def.minimumFlightHeightM = movement.MinFlightM;
             def.detonates = movement.Detonates;
-            def.airWarhead = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(
+            var payload = AssetDatabase.LoadAssetAtPath<PropelledWeaponDef>(
                 "Assets/_Project/Data/Weapons/Explosives/SmallShapedCharge.asset");
+            def.airWarhead = null;
             def.preferredHeight = "Low";
             def.engageMode = "ExplicitOnly";
             def.hardpoints = 0;
@@ -1398,7 +1400,7 @@ namespace OCP.Editor
             def.internalSpots = null;
             def.externalSpots = null;
             def.carryValue = null;
-            def.weapons = new System.Collections.Generic.List<WeaponDef>();
+            def.weapons = new System.Collections.Generic.List<WeaponDef> { payload };
             def.projectileAmmoCapacity = new System.Collections.Generic.List<int>();
             def.directMounts = new System.Collections.Generic.List<DirectWeaponMount>();
             def.abilities = new System.Collections.Generic.List<UnitAbility>();
@@ -1571,8 +1573,8 @@ namespace OCP.Editor
 
         static UnitDef EnsureMediumMortarCarrier(GroundMovement movement)
         {
-            var def = FindOrCreateUnit("SelfPropelledMediumMortar",
-                "Assets/_Project/Data/Units/SelfPropelledMediumMortar.asset");
+            var def = FindOrCreateUnit("SubOrbitalSPG",
+                "Assets/_Project/Data/Units/SubOrbitalSPG.asset");
             def.unitClass = "vehicle";
             def.specializedClass = "artillery";
             def.prototypeVehicleShape = PrototypeVehicleShape.MortarCarrier;
@@ -1627,7 +1629,8 @@ namespace OCP.Editor
             def.locomotionClass = LocomotionClass.Track;
             ApplyMovement(def, movement);
             def.cruiseSpeedMS = 12f;
-            def.turnRadiusM = 3f;
+            // F-045: the Battlestar pivots its hull in place (card turn_radius_m 0).
+            def.turnRadiusM = battlestar ? 0f : 3f;
             def.rotationDegS = 36f;
             def.visionDegRight = 1f;
             def.visionDegLeft = 2f;
@@ -1743,7 +1746,7 @@ namespace OCP.Editor
                 {
                     id = "take_cover",
                     displayName = "Take Cover",
-                    description = "Kneels to 1m after 2s stationary (never against a trench edge; by a 1m wall only in Hide). Stands to move; half pace for 1s after standing."
+                    description = "Kneels to 1m after 2s stationary in the open. Stands near a 1m wall and to move; half pace for 1s after standing."
                 },
                 new UnitAbility
                 {
@@ -1755,7 +1758,7 @@ namespace OCP.Editor
                 {
                     id = "trench_rat",
                     displayName = "Trench Rat",
-                    description = "Climbs in and out of trenches at up to 1 m/s vertically."
+                    description = "Climbs at up to 1 m/s vertically. Idle exposes 36 cm above the rim. Hold Fire and Quiet Move along the trench lower the unit to the floor. Attack Move checks for a clear shot before leaving."
                 },
                 new UnitAbility
                 {

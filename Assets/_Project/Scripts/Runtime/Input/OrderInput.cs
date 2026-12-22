@@ -31,7 +31,7 @@ namespace OCP
         public float clickThresholdPx = 5f;
 
         public enum PendingOrder { None, AttackMove, PriorityMove, QuietMove, AttackGround, Land }
-        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Hide, Unload, Land, FlightHeight, Delete, Sprint, ArtilleryBurst }
+        public enum Command { AttackMove, Stop, PriorityMove, HoldFire, AttackGround, QuietMove, Unload, Land, FlightHeight, Delete, Sprint, ArtilleryBurst }
 
         public bool Ready => driver != null && driver.Match != null;
         internal bool ConfirmingDelete => deleteSelection.Count > 0;
@@ -220,7 +220,6 @@ namespace OCP
                 case Command.AttackMove: pending = PendingOrder.AttackMove; break;
                 case Command.AttackGround: pending = PendingOrder.AttackGround; break;
                 case Command.Stop: pending = PendingOrder.None; IssueStop(); break;
-                case Command.Hide: pending = PendingOrder.None; IssueHide(); break;
                 case Command.Unload: if (HasSelectedTransport()) IssueUnload(); break;
                 case Command.Land: if (HasSelectedLandingAircraft()) pending = PendingOrder.Land; break;
                 case Command.FlightHeight: if (HasSelectedAircraft()) CycleFlightHeight(); break;
@@ -763,17 +762,6 @@ namespace OCP
             var rts = cam.GetComponent<RtsCamera>();
             if (rts != null)
                 rts.JumpTo(new Vector3(cx / count, 0f, cz / count));
-        }
-
-        void IssueHide()
-        {
-            var count = SelectedUnits();
-            for (var i = 0; i < count; i++)
-            {
-                var unit = selection[i];
-                if (Controllable(unit))
-                    driver.Match.IssueOrder(unit.unitId, UnitOrder.Hide);
-            }
         }
 
         void IssueHoldFire()

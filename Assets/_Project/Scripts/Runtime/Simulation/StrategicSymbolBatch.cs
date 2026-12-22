@@ -93,8 +93,8 @@ namespace OCP
             {
                 PrototypeVehicleShape.Tank or PrototypeVehicleShape.Mech => "armor",
                 PrototypeVehicleShape.Buggy => "motorized-reconnaissance",
-                PrototypeVehicleShape.MortarCarrier => "mechanized-mortars",
-                PrototypeVehicleShape.Sovereign => "mechanized-artillery",
+                PrototypeVehicleShape.MortarCarrier => "mortar",
+                PrototypeVehicleShape.Sovereign => "field-artillery",
                 _ when def.air => def.detonates ? "uav-attack-strike" : "uav",
                 _ when def.unitClass == "infantry" => "infantry",
                 _ => null

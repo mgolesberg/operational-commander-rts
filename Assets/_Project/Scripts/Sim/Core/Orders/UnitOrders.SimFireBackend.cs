@@ -151,26 +151,51 @@ namespace Sim.Core
             WeaponPoint UnitAim(int id, TrackedUnit unit)
             {
                 var position = WeaponPosition(id, unit);
-                return new WeaponPoint(position.X, position.Y + EffTopUm(id) / 2, position.Z);
+                return new WeaponPoint(position.X, TrenchAimHeight(id, unit, position.Y, EffTopUm(id) / 2), position.Z);
+            }
+
+            long TrenchAimHeight(int id, TrackedUnit unit, long baseUm, long normalOffset)
+            {
+                long normal = baseUm + normalOffset;
+                if (isAir[id] || locomotion[id] != LocomotionClass.Leg || IsRiding(id))
+                    return normal;
+                int ground = terrain.HeightAt((int)unit.x, (int)unit.z);
+                if (baseUm <= ground * 1000000L)
+                    return normal;
+                int rim = RimHeight(unit.x, unit.z);
+                long rimUm = rim * 1000000L;
+                long head = baseUm + EffTopUm(id);
+                // Aim and fire through the exposed part of a raised infantry body.
+                return rim - ground >= 2 && baseUm < rimUm && head > rimUm
+                    ? Math.Max(normal, (head + rimUm) / 2) : normal;
+            }
+
+            WeaponPoint DirectMuzzle(int id, TrackedUnit unit, int slot, bool includeForward = true)
+            {
+                var mount = directMounts[slot];
+                var origin = WeaponPosition(id, unit);
+                long forward = includeForward ? mount.MuzzleUm : 0;
+                long x = origin.X, z = origin.Z;
+                if (mount.RightUm != 0 || forward != 0)
+                {
+                    SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(unit)), out long sin, out long cos);
+                    x += cos * mount.RightUm / SimFixed.OneQ30 + sin * forward / SimFixed.OneQ30;
+                    z += -sin * mount.RightUm / SimFixed.OneQ30 + cos * forward / SimFixed.OneQ30;
+                }
+                return new WeaponPoint(x, TrenchAimHeight(id, unit, origin.Y, EffTopUm(id) * 3 / 5), z);
             }
 
             void TryFireDirect(int id, int slot, int exclude, TrackedUnit unit, WeaponPoint target, bool checkRange)
             {
                 ref DirectMount mount = ref directMounts[slot];
-                var origin = WeaponPosition(id, unit);
-                long muzzleX = origin.X, muzzleZ = origin.Z;
-                if (mount.RightUm != 0)
-                {
-                    SimDirectAim.SinCosFull(WrapAngle(WeaponHeading(unit)), out long sin, out long cos);
-                    muzzleX += cos * mount.RightUm / SimFixed.OneQ30;
-                    muzzleZ -= sin * mount.RightUm / SimFixed.OneQ30;
-                }
+                var muzzle = DirectMuzzle(id, unit, slot, includeForward: false);
+                long muzzleX = muzzle.X, muzzleZ = muzzle.Z;
                 long dx = target.X - muzzleX, dz = target.Z - muzzleZ;
                 long dxMm = dx / 1000, dzMm = dz / 1000;
                 long planarSquared = dxMm * dxMm + dzMm * dzMm;
                 if (checkRange && planarSquared > mount.RangeMm * mount.RangeMm) return;
 
-                long muzzleY = origin.Y + EffTopUm(id) * 3 / 5;
+                long muzzleY = muzzle.Y;
                 long hullAngle = WeaponHeading(unit);
                 if (!SimDirectFire.AimTurretStepUdeg(hullAngle, mount.Offset, mount.HalfArc,
                     mount.YawRate <= 0 ? -1 : mount.YawRate * phase.stepUs / 1000000L,

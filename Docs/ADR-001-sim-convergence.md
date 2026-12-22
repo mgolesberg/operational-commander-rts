@@ -174,14 +174,12 @@ Three additions are required, each a named open question below:
   approaches as a single Sim leg with the legacy point-fire trigger,
   and track live hulls for Board approaches; facing, firing, seating,
   and completion stay legacy, and arrival drains legs without
-  finishing for AttackGround/Board. Hide (stance), Idle (engage in
-  place), and Unload (immediate) need no Sim movement and stay as-is;
+  finishing for AttackGround/Board. Idle (engage in place) and Unload
+  (immediate) need no Sim movement and stay as-is;
   input mappings (right-click rules, U unload) already exist.
-  Hide routed 2026-12-10: fixed trench-bottom destination marches as
-  Sim direct legs with arrival draining but no finish (Hide persists;
-  TrackStance kneels on stillness from either driver). Every UnitOrder
-  value now has a Sim path or needs none (Idle: no movement;
-  HoldFire: Sim tactical no-op; Unload: immediate). Legacy movement
+  The trench stance order was routed on 2026-12-10. F-046 retired it
+  and moved the floor and firing postures into Hold Fire, Quiet Move,
+  Idle, and Attack Move. Every UnitOrder value has a Sim path. Legacy movement
   code remains for unbound runs; deleting it requires binding every
   standalone harness and re-baselining their exact-tick assertions.
   Validation needs a Unity session (no working compiler or gates in

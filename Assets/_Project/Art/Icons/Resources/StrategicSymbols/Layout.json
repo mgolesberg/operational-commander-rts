@@ -207,6 +207,38 @@
       "y": 12,
       "width": 88,
       "height": 104
+    },
+    {
+      "name": "mortar",
+      "friendly": true,
+      "x": 645,
+      "y": 280,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "field-artillery",
+      "friendly": true,
+      "x": 773,
+      "y": 280,
+      "width": 118,
+      "height": 80
+    },
+    {
+      "name": "mortar",
+      "friendly": false,
+      "x": 644,
+      "y": 4,
+      "width": 120,
+      "height": 120
+    },
+    {
+      "name": "field-artillery",
+      "friendly": false,
+      "x": 772,
+      "y": 4,
+      "width": 120,
+      "height": 120
     }
   ]
 }

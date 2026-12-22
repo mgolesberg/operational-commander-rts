@@ -17,7 +17,9 @@ namespace Sim.Core
         private const uint SprintCheckpointSchema = 0x47504C0A;
         private const uint BurstCheckpointSchema = 0x47504C0B;
         private const uint EngagementCeilingCheckpointSchema = 0x47504C0C;
-        private const uint GameplayCheckpointSchema = 0x47504C0C;
+        private const uint FrontalHullCheckpointSchema = 0x47504C0D;
+        private const uint TrenchCheckCheckpointSchema = 0x47504C0E;
+        private const uint GameplayCheckpointSchema = 0x47504C0F;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -74,7 +76,7 @@ namespace Sim.Core
             if (reader.ReadBoolean())
             {
                 indirectWeapons = new IndirectWeaponState(this);
-                indirectWeapons.ReadState(reader, schema >= BurstCheckpointSchema);
+                indirectWeapons.ReadState(reader, schema);
             }
             if (reader.BaseStream.ReadByte() != -1)
                 throw new InvalidDataException("Unexpected data after gameplay checkpoint.");
@@ -176,6 +178,7 @@ namespace Sim.Core
                 writer.Write(sprintReadyAt[id]);
                 writer.Write(0f); // Former damage timestamp. Keep the slot for older checkpoints.
                 writer.Write(hasArmor[id]);
+                writer.Write(frontalArmor[id]);
                 writer.Write(kneeling[id]);
                 writer.Write(onFire[id]);
                 writer.Write(brokenSlot1[id]);
@@ -183,11 +186,13 @@ namespace Sim.Core
                 writer.Write(critRolled[id]);
                 // Preserve the original byte for units without a folding ability.
                 writer.Write((byte)((int)locomotion[id] | (foldsIntoTwoSeats[id] ? 0x80 : 0) |
-                    (saveAmmo[id] ? 0x40 : 0) | (sprintAutocastOff[id] ? 0x20 : 0)));
+                    (sprintAutocastOff[id] ? 0x20 : 0)));
                 writer.Write((byte)domain[id]);
                 writer.Write((byte)airClass[id]);
                 writer.Write(detonates[id]);
                 writer.Write(engageAny[id]);
+                writer.Write((byte)autoEngageDistance[id]);
+                writer.Write(warheadCanTargetAir[id]);
                 writer.Write(maxTargetZ[id]);
                 writer.Write(takeoffAssist[id]);
                 writer.Write(gravityCapable[id]);
@@ -315,6 +320,12 @@ namespace Sim.Core
                 sprintReadyAt[id] = reader.ReadSingle();
                 reader.ReadSingle(); // Former damage timestamp.
                 hasArmor[id] = reader.ReadBoolean();
+                // F-045: older checkpoints predate the explicit flag. Frontal
+                // armor was the only armorMin/Max source, so hasArmor is the
+                // exact backfill.
+                frontalArmor[id] = schema >= FrontalHullCheckpointSchema
+                    ? reader.ReadBoolean()
+                    : hasArmor[id];
                 kneeling[id] = reader.ReadBoolean();
                 onFire[id] = reader.ReadBoolean();
                 brokenSlot1[id] = reader.ReadBoolean();
@@ -325,7 +336,6 @@ namespace Sim.Core
                 nativePositions.RestoreCollider(id, heading, radius[id]);
                 byte movement = reader.ReadByte();
                 foldsIntoTwoSeats[id] = (movement & 0x80) != 0;
-                saveAmmo[id] = (movement & 0x40) != 0;
                 sprintAutocastOff[id] = (movement & 0x20) != 0;
                 locomotion[id] = (LocomotionClass)(movement & 0x1F);
                 domain[id] = (DirectFireDomain)reader.ReadByte();
@@ -338,6 +348,17 @@ namespace Sim.Core
                 }
                 detonates[id] = reader.ReadBoolean();
                 engageAny[id] = reader.ReadBoolean();
+                if (schema >= GameplayCheckpointSchema)
+                {
+                    autoEngageDistance[id] = (AutoEngageDistance)reader.ReadByte();
+                    warheadCanTargetAir[id] = reader.ReadBoolean();
+                }
+                else if (!detonates[id])
+                {
+                    // Older indirect batteries used the save-ammo bit and full range.
+                    engageAny[id] = (movement & 0x40) == 0;
+                    autoEngageDistance[id] = AutoEngageDistance.Full;
+                }
                 if (schema >= EngagementCeilingCheckpointSchema)
                     maxTargetZ[id] = reader.ReadSingle();
                 else
@@ -451,7 +472,7 @@ namespace Sim.Core
                 orbitSide[id] = reader.ReadInt32();
                 boostUntil[id] = reader.ReadSingle();
                 combatMemory.ReadUnit(reader, id);
-                orders[id] = ReadOrder(reader);
+                orders[id] = ReadOrder(reader, schema);
                 if (legacyLanding && landings[id].Planned)
                 {
                     if ((orders[id].order == UnitOrder.Move || orders[id].order == UnitOrder.PriorityMove) && CanLand(id))
@@ -462,7 +483,7 @@ namespace Sim.Core
                     airHoldPoints[id] = new AirHoldPoint { Set = true, X = orders[id].destX, Z = orders[id].destZ };
                 int orderCount = ReadGameplayCount(reader);
                 for (int i = 0; i < orderCount; i++)
-                    queued[id].Enqueue(ReadOrder(reader));
+                    queued[id].Enqueue(ReadOrder(reader, schema));
                 internalSpots[id] = reader.ReadInt32();
                 carrier[id] = reader.ReadInt32();
                 seat[id] = reader.ReadInt32();
@@ -494,18 +515,27 @@ namespace Sim.Core
                 writer.Write(order.attackX);
                 writer.Write(order.attackZ);
                 writer.Write(order.holding);
+                writer.Write(order.trenchChecked);
             }
 
-            private static OrderState ReadOrder(BinaryReader reader) => new OrderState
+            private static OrderState ReadOrder(BinaryReader reader, uint schema) => new OrderState
             {
-                order = (UnitOrder)reader.ReadByte(),
+                order = ReadOrderKind(reader),
                 destX = reader.ReadSingle(),
                 destZ = reader.ReadSingle(),
                 targetId = reader.ReadInt32(),
                 attackX = reader.ReadSingle(),
                 attackZ = reader.ReadSingle(),
-                holding = reader.ReadBoolean()
+                holding = reader.ReadBoolean(),
+                trenchChecked = schema >= TrenchCheckCheckpointSchema && reader.ReadBoolean()
             };
+
+            // Value 1 previously sought cover. Saved units now hold fire in place.
+            private static UnitOrder ReadOrderKind(BinaryReader reader)
+            {
+                byte value = reader.ReadByte();
+                return value == 1 ? UnitOrder.HoldFire : (UnitOrder)value;
+            }
         }
 
         private static int ReadGameplayCount(BinaryReader reader)

@@ -20,7 +20,8 @@ namespace OCP
 {
     public enum UnitOrder : byte
     {
-        Idle, Hide, Move, PriorityMove, AttackMove, Chase, AttackGround, HoldFire, Board, Land, Delete
+        // Value 1 is reserved for orders stored in old checkpoints.
+        Idle = 0, Move = 2, PriorityMove, AttackMove, Chase, AttackGround, HoldFire, Board, Land, Delete
     }
     // No Stop state: Stop() issues Idle (confirmed design).
 
@@ -33,6 +34,7 @@ namespace OCP
         public float attackX;
         public float attackZ;
         public bool holding; // attack-move stopped on contact
+        internal bool trenchChecked;
     }
 
     public struct SlotArgs
@@ -97,8 +99,9 @@ namespace OCP
         AsHighAsPossible = 4
     }
 
-    // F-036: when a detonates==true unit may engage on its own.
     public enum EngageMode : byte { ExplicitOnly = 0, AnyTarget = 1 }
+
+    public enum AutoEngageDistance : byte { ThreeQuarters = 0, Full = 1, Half = 2 }
 
     public enum AirEventKind : byte { Detonated = 0, Crashed = 1, Landed = 2, TookOff = 3, TakeoffAssist = 4, Destroyed = 5 }
     public enum AirDetonationCause : byte { Damage, Terrain, Unit, Building }
@@ -154,7 +157,14 @@ namespace OCP
         public int armorBlast; // milli-HP points
         public int resistedWeaponId;
         public int damageReduction; // milli-HP subtracted when the resisted weapon hits
+        // F-045: Frontal Armor ability (Iron Curtain, Battlestar). Hull leads
+        // with the movement leg, else it turns its front toward the targeted
+        // enemy. Other units only turn the hull when the primary mount cannot
+        // bear on the target.
+        public bool frontalArmor;
         public float indirectRange;
+        public EngageMode engageMode;
+        public AutoEngageDistance autoEngageDistance;
         // Auto-acquisition engagement ceiling, meters south (map +Z). The unit
         // only auto-targets enemies at or north of this line; explicit Chase
         // and Attack Ground orders bypass it (user override wins). Zero or
@@ -192,7 +202,7 @@ namespace OCP
         public int warheadCasualtyCm;
         public int warheadForwardReachCm;
         public int warheadMaxDirectMhp;
-        public EngageMode engageMode;
+        public bool warheadCanTargetAir;
         public bool takeoffAssist;
         // Placeholder hardpoints and gravity-bomb handling (F-037): stored
         // and checkpointed, no behavior yet.
@@ -278,9 +288,6 @@ namespace OCP
                 case UnitOrder.Board:
                     actions.BoardAct(id, ref u, st.targetId, dt, now);
                     return;
-                case UnitOrder.Hide:
-                    actions.HideAct(id, ref u, dt, now);
-                    return;
                 case UnitOrder.Idle:
                     actions.IdleAct(id, ref u, dt, now);
                     return;
@@ -306,20 +313,6 @@ namespace OCP
             }
         }
 
-        internal void SetHide(int id, IUnitPositionRegistry tracker)
-        {
-            var order = Active[id];
-            order.order = UnitOrder.Hide;
-            order.holding = false;
-            TrackedUnit unit;
-            if (tracker.TryGet(id, out unit))
-            {
-                FindTrenchBottom(unit.x, unit.z, out order.destX, out order.destZ);
-            }
-            Active[id] = order;
-            Queues[id].Clear();
-        }
-
         internal void SetBoard(int id, int vehicle, bool append)
         {
             var order = new OrderState { order = UnitOrder.Board, targetId = vehicle };
@@ -330,41 +323,6 @@ namespace OCP
                 Queues[id].Clear();
                 Active[id] = order;
             }
-        }
-
-        // Nearest cell 2m+ below the hider, tie-broken by distance. False
-        // when already at the bottom (or on open ground): hold instead.
-        bool FindTrenchBottom(float x, float z, out float bx, out float bz)
-        {
-            var ix = (int)x;
-            var iz = (int)z;
-            var startH = terrain.HeightAt(ix, iz);
-            var r = (int)Sim.Core.Simulation.GameplayUnits.HideSeekM;
-            var found = false;
-            var bestD2 = float.PositiveInfinity;
-            bx = x;
-            bz = z;
-            for (var dz = -r; dz <= r; dz++)
-            {
-                for (var dx = -r; dx <= r; dx++)
-                {
-                    var cx = ix + dx;
-                    var cz = iz + dz;
-                    if (!terrain.InBounds(cx, cz))
-                        continue;
-                    if (terrain.HeightAt(cx, cz) > startH - 2)
-                        continue;
-                    var d2 = (float)(dx * dx + dz * dz);
-                    if (d2 < bestD2)
-                    {
-                        bestD2 = d2;
-                        bx = cx + 0.5f;
-                        bz = cz + 0.5f;
-                        found = true;
-                    }
-                }
-            }
-            return found;
         }
 
         internal bool UnloadPassengers(int vehicle, IUnitPositionRegistry tracker, Func<int, bool> isAlive,
@@ -420,6 +378,7 @@ namespace OCP
             st.attackX = ClampX(x);
             st.attackZ = ClampZ(z);
             st.holding = false;
+            st.trenchChecked = false;
             Active[id] = st;
             Queues[id].Clear();
         }
@@ -430,6 +389,7 @@ namespace OCP
             st.order = UnitOrder.Chase;
             st.targetId = targetId;
             st.holding = false;
+            st.trenchChecked = false;
             Active[id] = st;
             Queues[id].Clear();
         }
@@ -439,6 +399,7 @@ namespace OCP
             var st = Active[id];
             st.order = order;
             st.holding = false;
+            st.trenchChecked = false;
             Active[id] = st;
             Queues[id].Clear();
         }
@@ -469,6 +430,7 @@ namespace OCP
             st.destX = ClampX(x);
             st.destZ = ClampZ(z);
             st.holding = false;
+            st.trenchChecked = false;
             Active[id] = st;
             Queues[id].Clear();
         }
@@ -476,7 +438,7 @@ namespace OCP
         // Shift-queue: appends a Move/PriorityMove/AttackMove leg. From
         // Idle (empty queue) it issues immediately, SC2-style; otherwise
         // it runs when the current order finishes. Any explicit order
-        // (Move, Stop, Hide, ...) clears the queue as a user override.
+        // (Move, Stop, Hold Fire, ...) clears the queue as a user override.
         internal void QueuePointOrder(int id, UnitOrder order, float x, float z)
         {
             if (Active[id].order == UnitOrder.Idle && Queues[id].Count == 0)
@@ -484,7 +446,7 @@ namespace OCP
                 SetPointOrder(id, order, x, z);
                 return;
             }
-            OrderState st;
+            OrderState st = default;
             st.order = order;
             st.destX = ClampX(x);
             st.destZ = ClampZ(z);
@@ -503,7 +465,7 @@ namespace OCP
                 SetAttackGround(id, x, z);
                 return;
             }
-            OrderState st;
+            OrderState st = default;
             st.order = UnitOrder.AttackGround;
             st.destX = ClampX(x);
             st.destZ = ClampZ(z);
@@ -522,7 +484,7 @@ namespace OCP
                 SetChase(id, targetId);
                 return;
             }
-            OrderState st;
+            OrderState st = default;
             st.order = UnitOrder.Chase;
             st.destX = 0f;
             st.destZ = 0f;

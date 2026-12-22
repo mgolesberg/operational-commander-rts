@@ -29,6 +29,8 @@ MonoBehaviour:
   burstHeightM: 0
   craterRadiusM: 2
   craterDepthM: 1
+  forwardDamageReachM: 0
+  maxDirectionalDamage: 0
   minimumCepM: 1
   maximumCepM: 267
   dispersionExponent: 1.5

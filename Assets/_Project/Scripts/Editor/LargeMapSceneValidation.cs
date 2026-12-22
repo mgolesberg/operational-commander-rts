@@ -28,6 +28,8 @@ namespace OCP.Editor
         static double enteredAt;
         static int mortarTarget;
         static long mortarTargetHealth;
+        static int trenchTank;
+        static int setupFailures;
 
         [InitializeOnLoadMethod]
         static void ReArm()
@@ -111,16 +113,27 @@ namespace OCP.Editor
         {
             startPositions.Clear();
             orderedIds.Clear();
+            setupFailures = 0;
             driver = Object.FindAnyObjectByType<ScenarioBootstrap>();
             driver.simSpeed = 10f;
             enteredAt = EditorApplication.timeSinceStartup;
             var units = Object.FindObjectsByType<Unit>();
             Debug.Log("LARGE-MAP-VALIDATION: units found=" + units.Length);
+            if (driver.scenario == ScenarioBootstrap.DemoScenario.CrucibleAssault)
+                ValidateAssaultEngagement(units);
             if (driver.scenario == ScenarioBootstrap.DemoScenario.TrenchRat)
             {
+                trenchTank = -1;
                 foreach (var unit in units)
-                    if (unit.side == driver.playerSide && driver.Match.Orders.BaseY(unit.unitId) <= -2f)
+                {
+                    if (unit.side != driver.playerSide && unit.def == driver.tankDef)
+                        trenchTank = unit.unitId;
+                    else if (unit.side == driver.playerSide && driver.Match.Orders.BaseY(unit.unitId) <= -2f)
+                    {
                         orderedIds.Add(unit.unitId);
+                        startPositions[unit.unitId] = unit.transform.position;
+                    }
+                }
                 return;
             }
             if (driver.scenario == ScenarioBootstrap.DemoScenario.MortarRange)
@@ -166,6 +179,30 @@ namespace OCP.Editor
             Debug.Log("LARGE-MAP-VALIDATION: ordered=" + orderedIds.Count);
         }
 
+        static void ValidateAssaultEngagement(Unit[] units)
+        {
+            int guns = 0;
+            foreach (var unit in units)
+            {
+                if (unit.side == driver.playerSide || (unit.def != driver.mortarDef && unit.def != driver.sovereignDef))
+                    continue;
+                guns++;
+                bool passes = driver.Match.Orders.TryGetEngagement(unit.unitId, out var mode, out var distance,
+                    out bool hasDistance) && mode == EngageMode.AnyTarget && hasDistance &&
+                    distance == AutoEngageDistance.Full && driver.Battery?.At(unit.unitId, 0)?.Rounds > 0;
+                if (!passes)
+                {
+                    Debug.LogError("LARGE-MAP-VALIDATION: expected a loaded artillery primary and Fire at Will at 100% on " + unit.unitId);
+                    setupFailures++;
+                }
+            }
+            if (guns != CrucibleAssaultPlan.Mortars + CrucibleAssaultPlan.Sovereigns)
+            {
+                Debug.LogError("LARGE-MAP-VALIDATION: expected ten hostile artillery units, found " + guns);
+                setupFailures++;
+            }
+        }
+
         static void TickMoveTest()
         {
             if (!SessionState.GetBool(ArmedKey, false) || driver == null)
@@ -181,7 +218,7 @@ namespace OCP.Editor
                 return;
             }
             var done = true;
-            var failures = 0;
+            var failures = setupFailures;
             foreach (var id in orderedIds)
             {
                 var unit = FindUnit(id);
@@ -236,12 +273,26 @@ namespace OCP.Editor
 
         static void TickTrenchTest()
         {
-            bool fired = false;
+            var orders = driver.Match.Orders;
+            bool firingHeight = orderedIds.Count == 5;
+            foreach (int id in orderedIds)
+            {
+                var unit = FindUnit(id);
+                var start = startPositions[id];
+                firingHeight &= unit != null && orders.GetOrder(id) == UnitOrder.Idle &&
+                    Mathf.Abs(orders.BaseY(id) + unit.def.heightM - 0.36f) <= 0.01f &&
+                    Mathf.Abs(unit.transform.position.x - start.x) <= 0.01f &&
+                    Mathf.Abs(unit.transform.position.z - start.z) <= 0.01f;
+            }
+            bool clearedLip = false;
             foreach (var shot in driver.Match.Orders.FiredShots)
-                fired |= shot.domain == DirectFireDomain.Infantry;
-            bool passed = orderedIds.Count == 5 && fired;
+                clearedLip |= orderedIds.Contains(shot.shooterId) && shot.oy > 0f && shot.dist >= 290f;
+            bool tankReady = trenchTank >= 0 && orders.TryGetTrackedUnit(trenchTank, out var tank) &&
+                orders.GetOrder(trenchTank) == UnitOrder.Idle &&
+                Mathf.Abs(Mathf.DeltaAngle(tank.yaw * Mathf.Rad2Deg, 180f)) <= 1f;
+            bool passed = firingHeight && clearedLip && tankReady;
             if (!passed && EditorApplication.timeSinceStartup - enteredAt <= TimeoutSeconds) return;
-            Debug.Log("TRENCH-RAT-VALIDATION: five infantry spawned below the rim and fired " + (passed ? "PASS" : "FAIL"));
+            Debug.Log($"TRENCH-RAT-VALIDATION: firing height={firingHeight}, shot across lip={clearedLip}, tank facing trench on Idle={tankReady} " + (passed ? "PASS" : "FAIL"));
             SessionState.SetInt(FailuresKey, passed ? 0 : 1);
             EditorApplication.update -= TickMoveTest;
             EditorApplication.ExitPlaymode();

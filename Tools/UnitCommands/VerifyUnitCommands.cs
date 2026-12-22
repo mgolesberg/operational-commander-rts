@@ -39,7 +39,7 @@ namespace OCP
             ScenarioAttackMoveResume();
             ScenarioChaseTargetDeath();
             ScenarioAttackGroundOverride();
-            ScenarioIdleAndHide();
+            ScenarioIdleAndHoldFire();
             ScenarioHealthBars();
             ScenarioTransport();
             ScenarioTransportDirectFire();
@@ -195,7 +195,13 @@ namespace OCP
                 && sim.View.GetOrder(shooter) == UnitOrder.HoldFire
                 && sim.View.FiredShots.Count == 0,
                 "order retained, no shot at the interior rider");
-            sim.Order(shooter, UnitOrder.Chase, target: exterior);
+            var chaseExterior = sim.Order(shooter, UnitOrder.Chase, target: exterior);
+            Check("chase accepted on exterior rider", chaseExterior == CommandResult.Accepted,
+                chaseExterior.ToString());
+            // F-045: HoldFire no longer pre-aims the hull during setup, so
+            // the slow (1 rad/s) hull needs one more tick to finish turning
+            // onto the rider before the fixed turret can fire.
+            sim.Step();
             // Evaluate the ray at the rider's own x: the exterior seat rides
             // at hull yaw, so extrapolating to a fixed x bakes the seat
             // angle into the expectation. At the rider the ray must meet the
@@ -437,7 +443,7 @@ namespace OCP
                 for (var tick = 1; tick <= 300; tick++)
                 {
                     sim.Step();
-                    if (arrival[lane] == 0 && sim.View.GetOrder(lane) == UnitOrder.Idle)
+                    if (arrival[lane] == 0 && sim.View.GetOrder(lane) == UnitOrder.HoldFire)
                         arrival[lane] = tick;
                 }
             }
@@ -554,7 +560,7 @@ namespace OCP
             var turned = false;
             var previous = firstReverseTick;
             var peak = previous;
-            for (var tick = 0; tick < 210 && sim2.View.GetOrder(car) != UnitOrder.Idle; tick++)
+            for (var tick = 0; tick < 210 && sim2.View.GetOrder(car) != UnitOrder.HoldFire; tick++)
             {
                 sim2.Step();
                 position = sim2.Pose(car);
@@ -565,7 +571,7 @@ namespace OCP
             Check("reverse brakes to zero before backing up and stops inside the arrival radius",
                 firstReverseTick > reverseStart && turned && peak - reverseStart < 2.6f
                     && Math.Abs(position.x - destination) <= Sim.Core.Simulation.GameplayUnits.ArrivalM
-                    && sim2.View.GetOrder(car) == UnitOrder.Idle,
+                    && sim2.View.GetOrder(car) == UnitOrder.HoldFire,
                 "braking travel " + (peak - reverseStart).ToString("F3") + " m");
         }
 
@@ -575,7 +581,7 @@ namespace OCP
             var id = SpawnTank(sim, 55f, 55f, 0);
             sim.Order(id, UnitOrder.Move, 55f + Sim.Core.Simulation.GameplayUnits.ArrivalM - 0.25f, 55f);
             Check("Move completes inside the arrival radius",
-                sim.View.GetOrder(id) == UnitOrder.Idle && sim.Pose(id).x == 55f,
+                sim.View.GetOrder(id) == UnitOrder.HoldFire && sim.Pose(id).x == 55f,
                 "inside threshold holds position");
             sim.Order(id, UnitOrder.Move, 55f + Sim.Core.Simulation.GameplayUnits.ArrivalM + 0.25f, 55f);
             Check("Move takes a step outside the arrival radius",
@@ -685,7 +691,7 @@ namespace OCP
                 && Math.Abs(shots[0].dz) < 0.01f, "eastward ground point, enemy north");
         }
 
-        static void ScenarioIdleAndHide()
+        static void ScenarioIdleAndHoldFire()
         {
             var sim = GameplaySim.Flat(400, 400, 1234u, 64);
             var id = SpawnTank(sim, 55f, 55f, 0, OrderTestWeapon());
@@ -696,11 +702,11 @@ namespace OCP
                 sim.View.GetOrder(id) == UnitOrder.Idle && sim.Pose(id).x == 55f
                 && sim.View.FiredShots.Count == 1, "in-range enemy");
 
-            sim.Order(id, UnitOrder.Hide);
+            sim.Order(id, UnitOrder.HoldFire);
             var firedBefore = sim.firedTotal;
             sim.Step(30);
-            Check("Hide holds and suppresses fire after cooldown",
-                sim.View.GetOrder(id) == UnitOrder.Hide && sim.Pose(id).x == 55f
+            Check("Hold Fire holds and suppresses fire after cooldown",
+                sim.View.GetOrder(id) == UnitOrder.HoldFire && sim.Pose(id).x == 55f
                 && sim.firedTotal == firedBefore, "open ground, same in-range enemy");
         }
 
@@ -954,7 +960,7 @@ namespace OCP
             float nearFirst = 999f;
             float nearSecond = 999f;
             float t = 0f;
-            while (t < 400f && sim.View.GetOrder(id) != UnitOrder.Idle)
+            while (t < 400f && sim.View.GetOrder(id) != UnitOrder.HoldFire)
             {
                 sim.Step();
                 t += Dt;
@@ -965,7 +971,7 @@ namespace OCP
                 if (d2 < nearSecond)
                     nearSecond = d2;
             }
-            Check("queue drains to Idle", sim.View.GetOrder(id) == UnitOrder.Idle, "t=" + t.ToString("F1") + "s");
+            Check("queue drains to Hold Fire", sim.View.GetOrder(id) == UnitOrder.HoldFire, "t=" + t.ToString("F1") + "s");
             Check("first leg visited (<3m)", nearFirst < 3f, nearFirst.ToString("F2") + "m");
             Check("second leg visited (<3m)", nearSecond < 3f, nearSecond.ToString("F2") + "m");
             Check("ends at final dest (<2.5m)", DistTo(sim, id, 50.5f, 150.5f) < 2.5f,

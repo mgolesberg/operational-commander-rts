@@ -189,29 +189,32 @@ namespace OCP
 
         void SyncViews(float blend)
         {
-            for (var i = 0; i < spawnedIds.Count; i++)
+            for (var i = 0; i < spawnedIds.Count;)
             {
                 var id = spawnedIds[i];
                 var view = views[id];
-                if (view == null)
-                    continue;
-                if (!world.TryGetUnit((uint)id, out var snapshot) || snapshot.Health == 0)
+                if (view == null || !world.TryGetUnit((uint)id, out var snapshot) || snapshot.Health == 0)
                 {
-                    Object.Destroy(view);
+                    if (view != null)
+                        Object.Destroy(view);
                     views[id] = null;
                     prototypeMounts[id] = null;
                     browningGuns[id] = null;
+                    recoilUntil[id] = 0f;
                     locomotionViews[id] = null;
                     units[id] = null;
                     symbolViews[id] = default;
                     hasPrev[id] = false;
+                    Battery?.ClearMounts(id);
                     if (cellMarkers[id] != null)
                     {
                         Object.Destroy(cellMarkers[id]);
                         cellMarkers[id] = null;
                     }
+                    spawnedIds.RemoveAt(i);
                     continue;
                 }
+                i++;
                 var visible = !snapshot.IsInside && !symbolViews[id].hidden;
                 if (!visible)
                     units[id].selected = false;
@@ -373,8 +376,8 @@ namespace OCP
                     continue;
                 float radius = 6f;
                 if (e.unitId >= 0 && e.unitId < units.Length && units[e.unitId] != null &&
-                    units[e.unitId].def != null && units[e.unitId].def.airWarhead != null)
-                    radius = Mathf.Max(1f, units[e.unitId].def.airWarhead.casualtyRadiusM);
+                    units[e.unitId].def != null && units[e.unitId].def.TerminalWarhead is PropelledWeaponDef payload)
+                    radius = Mathf.Max(1f, payload.casualtyRadiusM);
                 var position = new Vector3(e.x, e.y, e.z);
                 var flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 Object.Destroy(flash.GetComponent<Collider>());

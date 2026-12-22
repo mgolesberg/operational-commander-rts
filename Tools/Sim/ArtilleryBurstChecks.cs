@@ -21,6 +21,7 @@ internal static class ArtilleryBurstChecks
         Cadence("Shell105mmGround", 10, 3);
         Cadence("Shell155mmGround", 6, 2);
         AutocastAndReplay();
+        MountStatus();
         Console.WriteLine("Artillery Burst checks passed at seed 1234. Cadence, odd-RPM cap, authority, autocast, cooldown and replay.");
     }
 
@@ -39,6 +40,39 @@ internal static class ArtilleryBurstChecks
 
     static Command Order(int id, UnitOrder order, uint sequence = 0, int x = 40, int z = 80) =>
         new Command(0, sequence, CommandKind.GameplayOrder, (uint)id, x * 100, z * 100, type: (ushort)order);
+
+    static void RequireStatus(IGameplayOrderView view, int id, int slot, int rounds, int capacity, long? wait)
+    {
+        Require(view.TryGetPropelledWeaponStatus(id, slot, out int actualRounds, out int actualCapacity,
+            out long? actualWait) && (actualRounds, actualCapacity, actualWait) == (rounds, capacity, wait),
+            $"slot {slot + 1} shows {rounds}/{capacity} rounds and {wait} ms to ready");
+    }
+
+    static void MountStatus()
+    {
+        var sim = GameplaySim.Flat(250, 250, Seed, 1);
+        int gun = Mount(sim, 30, new IndirectWeaponSettings
+        {
+            RangeMm = 100000, BurstMs = 2000, SustainedMs = 4000, BurstRoundLimit = 1
+        });
+        Require(!sim.View.TryGetPropelledWeaponStatus(gun, 1, out _, out _, out _), "empty slot has no status");
+        sim.world.InstallIndirectWeapon(gun, 1, new IndirectWeaponSettings
+        {
+            RangeMm = 100000, ReloadMs = 450, LethalUm = 1000000, CasualtyUm = 2000000
+        }, 2);
+        RequireStatus(sim.View, gun, 0, Ammo, Ammo, 0);
+        RequireStatus(sim.View, gun, 1, 2, 2, 0);
+        sim.world.Step(new[] { Order(gun, UnitOrder.AttackGround) });
+        RequireStatus(sim.View, gun, 0, Ammo - 1, Ammo, 30000);
+        RequireStatus(sim.View, gun, 1, 1, 2, 450);
+        sim.world.Step(new[] { Order(gun, UnitOrder.HoldFire) });
+        sim.Step(4);
+        RequireStatus(sim.View, gun, 0, Ammo - 1, Ammo, 29500);
+        RequireStatus(sim.View, gun, 1, 1, 2, 0);
+        sim.world.Step(new[] { Order(gun, UnitOrder.AttackGround) });
+        RequireStatus(sim.View, gun, 1, 0, 2, null);
+        Console.WriteLine("  weapon status: independent ammo and countdowns, Burst cap, Hold Fire and depletion.");
+    }
 
     static AbilityState State(Simulation world, int id)
     {
@@ -72,6 +106,8 @@ internal static class ArtilleryBurstChecks
         })) Require(result == CommandResult.Accepted, "manual activation and both Attack Ground orders");
         Require(State(sim.world, bursting).ActiveSeconds == 30f && State(sim.world, bursting).CooldownSeconds == 300f,
             "exact active time and cooldown at activation");
+        RequireStatus(sim.View, bursting, 0, Ammo - 1, Ammo, settings.BurstMs);
+        RequireStatus(sim.View, control, 0, Ammo - 1, Ammo, settings.SustainedMs);
 
         var burstShots = new List<long>();
         var controlShots = new List<long>();
