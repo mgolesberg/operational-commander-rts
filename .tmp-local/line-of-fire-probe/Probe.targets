@@ -1,3 +1,0 @@
-﻿<Project>
-  <ItemGroup><Compile Include="$(MSBuildThisFileDirectory)LineOfFireProbe.cs" /></ItemGroup>
-</Project>

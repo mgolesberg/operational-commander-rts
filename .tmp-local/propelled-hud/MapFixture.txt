@@ -1,4 +1,0 @@
-OCPMAP 1 3 2
-1 0 Rough Light 2 1 Deposit
-2 0 Road Thick 0 0 -
-0 1 Even None -1 -2 -
