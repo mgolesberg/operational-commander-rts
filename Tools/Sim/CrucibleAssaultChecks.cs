@@ -68,7 +68,7 @@ internal static class CrucibleAssaultChecks
         int shooter = gated.Spawn(Grunt(60.5f, 60.5f, 0, ceiling: 80f));
         int north = gated.Spawn(Sponge(60.5f, 20.5f, 1));
         int south = gated.Spawn(Sponge(60.5f, 90.5f, 1));
-        gated.Step(30);
+        gated.Step(1 + 4 * SimMath.TickRate);
         Require(gated.View.HP(north) < Health, "gated shooter hits the in-zone target");
         Require(gated.View.HP(south) == Health, "gated shooter ignores the closer out-of-zone decoy");
 
@@ -76,7 +76,7 @@ internal static class CrucibleAssaultChecks
         int shooter2 = open.Spawn(Grunt(60.5f, 60.5f, 0));
         int north2 = open.Spawn(Sponge(60.5f, 20.5f, 1));
         int south2 = open.Spawn(Sponge(60.5f, 90.5f, 1));
-        open.Step(30);
+        open.Step(1 + 4 * SimMath.TickRate);
         Require(open.View.HP(south2) < Health, "ungated shooter prefers the closer decoy");
         Require(open.View.HP(north2) == Health, "ungated shooter leaves the farther target alone");
         Console.WriteLine($"  direct ceiling: gated north hp={gated.View.HP(north)} south untouched; " +
@@ -122,7 +122,7 @@ internal static class CrucibleAssaultChecks
                 Require(launch.Impact.Y / 1000.0 < 80.0, "every mortar impact lands north of the ceiling");
         }
         int launches = sim.world.IndirectLaunchCount;
-        Require(launches >= 3, "gated mortar keeps launching while idle");
+        Require(launches == 3, "gated mortar launches on all three idle checks");
         Require(sim.View.HP(north) < Health, "in-zone target takes indirect damage");
         Require(sim.View.HP(south) == Health, "out-of-zone decoy takes no indirect damage");
         Console.WriteLine($"  indirect ceiling: {sim.world.IndirectLaunchCount} launches, " +
@@ -141,7 +141,7 @@ internal static class CrucibleAssaultChecks
         sim.world.WriteCheckpoint(bytes);
         bytes.Position = 0;
         var restored = Simulation.ReadCheckpoint(bytes, sim.world.BaseTerrain);
-        for (int i = 0; i < 25; i++)
+        for (int i = 0; i < 4 * SimMath.TickRate; i++)
         {
             sim.Step();
             restored.Step(Array.Empty<Command>());

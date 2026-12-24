@@ -21,6 +21,7 @@ internal static class CrucibleBattleChecks
         var match = new MatchRunner(world);
         var positions = new HashSet<(float, float)>();
         var counts = new int[2, 7];
+        var artilleryIds = new HashSet<int>();
         CrucibleBattle.Deploy(seed, 0, (kind, side, x, z) =>
         {
             Require(x >= 0 && x < 10000 && z >= (side == 0 ? 3000 : 4000) &&
@@ -30,11 +31,20 @@ internal static class CrucibleBattleChecks
             if (kind == CrucibleBattle.UnitKind.Mortar || kind == CrucibleBattle.UnitKind.Sovereign)
                 Require(side == 0 ? z < 4000 : z >= 6000, "rear artillery deployment");
             counts[side, (int)kind]++;
-            int id = world.SpawnGameplayUnit(new SpawnArgs
+            bool artillery = kind == CrucibleBattle.UnitKind.Mortar || kind == CrucibleBattle.UnitKind.Sovereign;
+            var args = new SpawnArgs
             {
                 x = x, z = z, side = side, hp = 30000, radius = .75f, topY = 2,
                 topSpeed = 3, forwardAcceleration = 1, rotRadS = 1
-            });
+            };
+            if (small && artillery)
+            {
+                args.engageMode = EngageMode.AnyTarget;
+                args.autoEngageDistance = AutoEngageDistance.Full;
+            }
+            int id = world.SpawnGameplayUnit(args);
+            if (small && artillery)
+                artilleryIds.Add(id);
             if (!small) match.IssueOrder(id, UnitOrder.AttackMove, 5000, 5000);
             if (small && (kind == CrucibleBattle.UnitKind.Mortar || kind == CrucibleBattle.UnitKind.Sovereign))
             {
@@ -56,7 +66,9 @@ internal static class CrucibleBattleChecks
             for (int kind = 0; kind < 7; kind++)
                 Require(counts[side, kind] == expected[side, kind], "exact roster");
         Require(world.Count == (small ? 2158 : 10790), "all units spawned");
+        int initialCount = world.Count;
         match.Advance(.101f);
+        double firstTickMs = match.AverageTickMilliseconds;
         for (int id = 0; id < world.Count; id++)
         {
             var order = match.Orders.GetOrderState(id);
@@ -68,15 +80,28 @@ internal static class CrucibleBattleChecks
         }
         if (small)
         {
-            Require(world.IndirectLaunchCount == 0, "artillery outside Crucible Assault defaults to explicit orders");
+            Require(artilleryIds.Count == 18, "all eighteen artillery pieces tracked");
             for (int id = 0; id < world.Count; id++)
-                if (world.HasLimitedAmmo(id))
-                    match.IssueOrder(id, UnitOrder.AttackMove, 5000, 5000);
-            match.Advance(.101f);
-            Require(world.IndirectLaunchCount == 18 && world.IndirectLaunches.Count == 18,
-                "both sides launch all eighteen opening artillery rounds on Attack Move");
+            {
+                bool engaged = match.Orders.TryGetEngagement(id, out EngageMode mode,
+                    out AutoEngageDistance distance, out bool hasDistance);
+                if (artilleryIds.Contains(id))
+                    Require(engaged && mode == EngageMode.AnyTarget && distance == AutoEngageDistance.Full &&
+                        hasDistance, $"artillery {id} starts on Fire at Will at 100%");
+                else
+                    Require(!engaged, $"non-artillery {id} keeps explicit orders");
+            }
+            var opening = new List<Sim.Core.IndirectRoundView>(world.IndirectLaunches);
+            for (int tick = 1; tick < 4 * Sim.Core.SimMath.TickRate; tick++)
+            {
+                match.Advance(.1f);
+                opening.AddRange(world.IndirectLaunches);
+            }
+            Require(world.IndirectLaunchCount == 18 && opening.Count == 18 &&
+                opening[0].FiredAtMs < opening[opening.Count - 1].FiredAtMs,
+                "both sides stagger all eighteen opening artillery rounds across the first Idle interval");
             int mortars = 0, howitzers = 0;
-            foreach (var launch in world.IndirectLaunches)
+            foreach (var launch in opening)
             {
                 long planarRange = Sim.Core.SimIndirectTrajectory.RangeMm(launch.Origin, launch.Impact);
                 if (launch.ExplosiveYieldGrams == 950)
@@ -95,8 +120,8 @@ internal static class CrucibleBattleChecks
             }
             Require(mortars == 12 && howitzers == 6, "both projectile profiles verified");
         }
-        Require(match.AverageTickMilliseconds > 0, "tick timer sampled");
-        Console.WriteLine($"Crucible seed {seed}, {world.Count} units, first movement tick {match.AverageTickMilliseconds:F2} ms.");
+        Require(firstTickMs > 0, "tick timer sampled");
+        Console.WriteLine($"Crucible seed {seed}, {initialCount} units, first tick {firstTickMs:F2} ms.");
     }
 
     static void Require(bool passed, string description)

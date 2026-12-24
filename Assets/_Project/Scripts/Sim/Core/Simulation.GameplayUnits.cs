@@ -8,7 +8,7 @@ namespace Sim.Core
     {
         public partial class GameplayUnits
         {
-            public const int MaxSlots = 3;
+            public const int MaxSlots = 5;
             public const float ArrivalM = 2f;
             public const float RiderSizeM = 1f;
             public const float DestroyedHullExitDamageFraction = 0.25f;
@@ -77,6 +77,11 @@ namespace Sim.Core
             readonly GameplayCombatMemory combatMemory;
             readonly int[] dmg; // milli-HP per hit
             readonly DirectMount[] directMounts;
+            // Zero is unset, -1 is Attack Ground, positive values are unit ID + 1.
+            // Building targets use -(building ID + 1).
+            readonly long[] mountTarget;
+            readonly WeaponPoint[] mountAim;
+            readonly byte[] sampleIndex;
             readonly long[] movementFractionQ;
             readonly int[] speedMmPerSec;
             readonly float[] forwardAcceleration;
@@ -150,6 +155,11 @@ namespace Sim.Core
                 armorBlast = new int[maxUnits];
                 dmg = new int[maxUnits * MaxSlots];
                 directMounts = new DirectMount[maxUnits * MaxSlots];
+                mountTarget = new long[maxUnits * MaxSlots];
+                mountAim = new WeaponPoint[maxUnits * MaxSlots];
+                sampleIndex = new byte[maxUnits * MaxSlots];
+                clearanceSeen = new uint[maxUnits];
+                clearanceLeg = new (int, UnitOrder, long, bool, float, float)[maxUnits];
                 movementFractionQ = new long[maxUnits];
                 speedMmPerSec = new int[maxUnits];
                 forwardAcceleration = new float[maxUnits];
@@ -211,6 +221,14 @@ namespace Sim.Core
 
             internal void Spawn(int id, SpawnArgs a)
             {
+                clearanceLeg[id] = default;
+                // A reinforcement may reuse a dead unit's ID.
+                if (spawned[id])
+                    for (int i = 0; i < mountTarget.Length; i++)
+                        if (mountTarget[i] == id + 1) mountTarget[i] = 0;
+                Array.Clear(mountTarget, id * MaxSlots, MaxSlots);
+                Array.Clear(mountAim, id * MaxSlots, MaxSlots);
+                Array.Clear(sampleIndex, id * MaxSlots, MaxSlots);
                 indirectRange[id] = a.indirectRange;
                 maxTargetZ[id] = a.maxTargetZ <= 0f ? float.PositiveInfinity : a.maxTargetZ;
                 carrier[id] = 0;
@@ -549,20 +567,30 @@ namespace Sim.Core
                 SetPointOrder(id, UnitOrder.AttackMove, x, z);
             }
 
+            void ResetMountOrders(int id)
+            {
+                clearanceLeg[id] = default;
+                Array.Clear(mountTarget, id * MaxSlots, MaxSlots);
+            }
+
             internal void SetAttackGround(int id, float x, float z)
             {
+                ResetMountOrders(id);
                 orderState.SetAttackGround(id, x, z);
             }
             internal void SetChase(int id, int targetId)
             {
+                ResetMountOrders(id);
                 orderState.SetChase(id, targetId);
             }
             void SetOrder(int id, UnitOrder order)
             {
+                ResetMountOrders(id);
                 orderState.SetOrder(id, order);
             }
             void FinishOrder(int id)
             {
+                ResetMountOrders(id);
                 orderState.FinishOrder(id);
                 if (isAir[id] && orders[id].order == UnitOrder.Idle && tracker.TryGet(id, out var unit))
                     CaptureIdlePoint(id, unit.x, unit.z);
@@ -575,6 +603,7 @@ namespace Sim.Core
 
             void SetPointOrder(int id, UnitOrder order, float x, float z)
             {
+                ResetMountOrders(id);
                 orderState.SetPointOrder(id, order, x, z);
             }
 
@@ -755,26 +784,21 @@ namespace Sim.Core
                 int exclude = tracker.SlotOf(id);
                 for (int slot = 0; slot < MaxSlots; slot++)
                 {
-                    int target = Acquire(id, unit.x, unit.z, slot, unit);
-                    if (target < 0 || !tracker.TryGet(target, out var enemy))
+                    if (!SlotLive(id, slot) || !SelectDirect(id, slot, unit, MayTurnHull(id, slot), out int target))
                         continue;
-                    engaged = true;
-                    if (slot == 0 && !PrimaryBearsOn(id, ref unit, target))
-                        FaceTarget(id, ref unit, target, dt);
+                    if (slot == PrimarySlot(id)) engaged = true;
+                    if (slot == PrimarySlot(id)) FaceSelectedAim(id, slot, ref unit, false, dt);
                     if (!Sprinting(id, now))
-                        TryFireDirect(id, id * MaxSlots + slot, exclude, unit, UnitAim(target, enemy), false);
+                        TryFireDirect(id, id * MaxSlots + slot, exclude, unit, mountAim[id * MaxSlots + slot], false);
                 }
                 return engaged;
             }
 
-            // F-045: idle and holding-fire units never turn the hull toward
-            // enemies. Idle still fires every live slot through its own
-            // acquisition (the turret aims, not the hull); HoldFire stays
-            // silent. This also drops one acquisition per unit per tick.
+            // Idle and Hold Fire keep the ground hull facing in place.
             internal void IdleAct(int id, ref TrackedUnit u, float dt, float now)
             {
                 Decelerate(id, ref u, dt, now);
-                FireAll(id, ref u, dt, now);
+                FireAll(id, ref u, dt, now, idle: true);
             }
 
             internal void HoldFireAct(int id, ref TrackedUnit u, float dt, float now)
@@ -784,72 +808,73 @@ namespace Sim.Core
 
             internal void AttackMoveAct(int id, ref TrackedUnit u, float dt, float now)
             {
-                var st = orders[id];
-                var maxRange = AttackMoveHoldRange(id);
-                bool indirectTarget = airWorld.indirectWeapons?.HasAttackMoveTarget(id, u) == true;
-                if (st.holding)
+                int primary = PrimarySlot(id);
+                bool direct = primary >= 0 && SlotLive(id, primary);
+                int target = -1;
+                bool due;
+                if (direct)
+                    due = EvaluationDue(id, primary, primary);
+                else if (primary >= 0 && airWorld.indirectWeapons != null)
+                    due = airWorld.indirectWeapons.IsReady(id, primary, phase.nowUs / 1000L) ||
+                        (((long)airWorld.Tick + id * 31L + primary) & 3) == 0;
+                else
+                    due = true;
+                bool holding;
+                if (!due)
+                    // Off ticks reuse the retained mount target so the unit
+                    // keeps steering toward its last selection instead of
+                    // resuming travel on a stale holding flag from a prior order.
+                    holding = RetainedAttackMoveTarget(id, primary);
+                else
+                    holding = direct ? SelectDirect(id, primary, u, true, out target)
+                        : primary >= 0 && airWorld.indirectWeapons?.HasAttackMoveTarget(id, u) == true;
+                orders[id].holding = holding;
+                if (!holding)
                 {
-                    if (!indirectTarget && !AnyEnemyInRange(id, u.x, u.z, maxRange * ResumeMargin))
-                    {
-                        st.holding = false;
-                        orders[id] = st;
-                    }
-                    else
-                    {
-                        HoldToEngage(id, ref u, dt, now);
-                        return;
-                    }
+                    Travel(id, ref u, orders[id].destX, orders[id].destZ, dt, now);
+                    FireAll(id, ref u, dt, now, skip: primary);
+                    return;
                 }
-                if (!st.holding)
-                {
-                    if (indirectTarget || AnyEnemyInRange(id, u.x, u.z, maxRange))
-                    {
-                        st.holding = true;
-                        orders[id] = st;
-                        HoldToEngage(id, ref u, dt, now);
-                        return;
-                    }
-                    Travel(id, ref u, st.destX, st.destZ, dt, now);
-                }
-            }
-
-            // F-045 stationary engagement shared by both attack-move hold
-            // branches. The hull only turns when it must: frontal-armor tanks
-            // point their front plate at the threat, everyone else holds the
-            // hull still unless the primary mount cannot bear on the target
-            // (the hull then creeps or pivots until the turret can engage).
-            void HoldToEngage(int id, ref TrackedUnit u, float dt, float now)
-            {
                 Decelerate(id, ref u, dt, now);
-                var target = Acquire(id, u.x, u.z, 0, now);
-                if (target >= 0 && (frontalArmor[id] || !PrimaryBearsOn(id, ref u, target)))
-                    FaceTarget(id, ref u, target, dt);
-                FireAll(id, ref u, dt, now);
+                if (direct)
+                {
+                    FaceSelectedAim(id, primary, ref u, frontalArmor[id], dt);
+                    if (!Sprinting(id, now))
+                        TryFireDirect(id, id * MaxSlots + primary, tracker.SlotOf(id), u,
+                            mountAim[id * MaxSlots + primary], true);
+                }
+                FireAll(id, ref u, dt, now, skip: primary);
             }
 
-            // F-045: frontal-armor tanks hold at primary-weapon range (moving
-            // until it is in range, then rotating, then resuming or picking a
-            // new enemy). Other units hold at their best slot range.
-            float AttackMoveHoldRange(int id) =>
-                (frontalArmor[id] && SlotLive(id, 0)) ? SlotRange(id, 0) : MaxRangeOf(id);
-
-            // F-045: true when the live primary mount (slot 1) can bear on
-            // the target from the current hull yaw, within aim tolerance.
-            // A broken or missing primary never bears (and yields no
-            // acquisition, so the hull holds for the turret instead).
-            bool PrimaryBearsOn(int id, ref TrackedUnit u, int target)
+            bool RetainedAttackMoveTarget(int id, int primary)
             {
-                TrackedUnit t;
-                if (!tracker.TryGet(target, out t))
-                    return false;
-                return PrimaryBearsOnPoint(id, ref u, t.x, t.z);
+                if (primary < 0) return false;
+                long stored = mountTarget[id * MaxSlots + primary];
+                if (stored > 0)
+                {
+                    int target = (int)stored - 1;
+                    return IsAlive(target) && !IsInside(target);
+                }
+                if (stored < -1)
+                    return airWorld.buildingRayBoxes != null &&
+                        airWorld.buildingRayBoxes.ContainsKey((uint)(-stored - 1));
+                return false;
+            }
+
+            void FaceSelectedAim(int id, int slot, ref TrackedUnit unit, bool face, float dt)
+            {
+                var aim = mountAim[id * MaxSlots + slot];
+                float x = aim.X / 1000000f, z = aim.Z / 1000000f;
+                if (face || !PrimaryBearsOnPoint(id, ref unit, x, z))
+                    FacePoint(id, ref unit, x, z, dt);
             }
 
             bool PrimaryBearsOnPoint(int id, ref TrackedUnit u, float tx, float tz)
             {
-                if (!SlotLive(id, 0))
+                int primary = PrimarySlot(id);
+                if (primary < 0 || !SlotLive(id, primary))
                     return false;
-                var mount = directMounts[id * MaxSlots];
+                var mount = directMounts[id * MaxSlots + primary];
                 float rel = WrapPi(MathF.Atan2(tx - u.x, tz - u.z) - (u.yaw + Radians(mount.Offset)));
                 // A mount that cannot slew (or has no arc) is hull-aimed: the
                 // turret snaps to the hull line, so only an aligned hull bears.
@@ -872,7 +897,7 @@ namespace Sim.Core
                 }
                 var dx = t.x - u.x;
                 var dz = t.z - u.z;
-                var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0) * ChaseHoldFraction);
+                var holdAt = PrimaryRange(id) * ChaseHoldFraction;
                 if (dx * dx + dz * dz > holdAt * holdAt)
                 {
                     float shootingRange = indirectRange[id] > 0f ? indirectRange[id] : MaxRangeOf(id);
@@ -880,11 +905,16 @@ namespace Sim.Core
                 }
                 else
                 {
+                    if (RepositionForOrder(id, ref u, tid, UnitAim(tid, t), dt, now))
+                    {
+                        FireAt(id, ref u, tid, dt, now);
+                        return;
+                    }
                     // F-045: the hull only turns for a frontal-armor tank
                     // facing its targeted enemy, or when the primary mount
                     // cannot bear (explicit Chase still fires every slot).
                     Decelerate(id, ref u, dt, now);
-                    if (frontalArmor[id] || !PrimaryBearsOnPoint(id, ref u, t.x, t.z))
+                    if (PrimarySlot(id) >= 0 && (frontalArmor[id] || !PrimaryBearsOnPoint(id, ref u, t.x, t.z)))
                         FaceTarget(id, ref u, tid, dt);
                 }
                 FireAt(id, ref u, tid, dt, now);
@@ -895,16 +925,22 @@ namespace Sim.Core
                 var st = orders[id];
                 var dx = st.attackX - u.x;
                 var dz = st.attackZ - u.z;
-                var holdAt = Math.Max(indirectRange[id], SlotRange(id, 0));
+                var holdAt = PrimaryRange(id);
                 if (dx * dx + dz * dz > holdAt * holdAt)
                 {
                     Steer(id, ref u, st.attackX, st.attackZ, dt, now, stoppingRadius: holdAt);
                     return;
                 }
+                var point = AttackGroundAim(st.attackX, st.attackZ);
+                if (RepositionForOrder(id, ref u, -1, point, dt, now))
+                {
+                    FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
+                    return;
+                }
                 // F-045: the hull only turns when the primary mount cannot
                 // bear on the ordered point.
                 Decelerate(id, ref u, dt, now);
-                if (!PrimaryBearsOnPoint(id, ref u, st.attackX, st.attackZ))
+                if (PrimarySlot(id) >= 0 && !PrimaryBearsOnPoint(id, ref u, st.attackX, st.attackZ))
                     FacePoint(id, ref u, st.attackX, st.attackZ, dt);
                 FireAtPoint(id, ref u, st.attackX, st.attackZ, dt, now);
             }
@@ -1178,6 +1214,13 @@ namespace Sim.Core
                 return best;
             }
 
+            float PrimaryRange(int id)
+            {
+                int primary = PrimarySlot(id);
+                return primary < 0 ? 0f : SlotLive(id, primary) ? SlotRange(id, primary) :
+                    (airWorld.indirectWeapons?.MountRangeMm(id, primary) ?? 0L) / 1000f;
+            }
+
             float SlotRange(int id, int slot)
             {
                 return directMounts[id * MaxSlots + slot].RangeMm / 1000f;
@@ -1191,24 +1234,34 @@ namespace Sim.Core
                 return directMounts[i].RangeMm > 0 && dmg[i] > 0 && directMounts[i].PeriodUs > 0;
             }
 
-            internal void FireAll(int id, ref TrackedUnit u, float dt, float now)
+            bool EvaluationDue(int id, int slot, int primary) =>
+                phase.nowUs >= directMounts[id * MaxSlots + slot].NextFireUs ||
+                (((long)airWorld.Tick + id * 31L + slot) & 3) == 0;
+
+            // All mounts on one idle unit share a phase. Adjacent IDs occupy
+            // different phases, with every phase covered in each block of 40.
+            internal bool IdleWeaponCheckDue(int id) =>
+                ((long)airWorld.Tick + id * 31L) % (4 * SimMath.TickRate) == 0;
+
+            internal void FireAll(int id, ref TrackedUnit u, float dt, float now, int skip = -1,
+                bool idle = false, int selectedSlot = -1)
             {
                 // F-036: landing removes weapon use.
                 if (AirWeaponsLocked(id) || Sprinting(id, now))
                     return;
+                bool idleDue = idle && IdleWeaponCheckDue(id);
+                int primary = idle ? -1 : PrimarySlot(id);
                 var exclude = tracker.SlotOf(id);
                 for (var s = 0; s < MaxSlots; s++)
                 {
-                    if (!SlotLive(id, s))
-                        continue;
-                    var target = Acquire(id, u.x, u.z, s, now);
-                    if (target < 0)
-                        continue;
-                    TrackedUnit t;
-                    if (!tracker.TryGet(target, out t))
-                        continue;
-                    var i = id * MaxSlots + s;
-                    TryFireDirect(id, i, exclude, u, UnitAim(target, t), false);
+                    int i = id * MaxSlots + s;
+                    if (s == skip || (idle && !idleDue && mountTarget[i] == 0) || !SlotLive(id, s)) continue;
+                    bool due = idle ? idleDue : EvaluationDue(id, s, primary);
+                    if (due && s != selectedSlot && !SelectDirect(id, s, u, false, out _)) continue;
+                    // Retained aim can drive traverse between Idle checks.
+                    if (mountTarget[i] != 0)
+                        TryFireDirect(id, i, exclude, u, mountAim[i], checkRange: s == selectedSlot,
+                            allowLaunch: !idle || due);
                 }
             }
 
@@ -1221,28 +1274,45 @@ namespace Sim.Core
                 TrackedUnit t;
                 if (!tracker.TryGet(target, out t))
                     return;
+                int primary = PrimarySlot(id);
                 var exclude = tracker.SlotOf(id);
                 for (var s = 0; s < MaxSlots; s++)
                 {
                     if (!SlotLive(id, s))
                         continue;
                     var i = id * MaxSlots + s;
-                    TryFireDirect(id, i, exclude, u, UnitAim(target, t), true);
+                    if (EvaluationDue(id, s, primary))
+                    {
+                        using var timing = new TargetTiming(airWorld);
+                        var muzzle = DirectMuzzle(id, u, i);
+                        mountTarget[i] = AimAtUnit(id, s, u, t, muzzle, MayTurnHull(id, s), out mountAim[i]) ? target + 1 : 0;
+                    }
+                    if (mountTarget[i] == target + 1) TryFireDirect(id, i, exclude, u, mountAim[i], true);
                 }
             }
+
+            WeaponPoint AttackGroundAim(float x, float z) =>
+                new WeaponPoint(UmRound(x), terrain.HeightAt((int)x, (int)z) * 1000000L + 500000L, UmRound(z));
 
             void FireAtPoint(int id, ref TrackedUnit u, float px, float pz, float dt, float now)
             {
                 if (AirWeaponsLocked(id) || Sprinting(id, now))
                     return;
+                int primary = PrimarySlot(id);
                 var exclude = tracker.SlotOf(id);
-                var gy = terrain.HeightAt((int)px, (int)pz);
+                var aim = AttackGroundAim(px, pz);
                 for (var s = 0; s < MaxSlots; s++)
                 {
                     if (!SlotLive(id, s))
                         continue;
                     var i = id * MaxSlots + s;
-                    TryFireDirect(id, i, exclude, u, new WeaponPoint(UmRound(px), gy * 1000000L + 500000L, UmRound(pz)), true);
+                    if (EvaluationDue(id, s, primary))
+                    {
+                        using var timing = new TargetTiming(airWorld);
+                        mountTarget[i] = ClearSample(id, s, -1, u, DirectMuzzle(id, u, i), aim, MayTurnHull(id, s)) ? -1 : 0;
+                    }
+                    if (mountTarget[i] == -1)
+                        TryFireDirect(id, i, exclude, u, aim, true);
                 }
             }
 

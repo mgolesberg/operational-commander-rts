@@ -318,12 +318,12 @@ namespace Sim.Core
                 bool acquire = order == UnitOrder.AttackMove ||
                     order == UnitOrder.Idle && queued[id].Count == 0 && (!detonates[id] || engageAny[id]) ||
                     order == UnitOrder.PriorityMove && detonates[id] && engageAny[id];
-                int autoTarget = acquire ? AirAcquire(id, u, now) : -1;
+                int autoTarget = acquire ? AirAcquire(id, u, order == UnitOrder.Idle) : -1;
                 // Use the advisory from the latest scheduled scan. Waypoint and
                 // separation steering share a turn, while edge avoidance may
                 // apply its own additional yaw/bank step.
                 bool dive = detonates[id] &&
-                    (order == UnitOrder.Chase || order == UnitOrder.AttackGround || autoTarget >= 0);
+                    (order == UnitOrder.Chase || order == UnitOrder.AttackGround || autoTarget != -1);
                 if (!dive)
                     ResetOwaApproach(id);
                 if (IsLandingFinal(id))
@@ -343,14 +343,18 @@ namespace Sim.Core
                         AirIntegrate(id, ref u, dt);
                         return;
                     }
-                    if (autoTarget >= 0)
+                    if (autoTarget != -1)
                         AirEngage(id, ref u, autoTarget, dt, now, terrainH, pref);
                     else
+                    {
                         AirHold(id, ref u, dt, now, terrainH, pref);
+                        if (order == UnitOrder.Idle && !detonates[id])
+                            FireAll(id, ref u, dt, now, skip: PrimarySlot(id), idle: true);
+                    }
                 }
                 else if (order == UnitOrder.Move || order == UnitOrder.PriorityMove)
                 {
-                    if (autoTarget >= 0)
+                    if (autoTarget != -1)
                     {
                         AirEngage(id, ref u, autoTarget, dt, now, terrainH, pref);
                         return;
@@ -372,13 +376,15 @@ namespace Sim.Core
                 }
                 else if (order == UnitOrder.AttackMove)
                 {
-                    if (autoTarget >= 0)
+                    if (autoTarget != -1)
                         AirEngage(id, ref u, autoTarget, dt, now, terrainH, pref);
                     else if (AirTravel(id, ref u, orders[id].destX, orders[id].destZ, pref, topSpeed[id], dt, now))
                     {
                         FinishOrder(id);
                         return;
                     }
+                    else if (!detonates[id])
+                        FireAll(id, ref u, dt, now, skip: PrimarySlot(id));
                 }
                 else if (order == UnitOrder.Chase)
                 {
@@ -405,6 +411,12 @@ namespace Sim.Core
                         float dx = orders[id].attackX - u.x, dz = orders[id].attackZ - u.z;
                         if ((float)Math.Sqrt(dx * dx + dz * dz) <= Math.Max(range, ArrivalM))
                         {
+                            var aim = AttackGroundAim(orders[id].attackX, orders[id].attackZ);
+                            if (RepositionForOrder(id, ref u, -1, aim, dt, now, pref))
+                            {
+                                FireAtPoint(id, ref u, orders[id].attackX, orders[id].attackZ, dt, now);
+                                return;
+                            }
                             if (IsForwardOnly(id))
                                 AirOrbitPoint(id, ref u, orders[id].attackX, orders[id].attackZ, pref, dt);
                             else
@@ -420,22 +432,25 @@ namespace Sim.Core
                 }
             }
 
-            int AirAcquire(int id, float x, float z, int slot, float now) => Acquire(id, x, z, slot, now);
-
-            int AirAcquire(int id, TrackedUnit u, float now)
+            int AirAcquire(int id, TrackedUnit u, bool idle)
             {
+                int primary = detonates[id] ? 0 : PrimarySlot(id);
+                if (primary < 0 || !detonates[id] && !SlotLive(id, primary)) return -1;
+                if ((idle && !IdleWeaponCheckDue(id)) ||
+                    (!idle && !detonates[id] && !EvaluationDue(id, primary, primary)))
+                {
+                    // Keep steering toward the last selection between scans.
+                    long stored = mountTarget[id * MaxSlots + primary];
+                    if (stored < -1 && airWorld.buildingRayBoxes != null &&
+                        airWorld.buildingRayBoxes.ContainsKey((uint)(-stored - 1))) return BuildingAim;
+                    int targetId = (int)stored - 1;
+                    return stored > 0 && IsAlive(targetId) && !IsInside(targetId) ? targetId : -1;
+                }
                 // The terminal payload uses the OWA's provisional 1000 m sensor radius.
                 if (detonates[id])
-                    return AcquirePropelledTarget(id, u.x, u.z, 1000000L, warheadCanTargetAir[id]);
+                    return RetainPropelled(id, u, 0, 1000000L, warheadCanTargetAir[id]);
 
-                int best = -1;
-                for (int s = 0; s < MaxSlots; s++)
-                {
-                    if (!SlotLive(id, s)) continue;
-                    int t = Acquire(id, u.x, u.z, s, now);
-                    if (t >= 0 && (best < 0 || t < best)) best = t;
-                }
-                return best;
+                return SelectDirect(id, primary, u, true, out int target) ? target : -1;
             }
 
             // Steady station-keeping: rotary hover, forward-only orbit.
@@ -463,12 +478,24 @@ namespace Sim.Core
             void AirEngage(int id, ref TrackedUnit u, int target, float dt, float now, float terrainH, float pref)
             {
                 TrackedUnit t;
-                if (!tracker.TryGet(target, out t))
-                    return;
+                float targetTop;
+                if (target == BuildingAim)
+                {
+                    int slot = detonates[id] ? 0 : PrimarySlot(id);
+                    if (slot < 0) return;
+                    var aim = mountAim[id * MaxSlots + slot];
+                    t = new TrackedUnit { x = aim.X / 1000000f, z = aim.Z / 1000000f };
+                    targetTop = aim.Y / 1000000f;
+                }
+                else
+                {
+                    if (!tracker.TryGet(target, out t)) return;
+                    targetTop = BaseY(target) + TopHeightM(target);
+                }
                 if (detonates[id])
                 {
-                    float aimY = UnitAim(target, t).Y / 1000000f;
-                    AirDiveToTarget(id, ref u, t.x, aimY, t.z, dt, target);
+                    float aimY = target == BuildingAim ? targetTop : UnitAim(target, t).Y / 1000000f;
+                    AirDiveToTarget(id, ref u, t.x, aimY, t.z, dt, target == BuildingAim ? -1 : target);
                     return;
                 }
                 float range = MaxRangeOf(id);
@@ -479,10 +506,15 @@ namespace Sim.Core
                 float wantY = refGround + pref;
                 if (!IsDeckFlight(id))
                 {
-                    float targetTop = BaseY(target) + TopHeightM(target);
                     wantY = closing ? Math.Max(wantY, targetTop) : targetTop + 50f;
                 }
                 wantY = AirClampAlt(id, refGround, wantY);
+                if (!closing && orders[id].order == UnitOrder.Chase &&
+                    RepositionForOrder(id, ref u, target, UnitAim(target, t), dt, now, pref))
+                {
+                    FireAt(id, ref u, target, dt, now);
+                    return;
+                }
                 if (closing)
                 {
                     AirTravel(id, ref u, t.x, t.z, wantY - refGround, topSpeed[id], dt, now);
@@ -500,7 +532,12 @@ namespace Sim.Core
 
                     AirIntegrate(id, ref u, dt);
                 }
-                FireAt(id, ref u, target, dt, now);
+                if (orders[id].order == UnitOrder.Chase)
+                    FireAt(id, ref u, target, dt, now);
+                else if (orders[id].order == UnitOrder.Idle)
+                    FireAll(id, ref u, dt, now, idle: true, selectedSlot: PrimarySlot(id));
+                else
+                    FireAll(id, ref u, dt, now);
             }
 
             // Chase and Attack Ground share the same setup and terminal pilot.

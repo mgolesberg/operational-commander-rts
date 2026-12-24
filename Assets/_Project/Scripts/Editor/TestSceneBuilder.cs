@@ -600,8 +600,9 @@ namespace OCP.Editor
             var def = RequireFixtureAsset<UnitDef>("Units/" + key);
             if (def.prototypeVehicleShape != PrototypeVehicleShape.BlockyQuad)
                 throw new InvalidDataException(key + " must use the BlockyQuad prototype shape");
-            if (def.directMounts.Count != 0 || def.weapons.Count != 0)
-                throw new InvalidDataException(key + " carries no guns, only its warhead");
+            if (def.directMounts.Count != 0 || def.weapons.Count > 1 ||
+                (def.weapons.Count == 1 && !(def.weapons[0] is PropelledWeaponDef)))
+                throw new InvalidDataException(key + " loadout must contain only its terminal warhead");
             if (!def.detonates || def.TerminalWarhead == null)
                 throw new InvalidDataException(key + " must detonate its air warhead");
             var root = UnitFactory.SpawnPrototypeVehicle(def, Vector3.zero, key, true, out _);

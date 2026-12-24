@@ -65,7 +65,7 @@ namespace OCP
         {
             id = 0;
             double entry = 0, exit = limit;
-            double ceiling = (world.MaximumTerrainElevationCm + 50000d) / 100d;
+            double ceiling = DirectFire.SkyCeilingM;
             if (oy > ceiling)
             {
                 if (dy >= 0) return false;

@@ -1,10 +1,62 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace Sim.Core
 {
+    // Stopwatch ticks. Targeting times are included in their parent phases.
+    public struct GameplayTickTimings
+    {
+        public long Commands, Setup, UnitActions, Riders, AirContacts, DirectCombat, AirWarheads, DamageCleanup;
+        public long IndirectTracking, IndirectImpacts, IndirectFire;
+        public long DirectTargeting, PropelledTargeting;
+        internal int DirectTargetChecks, PropelledTargetChecks;
+    }
+
     public sealed partial class Simulation
     {
+        public bool MeasureGameplayTicks { get; set; }
+        public GameplayTickTimings LastGameplayTickTimings => gameplayTickTimings;
+        GameplayTickTimings gameplayTickTimings;
+
+        static void RecordPhase(ref long start, ref long duration)
+        {
+            if (start < 0) return;
+            long end = Stopwatch.GetTimestamp();
+            duration += end - start;
+            start = end;
+        }
+
+        readonly struct TargetTiming : IDisposable
+        {
+            readonly Simulation world;
+            readonly bool propelled;
+            readonly long start;
+
+            internal TargetTiming(Simulation world, bool propelled = false)
+            {
+                this.world = world.MeasureGameplayTicks ? world : null;
+                this.propelled = propelled;
+                start = this.world == null ? 0 : Stopwatch.GetTimestamp();
+            }
+
+            public void Dispose()
+            {
+                if (world == null) return;
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                if (propelled)
+                {
+                    world.gameplayTickTimings.PropelledTargeting += elapsed;
+                    world.gameplayTickTimings.PropelledTargetChecks++;
+                }
+                else
+                {
+                    world.gameplayTickTimings.DirectTargeting += elapsed;
+                    world.gameplayTickTimings.DirectTargetChecks++;
+                }
+            }
+        }
+
         internal sealed class GameplayPhaseState
         {
             internal readonly GameplayShot[] shots;
@@ -21,19 +73,27 @@ namespace Sim.Core
             }
         }
 
-        private static void RunGameplayPhases(GameplayUnits units, GameplayPhaseState phase, float dt, float now,
-            long? exactTimeUs = null)
+        private void RunGameplayPhases(GameplayUnits units, GameplayPhaseState phase, float dt, float now,
+            long exactTimeUs, ref long timingStart)
         {
-            phase.nowUs = exactTimeUs ?? (long)Math.Round(now * 1000000d);
+            phase.nowUs = exactTimeUs;
             phase.stepUs = (long)Math.Round(dt * 1000000d);
             BeginTick(units, phase);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.Setup);
             AdvanceUnits(units, dt, now);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.UnitActions);
             SyncRiders(units);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.Riders);
             units.ResolveAirContacts(now);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.AirContacts);
             units.ResolveCombat(now);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.DirectCombat);
             units.ResolveAirWarheads();
+            RecordPhase(ref timingStart, ref gameplayTickTimings.AirWarheads);
             UpdateDamageAndRemoveDead(units, phase.nowUs, phase.stepUs, now);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.DamageCleanup);
             units.ResolveAirWarheads();
+            RecordPhase(ref timingStart, ref gameplayTickTimings.AirWarheads);
         }
 
         private static void BeginTick(GameplayUnits units, GameplayPhaseState phase)

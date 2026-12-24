@@ -1,0 +1,4 @@
+﻿tick,units,shots,simulation_ms,targeting_ms,unit_actions_ms,rays,upper_rays,body_rays,queries,cells,gathered,body_tests,upper_body_rays,terrain_ms,body_ms
+9,1513,10,335.926400,303.102300,320.736100,0,0,0,0,0,0,0,0,0.000000,0.000000
+10,1512,8,335.765800,306.268300,323.918000,0,0,0,0,0,0,0,0,0.000000,0.000000
+11,1503,20,422.453200,375.889200,401.860000,0,0,0,0,0,0,0,0,0.000000,0.000000

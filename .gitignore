@@ -106,3 +106,8 @@ Assets/_Project/Scenes/
 !/Tools/Sim/Sim.csproj
 /Tools/Sim/bin/
 /Tools/MapEditor/__pycache__/
+
+# Agent temporary files
+.tmp-local/
+.tmp-probe/
+.msbuild-tmp/

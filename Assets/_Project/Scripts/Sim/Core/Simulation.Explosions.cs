@@ -32,16 +32,17 @@ namespace Sim.Core
 
     public sealed partial class Simulation
     {
-        private readonly Dictionary<uint, (int HP, int Direct, int Blast)> buildingHealth =
-            new Dictionary<uint, (int, int, int)>();
+        private readonly Dictionary<uint, (int HP, int Direct, int Blast, int Side)> buildingHealth =
+            new Dictionary<uint, (int, int, int, int)>();
 
-        public void RegisterGameplayBuilding(Occluder box, int healthMhp, int directArmorMhp, int blastArmorMhp)
+        // A neutral building provides cover. Assign a side to allow automatic acquisition.
+        public void RegisterGameplayBuilding(Occluder box, int healthMhp, int directArmorMhp, int blastArmorMhp, int side = -1)
         {
             if (gameplayOrders == null || Tick != 0 || healthMhp <= 0 || directArmorMhp < 0 || blastArmorMhp < 0 ||
                 box.Min.X >= box.Max.X || box.Min.Y >= box.Max.Y || box.Min.Z >= box.Max.Z ||
-                buildingHealth.ContainsKey(box.Id)) throw new ArgumentException("Invalid gameplay building.");
+                side < -1 || buildingHealth.ContainsKey(box.Id)) throw new ArgumentException("Invalid gameplay building.");
             SetBuildingRayBox(box);
-            buildingHealth.Add(box.Id, (healthMhp, directArmorMhp, blastArmorMhp));
+            buildingHealth.Add(box.Id, (healthMhp, directArmorMhp, blastArmorMhp, side));
         }
 
         public int BuildingHealthMhp(uint id) => buildingHealth.TryGetValue(id, out var state) ? state.HP : 0;

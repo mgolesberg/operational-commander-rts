@@ -105,7 +105,11 @@ namespace OCP
         // ~28us/shot at 3020 bodies, so crossover sits near 7 shots (~21000).
         public const long BruteThreshold = 20000;
         public const float MaxRayDistanceM = 10000f;
-        public const float SkyMarginM = 500f;
+        // Absolute sky ceiling for direct-fire rays (D-017 revisit: aircraft
+        // now fly at up to 4000 m, above the old terrain-plus-500 m cap).
+        // Authored terrain relief is meters-scale, so 4000 m stays above
+        // every map's peaks.
+        public const float SkyCeilingM = 4000f;
 
         // High ground (AoE2 style): the higher unit deals +25% and takes
         // -25%. One comparison serves both directions: it feeds the shot's

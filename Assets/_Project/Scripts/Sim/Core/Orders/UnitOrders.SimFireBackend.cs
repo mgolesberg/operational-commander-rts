@@ -185,7 +185,8 @@ namespace Sim.Core
                 return new WeaponPoint(x, TrenchAimHeight(id, unit, origin.Y, EffTopUm(id) * 3 / 5), z);
             }
 
-            void TryFireDirect(int id, int slot, int exclude, TrackedUnit unit, WeaponPoint target, bool checkRange)
+            void TryFireDirect(int id, int slot, int exclude, TrackedUnit unit, WeaponPoint target, bool checkRange,
+                bool allowLaunch = true)
             {
                 ref DirectMount mount = ref directMounts[slot];
                 var muzzle = DirectMuzzle(id, unit, slot, includeForward: false);
@@ -202,7 +203,7 @@ namespace Sim.Core
                     ref mount.Yaw, dx, dz, mount.HasPitchLimit,
                     mount.MinPitch, mount.MaxPitch, mount.PitchRate * phase.stepUs / 1000000L,
                     target.Y - muzzleY, ref mount.Pitch, AimEpsilonUdeg) ||
-                    phase.nowUs < mount.NextFireUs) return;
+                    !allowLaunch || phase.nowUs < mount.NextFireUs) return;
                 mount.NextFireUs = phase.nowUs + mount.PeriodUs;
 
                 if (mount.MuzzleUm != 0)
@@ -334,10 +335,32 @@ namespace Sim.Core
 
             long DirectFireCeilingMm()
             {
-                long terrainMm = nativeShotTerrain != null ? nativeShotTerrain.MaximumElevationCm * 10L
-                    : shotOcclusion == null ? terrain.MaxElevation * 1000L
-                    : MmRound(Math.Max(terrain.MaxElevation, shotOcclusion.MaximumElevationM));
-                return terrainMm + 500000L;
+                // Absolute 4000 m elevation cap (D-017 revisit, see
+                // DirectFire.SkyCeilingM): aircraft fly above the old
+                // terrain-plus-500 m ceiling, so climbing rays must reach
+                // them instead of terminating at the margin.
+                return (long)(DirectFire.SkyCeilingM * 1000f);
+            }
+
+            long MapExitMm(SimShot shot)
+            {
+                // Stop misses at the far map wall instead of flying to weapon
+                // range past the edge. Millimeters of ray travel, or
+                // long.MaxValue when the muzzle sits outside the rect or the
+                // ray never leaves it horizontally.
+                long exit = long.MaxValue;
+                long east = (long)terrain.Width * 1000L;
+                long north = (long)terrain.Height * 1000L;
+                if (shot.ox >= 0 && shot.ox <= east && shot.oz >= 0 && shot.oz <= north)
+                {
+                    if (shot.dx > 0) exit = checked((east - shot.ox) * SimFixed.OneQ30) / shot.dx;
+                    else if (shot.dx < 0) exit = checked((0 - shot.ox) * SimFixed.OneQ30) / shot.dx;
+                    long zExit = long.MaxValue;
+                    if (shot.dz > 0) zExit = checked((north - shot.oz) * SimFixed.OneQ30) / shot.dz;
+                    else if (shot.dz < 0) zExit = checked((0 - shot.oz) * SimFixed.OneQ30) / shot.dz;
+                    if (zExit < exit) exit = zExit;
+                }
+                return exit;
             }
 
             SimResolveHit TraceDirectShot(in GameplayShot fired, int count, long skyMm, bool useGrid,
@@ -353,6 +376,8 @@ namespace Sim.Core
                         legacy.maxDistance, out float distance))
                         shot.maxDistMm = MmRound(distance);
                 }
+                long wall = MapExitMm(shot);
+                if (wall < shot.maxDistMm) shot.maxDistMm = wall;
                 if (shot.excludeIndex >= 0)
                     shot.excludeIndex = bodyByTrackerSlot[shot.excludeIndex];
 
@@ -437,6 +462,18 @@ namespace Sim.Core
                     var fired = phase.shots[i];
                     SimShot shot = fired.Ray;
                     var h = TraceDirectShot(fired, count, skyMm, useGrid, ref shot);
+                    if (TryHitBuilding(shot, h.DistanceMm, out uint building, out long buildingDistance))
+                    {
+                        if (airWorld.buildingHealth.TryGetValue(building, out var state))
+                        {
+                            long damage = Math.Max(0, SimDirectFire.RollDamageMhp(fired.Damage, h.RollQ30) - state.Direct);
+                            state.HP -= (int)Math.Min(state.HP, damage);
+                            if (state.HP == 0) airWorld.RemoveBuildingRayBox(building);
+                            else airWorld.buildingHealth[building] = state;
+                        }
+                        LogShot(fired, buildingDistance);
+                        continue;
+                    }
                     if (h.BodyIndex >= 0)
                     {
                         var victim = slotIds[h.BodyIndex];
@@ -461,6 +498,24 @@ namespace Sim.Core
                     }
                     LogShot(fired, h.DistanceMm);
                 }
+            }
+
+            bool TryHitBuilding(SimShot shot, long limit, out uint id, out long distance)
+            {
+                id = 0;
+                distance = limit;
+                if (airWorld.buildingRayBoxes == null) return false;
+                foreach (var building in airWorld.buildingRayBoxes.Values)
+                {
+                    if ((building.Flags & SurfaceFlags.BlocksRays) == 0 &&
+                        !airWorld.buildingHealth.ContainsKey(building.Id)) continue;
+                    var box = BuildingBody(building);
+                    long hit = SimDirectResolve.RayBodyT(shot, box, box.baseY);
+                    if (hit < 0 || hit >= limit || hit > distance || hit == distance && building.Id >= id) continue;
+                    id = building.Id;
+                    distance = hit;
+                }
+                return id != 0;
             }
 
             int SimFlankFor(int unitId, SimShot shot, SimBody body, long nowMs)

@@ -130,7 +130,7 @@ namespace OCP
         }
         public string carryValue;
 
-        [Header("Loadout (up to 3 weapon slots per template)")]
+        [Header("Loadout (up to 5 weapon slots)")]
         [Tooltip("References to weapon def assets (plain refs: SerializeReference cannot hold ScriptableObjects)")]
         public List<WeaponDef> weapons = new List<WeaponDef>();
         public PropelledWeaponDef TerminalWarhead =>

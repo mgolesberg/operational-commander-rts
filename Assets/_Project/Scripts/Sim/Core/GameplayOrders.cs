@@ -170,6 +170,8 @@ namespace Sim.Core
         private ReadOnlySpan<CommandResult> StepGameplay(ReadOnlySpan<Command> batch,
             ReadOnlySpan<SurfacePatch> construction, out bool constructionAccepted)
         {
+            gameplayTickTimings = default;
+            long timingStart = MeasureGameplayTicks ? System.Diagnostics.Stopwatch.GetTimestamp() : -1;
             ulong nextTick = checked(Tick + 1);
             PrepareCommands(batch, ref gameplayCommands, ref gameplayResults);
             constructionAccepted = construction.IsEmpty || TryConstructTerrain(construction);
@@ -178,10 +180,12 @@ namespace Sim.Core
             float now = nextTick / (float)SimMath.TickRate;
             for (int i = 0; i < batch.Length; i++)
                 gameplayResults[i] = ApplyGameplayCommand(gameplayCommands[i], now);
+            RecordPhase(ref timingStart, ref gameplayTickTimings.Commands);
             gameplayOrders.ResolveAirWarheads();
+            RecordPhase(ref timingStart, ref gameplayTickTimings.AirWarheads);
             RunGameplayPhases(gameplayOrders, gameplayPhaseState, dt, now,
-                checked((long)nextTick * (1000000 / SimMath.TickRate)));
-            indirectWeapons?.Step(gameplayPhaseState.nowUs / 1000L);
+                checked((long)nextTick * (1000000 / SimMath.TickRate)), ref timingStart);
+            indirectWeapons?.Step(gameplayPhaseState.nowUs / 1000L, ref timingStart);
             Tick = nextTick;
             return gameplayResults.AsSpan(0, batch.Length);
         }
@@ -196,7 +200,7 @@ namespace Sim.Core
                 return false;
             mode = gameplayOrders.engageAny[id] ? EngageMode.AnyTarget : EngageMode.ExplicitOnly;
             distance = gameplayOrders.autoEngageDistance[id];
-            hasDistance = !gameplayOrders.IsAir(id) && indirectWeapons?.HasMount(id, 0) == true;
+            hasDistance = !gameplayOrders.IsAir(id) && indirectWeapons?.HasMount(id, gameplayOrders.PrimarySlot(id)) == true;
             return true;
         }
 

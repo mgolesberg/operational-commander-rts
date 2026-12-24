@@ -121,7 +121,9 @@ namespace Sim.Core
             if (ray.X == 0 && ray.Y == 0 && ray.Z == 0)
                 throw new ArgumentException("A ray needs a direction.", nameof(target));
 
-            int sky = (int)Math.Min(int.MaxValue, (long)MaximumTerrainElevationCm + 50000);
+            // Absolute 4000 m elevation cap (D-017 revisit): rays starting below
+            // it trace normally, so high aircraft participate in queries.
+            int sky = 400000;
             if (start.X < 0 || start.X > WidthCm || start.Y < 0 || start.Y > HeightCm || start.Z > sky)
                 return new RayTermination(start, default);
 

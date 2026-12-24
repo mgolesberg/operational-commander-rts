@@ -621,8 +621,8 @@ namespace OCP
 
             sim.Damage(near, 1000000);
             sim.Step();
-            Check("Attack Move stays stopped within the resume margin",
-                sim.View.GetOrderState(id).holding && sim.Pose(id).x == 55f
+            Check("Attack Move resumes when its primary loses the last in-range target",
+                !sim.View.GetOrderState(id).holding && sim.Pose(id).x >= 55f
                 && sim.View.FiredShots.Count == 0, "enemy outside weapon range, inside hysteresis");
 
             sim.Order(far, UnitOrder.Move, 200f, 55f);
@@ -698,6 +698,10 @@ namespace OCP
             var enemy = SpawnTank(sim, 85f, 55f, 1);
             sim.Order(enemy, UnitOrder.HoldFire);
             sim.Order(id, UnitOrder.Idle);
+            sim.Step(4 * SimMath.TickRate - 2);
+            Check("Idle waits until its scheduled check", sim.firedTotal == 1,
+                "no additional shots between ticks 1 and 41");
+            sim.Step();
             Check("Idle fires without advancing",
                 sim.View.GetOrder(id) == UnitOrder.Idle && sim.Pose(id).x == 55f
                 && sim.View.FiredShots.Count == 1, "in-range enemy");

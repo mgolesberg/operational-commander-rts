@@ -96,7 +96,7 @@ namespace OCP.Editor
             for (int id = 0; id <= AmbushCount; id++)
             {
                 if (id == tank) continue;
-                if (view.GetOrder(id) != (released ? UnitOrder.Idle : UnitOrder.HoldFire))
+                if (view.GetOrder(id) != (released ? UnitOrder.Chase : UnitOrder.HoldFire))
                 { Finish(false, "infantry order " + id); return; }
             }
             if (released)

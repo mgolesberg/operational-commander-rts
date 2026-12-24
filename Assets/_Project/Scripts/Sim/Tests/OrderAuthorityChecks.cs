@@ -242,6 +242,12 @@ namespace Sim.Tests
             var right = Fire(false, false, 1f, rightM: .585f);
             Require(MathF.Abs(right.ox - 100.585f) <= .001f && right.dx < 0,
                 "right arm fires from its own pivot toward the target");
+            var inside = Fire(true, false, 1f, vehicleX: 160f, vehicleHeight: 79f);
+            var outside = Fire(true, false, 1f, vehicleX: 160f, vehicleHeight: 81f);
+            Require(inside.dx > 0.5f && outside.dz > 0.99f,
+                "100 m range admits preferred vehicle 60 m across and 79 m up but excludes it at 81 m up");
+            var elevated = Fire(false, false, 1f, vehicleX: 130f, vehicleHeight: 30f);
+            Require(elevated.dz > 0.99f, "40 m level infantry outranks a vehicle 30 m across and 30 m up");
             var nearest = Fire(preferVehicles: false, chase: false, authoredAccuracy: 1f);
             var preferred = Fire(preferVehicles: true, chase: false, authoredAccuracy: 1f);
             var fallback = Fire(preferVehicles: true, chase: false, authoredAccuracy: 1f, vehicleX: 201f);
@@ -255,7 +261,7 @@ namespace Sim.Tests
                 && (authored.dx != nearest.dx || authored.dy != nearest.dy),
                 "gameplay spawn calibrates authored accuracy to the existing seeded spread");
 
-            OCP.FiredShot Fire(bool preferVehicles, bool chase, float? authoredAccuracy, float vehicleX = 160f, float rightM = 0f)
+            OCP.FiredShot Fire(bool preferVehicles, bool chase, float? authoredAccuracy, float vehicleX = 160f, float rightM = 0f, float vehicleHeight = 0f)
             {
                 var world = World(costs);
                 world.InitializeGameplay(new OCP.SimTerrainQueries(world, 400, 400));
@@ -267,9 +273,9 @@ namespace Sim.Tests
                     muzzleRightM = rightM, avoidInfantry = preferVehicles, traverseHalfRad = MathF.PI, traverseRadS = 100f
                 };
                 int shooter = Spawn(100f, 100f, 0, OCP.DirectFireDomain.Infantry, new[] { weapon });
-                Spawn(100f, 110f, 0, OCP.DirectFireDomain.Infantry);
+                Spawn(103f, 110f, 0, OCP.DirectFireDomain.Infantry);
                 int infantry = Spawn(100f, 140f, 1, OCP.DirectFireDomain.Infantry);
-                Spawn(vehicleX, 100f, 1, OCP.DirectFireDomain.Vehicle);
+                Spawn(vehicleX, 100f, 1, OCP.DirectFireDomain.Vehicle, height: vehicleHeight);
                 world.Step(chase
                     ? new[] { new Command(0, 0, CommandKind.GameplayOrder, (uint)shooter,
                         infantry, type: (ushort)OCP.UnitOrder.Chase) }
@@ -279,11 +285,12 @@ namespace Sim.Tests
                 Require(fired.shooterId == shooter && fired.weaponSlot == 0, "shot identifies firing mount");
                 return fired;
 
-                int Spawn(float x, float z, int side, OCP.DirectFireDomain domain, OCP.SlotArgs[] slots = null) =>
+                int Spawn(float x, float z, int side, OCP.DirectFireDomain domain, OCP.SlotArgs[] slots = null, float height = 0f) =>
                     world.SpawnGameplayUnit(new OCP.SpawnArgs
                     {
                         x = x, z = z, side = side, domain = domain, hp = 100000,
-                        radius = 0.5f, topY = 2f, slots = slots
+                        airClass = height > 0 ? OCP.AirMovementClass.BasicHelo : OCP.AirMovementClass.None,
+                        spawnAltM = height, radius = 0.5f, topY = 2f, slots = slots
                     });
             }
         }
@@ -693,7 +700,7 @@ namespace Sim.Tests
                 restored.Gameplay.VisualMountYaw(gun, 0, MathF.PI / 2f) == world.Gameplay.VisualMountYaw(gun, 0, MathF.PI / 2f),
                 "replay restores the active direct mount and integer weapon state");
             var final = replay.Seek(660);
-            Require(directShots > 50 && final.IndirectLaunchCount == 3 && final.IndirectImpactCount == 3 &&
+            Require(directShots == 17 && final.IndirectLaunchCount == 3 && final.IndirectImpactCount == 3 &&
                 final.IndirectAmmo(mortar, 0) == 0 && final.IndirectAmmoCapacity(mortar, 0) == 3 &&
                 final.Gameplay.HP(target) == world.Gameplay.HP(target) &&
                 world.FindFirstDifference(final) == null, "replay seek matches the live weapons and target damage");

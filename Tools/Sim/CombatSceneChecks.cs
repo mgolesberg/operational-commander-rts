@@ -115,9 +115,10 @@ internal static class CombatSceneChecks
             Require(view.TryGetTrackedUnit(plan.Tank, out var tank), "missing tank");
             bool released = prev >= CombatTestPlan.TriggerX;
             Require(plan.Released == released, "trigger");
+            Require(view.GetOrder(plan.Tank) == (released ? UnitOrder.Idle : UnitOrder.Move), "tank order");
             for (int id = 0; id <= count; id++)
-                Require(view.GetOrder(id) == (released ? UnitOrder.Idle :
-                    id == plan.Tank ? UnitOrder.Move : UnitOrder.HoldFire), "order");
+                if (id != plan.Tank)
+                    Require(view.GetOrder(id) == (released ? UnitOrder.Chase : UnitOrder.HoldFire), "infantry order");
             if (released)
             {
                 Require(tank.x > prev && view.FiredShots.Count == count, "firing while tank still moving");

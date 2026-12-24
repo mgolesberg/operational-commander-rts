@@ -37,7 +37,7 @@ namespace OCP
             for (int i = 0; i < infantry.Length; i++)
             {
                 var offset = offsets[i];
-                // Hold Fire tracks with the body, but the weapon keeps its initial heading.
+                // Face the trigger point before holding fire.
                 float facing = MathF.Atan2(-offset.X, -offset.Z);
                 infantry[i] = spawn(false, TriggerX + offset.X, RoadZ + offset.Z, facing);
                 match.IssueOrder(infantry[i], UnitOrder.HoldFire);
@@ -51,7 +51,7 @@ namespace OCP
             match.BeforeTick -= CheckTrigger;
             Released = true;
             match.IssueOrder(Tank, UnitOrder.Idle);
-            foreach (int id in infantry) match.IssueOrder(id, UnitOrder.Idle);
+            foreach (int id in infantry) match.IssueOrder(id, UnitOrder.Chase, target: Tank);
         }
 
         internal static int ImpactSeconds(int site) => 4 + 7 * site;

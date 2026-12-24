@@ -29,6 +29,12 @@ With Unity 6000.7.1f1, run `Sim.Tests.DeterminismChecks.Verify` through
 launch `Build/SimVerification/SimVerification.exe -batchmode -nographics`.
 The Unity editor generates the temporary verification scene.
 
+### Tick timing log
+
+In a scene with `ScenarioBootstrap`, enable **Development → Log Tick Timings** in the Inspector before Play to capture the opening tick, or toggle it during Play to capture an interval. The Editor or a Development Build writes one CSV row per simulation tick to `Application.persistentDataPath/TickTimings` and prints the path once. Rows include the Unity frame number so successive catch-up ticks in the same frame are easy to match. Disabling the checkbox or leaving Play closes the file.
+
+The top-level columns split the measured tick into before-tick work (including pose capture), the simulation step, presentation callbacks, and scenario callbacks. Simulation details include command processing, setup, unit actions, rider sync, air contacts and warheads, direct shot resolution, damage cleanup, and indirect tracking, impacts, and firing. `direct_targeting_ms` is part of `unit_actions_ms`. `propelled_targeting_ms` spans `unit_actions_ms` and `indirect_fire_ms`. The visual detail columns are part of `presentation_ms`, and `death_processing_ms` is part of `after_tick_ms` and includes the destruction messages written by the scenario. Use the detail columns to explain their parent times. Per-frame rendering and timing CSV writes run outside the measured tick.
+
 ### Indirect damage
 
 The gameplay checkpoint uses schema `0x47504C02`. Saves from the previous gameplay schema are rejected because the new blast and fragment bases cannot be recovered from the former profiles. Non-gameplay checkpoints retain their existing schema. Mounted and in-flight settings store the two bases in milli-HP and rebuild the prepared equations on load.

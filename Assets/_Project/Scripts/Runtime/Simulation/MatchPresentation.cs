@@ -96,16 +96,35 @@ namespace OCP
         internal void EnsureBattery() => Battery ??= new IndirectBattery(scene.Terrain, world);
         internal void SetTracerTint(int weapon, Color tint) => tracerTints.Add(weapon, tint);
 
+        internal MatchRunner.TickPresentationTimings LastTickTimings { get; private set; }
+
+        internal static void DrawAverageTick(float x, float y, double milliseconds, double rollingMilliseconds)
+        {
+            GUI.Label(new Rect(x, y, 315f, 20f), $"Average tick   {milliseconds:F2} ms");
+            GUI.Label(new Rect(x, y + 22f, 315f, 20f),
+                $"Rolling average (last 10 ticks)   {rollingMilliseconds:F2} ms");
+        }
+
         internal void ConsumeTick(float clock)
         {
+            bool measure = scene.Match.IsRecordingTickTimings;
+            long start = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Battery?.Tick(clock);
+            long indirect = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             SpawnAssistPlumes();
             SpawnAirBursts();
+            long air = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var shots = Sim.FiredShots;
             for (int i = 0; i < shots.Count; i++)
                 if (shots[i].weaponSlot == 0)
                     recoilUntil[shots[i].shooterId] = Time.time + 0.42f;
             SpawnFiredTracers();
+            if (measure) LastTickTimings = new MatchRunner.TickPresentationTimings
+            {
+                IndirectVisuals = indirect - start,
+                AirEffects = air - indirect,
+                DirectVisuals = System.Diagnostics.Stopwatch.GetTimestamp() - air
+            };
         }
 
         internal void Render(float blend)
@@ -461,9 +480,8 @@ namespace OCP
             for (var i = 0; i < fired.Count; i++)
             {
                 var shot = fired[i];
+                // Draw the full resolved travel: hit, weapon range, or the 4000 m sky ceiling.
                 var distance = shot.dist;
-                if (distance > 1000f)
-                    distance = 1000f;
                 if (distance < 0.01f)
                     distance = 0.01f;
                 var slot = tracerNext;

@@ -25,8 +25,11 @@ namespace Sim.Tests
             Require(downward.Object.Kind == RayTerminationKind.Terrain && downward.Object.Id == 0 &&
                 downward.Point.Z == 0, "vertical world ray reaches base terrain beyond its aim point");
             var upward = world.TraceRay(new PointCm(100, 500, 100), new PointCm(100, 500, 200));
-            Require(upward.Object.Kind == RayTerminationKind.MapBoundary && upward.Point.Z == 50000,
-                "vertical world ray reaches the sky ceiling");
+            Require(upward.Object.Kind == RayTerminationKind.MapBoundary && upward.Point.Z == 400000,
+                "vertical world ray reaches the 4000 m sky ceiling");
+            var high = world.TraceRay(new PointCm(100, 500, 300000), new PointCm(100, 500, 0));
+            Require(high.Object.Kind == RayTerminationKind.Terrain && high.Object.Id == 0 &&
+                high.Point.Z == 0, "world ray from below the 4000 m ceiling reaches base terrain");
             var query = new TerrainRayQuery(world);
             var start = new PointCm(0, 500, 100);
             var end = new PointCm(3000, 500, 100);

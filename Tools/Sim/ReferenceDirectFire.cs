@@ -77,8 +77,8 @@ namespace OCP
 
         // Maps supply actual terrain. Flat range fixtures use the datum plane.
 
-        // Sky ceiling rides this far above the highest terrain. Rays
-        // climbing past it terminate: nothing flies up there.
+        // Absolute 4000 m sky ceiling (DirectFire.SkyCeilingM). Rays
+        // climbing past it terminate.
 
         static float ShotLimit(DirectShot shot, float skyY, bool useDatum)
         {

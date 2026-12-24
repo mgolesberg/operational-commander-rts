@@ -17,7 +17,7 @@ namespace OCP
 
         [Header("Presentation")]
         public float tracerLife = 0.8f;
-        public float tracerWidth = 0.12f;
+        public float tracerWidth = 0.24f;
         public int tracerPoolSize = 32;
 
         const int LogSize = 48;
@@ -189,8 +189,7 @@ namespace OCP
 
         void SpawnTracer(Vector3 from, Vector3 dir, float distance, DirectFireDomain domain)
         {
-            if (distance > 1000f)
-                distance = 1000f;
+            // Draw the full resolved travel: hit, weapon range, or the 4000 m sky ceiling.
             if (distance < 0.01f)
                 distance = 0.01f;
             var i = tracerNext;
@@ -216,11 +215,23 @@ namespace OCP
 
         void OnGUI()
         {
+            if (runners == null)
+                return;
             GUI.contentColor = Color.black;
             var y = 10f;
             GUI.Label(new Rect(10f, y, 800f, 20f),
                 "Firing range — seed " + seed + " — t=" + clock.ToString("F1") + "s");
             y += 22f;
+            // The lane runners step in lockstep. Add their averages for the whole range.
+            double averageTickMilliseconds = 0;
+            double rollingAverageTickMilliseconds = 0;
+            foreach (var runner in runners)
+            {
+                averageTickMilliseconds += runner.AverageTickMilliseconds;
+                rollingAverageTickMilliseconds += runner.RollingAverageTickMilliseconds;
+            }
+            MatchPresentation.DrawAverageTick(10f, y, averageTickMilliseconds, rollingAverageTickMilliseconds);
+            y += 44f;
             for (var lane = 0; lane < laneCount; lane++)
             {
                 if (lane == woundedExchangeLane)

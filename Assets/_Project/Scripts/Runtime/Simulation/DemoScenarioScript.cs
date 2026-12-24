@@ -34,6 +34,7 @@ namespace OCP
         internal int KilledFriendlyVehicles { get; private set; }
         internal int KilledEnemyInfantry { get; private set; }
         internal int KilledEnemyVehicles { get; private set; }
+        internal long LastDeathProcessing { get; private set; }
 
         internal DemoScenarioScript(ScenarioBootstrap scene)
         {
@@ -46,7 +47,10 @@ namespace OCP
             clock = time;
             if (scene.scenario == ScenarioBootstrap.DemoScenario.Witness)
                 TickWitness();
+            bool measure = scene.Match.IsRecordingTickTimings;
+            long start = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             CountDeaths();
+            if (measure) LastDeathProcessing = System.Diagnostics.Stopwatch.GetTimestamp() - start;
             if (combat != null)
             {
                 if (firstShot < 0 && Sim.FiredShots.Count > 0) firstShot = time;
@@ -178,7 +182,14 @@ namespace OCP
                         _ => throw new System.ArgumentOutOfRangeException(nameof(kind))
                     };
                     float yaw = Mathf.Atan2(CrucibleBattle.Center - x, CrucibleBattle.Center - z);
-                    int id = scene.SpawnUnit(def, side, x, z, initialYaw: yaw);
+                    // Small Crucible holds Idle, so both sides' artillery
+                    // (mortars and Sovereigns) starts on Fire at Will at 100%
+                    // range. Everything else keeps ExplicitOnly/75%.
+                    bool artillery = small && (kind == CrucibleBattle.UnitKind.Mortar ||
+                        kind == CrucibleBattle.UnitKind.Sovereign);
+                    int id = scene.SpawnUnit(def, side, x, z, initialYaw: yaw,
+                        engageMode: artillery ? EngageMode.AnyTarget : (EngageMode?)null,
+                        autoEngageDistance: artillery ? AutoEngageDistance.Full : default);
                     if (!small)
                         scene.Match.IssueOrder(id, UnitOrder.AttackMove, CrucibleBattle.Center, CrucibleBattle.Center);
                 }, divisor: small ? CrucibleBattle.SmallDivisor : 1);
@@ -608,7 +619,7 @@ namespace OCP
             var previous = GUI.contentColor;
             GUI.contentColor = Color.white;
             bool range = scene.scenario == ScenarioBootstrap.DemoScenario.GroundburstTest;
-            var panel = new Rect(10, 10, 338, range ? 202 : 82);
+            var panel = new Rect(10, 10, 338, range ? 246 : 126);
             if (Event.current.type == EventType.MouseDown && panel.Contains(Event.current.mousePosition))
                 RtsCamera.suppressEmptyClick = true;
             GUI.Box(panel, GUIContent.none);
@@ -650,6 +661,8 @@ namespace OCP
                 GUI.Label(new Rect(22, 41, 315, 22), $"Release at x = {CombatTestPlan.TriggerX} m    |    {shots}");
                 GUI.Label(new Rect(22, 62, 315, 22), $"Tank HP   {Sim.HP(combat.Tank) / 1000f:0.0}");
             }
+            MatchPresentation.DrawAverageTick(22f, panel.yMax - 44f,
+                scene.Match.AverageTickMilliseconds, scene.Match.RollingAverageTickMilliseconds);
             GUI.contentColor = previous;
         }
 
@@ -696,10 +709,10 @@ namespace OCP
                 int enemy = KilledEnemyInfantry + KilledEnemyVehicles;
                 GUI.Label(new Rect(10f, y, 800f, 20f), $"Deaths   Your side {friendly:N0}   Enemy {enemy:N0}");
                 y += 22f;
-                GUI.Label(new Rect(10f, y, 800f, 20f),
-                    $"Average tick   {scene.Match.AverageTickMilliseconds:F2} ms");
-                y += 22f;
             }
+            MatchPresentation.DrawAverageTick(10f, y,
+                scene.Match.AverageTickMilliseconds, scene.Match.RollingAverageTickMilliseconds);
+            y += 44f;
             var blue = 0;
             var red = 0;
             foreach (var unit in livingUnits)

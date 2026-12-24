@@ -16,8 +16,10 @@ namespace Sim.Core
             private readonly float[] radius;
             private readonly int[] radiusCm;
             private readonly bool[] dirty;
-            private bool pending;
+            private readonly int[] dirtyIds;
+            private int dirtyCount;
             private readonly SpatialIndex index = new SpatialIndex();
+            internal SpatialIndex ClearanceIndex { get; } = new SpatialIndex();
             private readonly List<uint> candidates = new List<uint>();
 
             internal GameplayPositionRegistry(Simulation world, int widthM, int heightM)
@@ -29,6 +31,7 @@ namespace Sim.Core
                 radius = new float[world.Capacity];
                 radiusCm = new int[world.Capacity];
                 dirty = new bool[world.Capacity];
+                dirtyIds = new int[world.Capacity];
             }
 
             public int Count => world.Count;
@@ -46,7 +49,7 @@ namespace Sim.Core
                 radius[id] = unitRadius;
                 radiusCm[id] = Math.Max(0, (int)Math.Ceiling(unitRadius * 100d));
                 Move(id, x, y, yaw);
-                pending = dirty[id] = true;
+                MarkDirty(id);
                 return id;
             }
 
@@ -84,7 +87,7 @@ namespace Sim.Core
 
             private void SetPosition(int id, int nextX, int nextY)
             {
-                if (nextX != world.x[id] || nextY != world.y[id]) pending = dirty[id] = true;
+                if (nextX != world.x[id] || nextY != world.y[id]) MarkDirty(id);
                 world.x[id] = nextX;
                 world.y[id] = nextY;
             }
@@ -120,7 +123,7 @@ namespace Sim.Core
                 heading[id] = restoredHeading;
                 radius[id] = restoredRadius;
                 radiusCm[id] = Math.Max(0, (int)Math.Ceiling(restoredRadius * 100d));
-                pending = dirty[id] = true;
+                MarkDirty(id);
             }
 
             internal void SetBaseY(int id, float height) => world.z[id] = Centimeters(height);
@@ -138,7 +141,7 @@ namespace Sim.Core
                     world.vx[id] = world.vy[id] = 0;
                     return false;
                 }
-                if (oldX != world.x[id] || oldY != world.y[id]) pending = dirty[id] = true;
+                if (oldX != world.x[id] || oldY != world.y[id]) MarkDirty(id);
                 unit.x = world.x[id] / 100f;
                 unit.z = world.y[id] / 100f;
                 return true;
@@ -173,24 +176,40 @@ namespace Sim.Core
                 world.denseIndex[last] = world.denseIndex[id];
                 world.free[world.freeCount++] = id;
                 index.Remove((uint)id + 1);
+                ClearanceIndex.Remove((uint)id + 1);
                 world.gameplayRayIndex?.Remove((uint)id + 1);
+            }
+
+            private void MarkDirty(int id)
+            {
+                if (dirty[id]) return;
+                dirty[id] = true;
+                dirtyIds[dirtyCount++] = id;
             }
 
             public void Rebuild()
             {
-                if (!pending) return;
-                pending = false;
-                for (int i = 0; i < Count; i++)
+                for (int i = 0; i < dirtyCount; i++)
                 {
-                    int id = world.active[i];
-                    if (!dirty[id]) continue;
-                    index.Upsert((uint)id + 1, Around(world.x[id], world.y[id], radiusCm[id]));
+                    int id = dirtyIds[i];
                     dirty[id] = false;
+                    if (SlotOf(id) >= 0)
+                    {
+                        index.Upsert((uint)id + 1, Around(world.x[id], world.y[id], radiusCm[id]));
+                        var units = world.gameplayOrders;
+                        long halfSumMm = units.hitboxHalfWidthMm[id] + units.hitboxHalfLengthMm[id];
+                        // Bound any yaw, exterior riders, and 500 mm of padding on
+                        // both local axes. Include margin for fixed-point ray rounding.
+                        int reach = (int)Math.Min(int.MaxValue, (Math.Max(1000L, halfSumMm) + 1019L) / 10);
+                        ClearanceIndex.Upsert((uint)id + 1, Around(world.x[id], world.y[id], reach));
+                    }
                 }
+                dirtyCount = 0;
             }
 
             public int Query(float x, float y, float radius, int[] results, int maxResults)
             {
+                Rebuild();
                 int centerX = Centimeters(x), centerY = Centimeters(y);
                 int reach = Math.Max(0, (int)Math.Ceiling(radius * 100d));
                 index.Query(Around(centerX, centerY, reach), candidates);

@@ -25,6 +25,10 @@ namespace OCP
         public int mapSize = 400;
         public float simSpeed = 1f;
 
+        [Header("Development")]
+        [SerializeField, Tooltip("Write a CSV timing row for each simulation tick in the Editor or a Development Build.")]
+        bool logTickTimings;
+
         public enum DemoScenario
         {
             OrdersDemo,
@@ -57,7 +61,7 @@ namespace OCP
         [Tooltip("Symbol width in pixels at the 1080p reference height; scales with viewport height.")]
         [Min(1f)] public float symbolWidthPixels = 28f;
         public float tracerLife = 0.8f;
-        public float tracerWidth = 0.15f;
+        public float tracerWidth = 0.3f;
         public int tracerPoolSize = 64;
         [Tooltip("Milli-HP per hit at which tracers render heavy")]
         public int heavyTracerDamage = 50000;
@@ -109,7 +113,7 @@ namespace OCP
                 Presentation.EnsureBattery();
             Script = new DemoScenarioScript(this);
             Match.BeforeTick += Presentation.CapturePrevPositions;
-            Match.AfterTick += Presentation.ConsumeTick;
+            Match.PresentTick += Presentation.ConsumeTick;
             Match.AfterTick += Script.Tick;
             Script.SpawnForces();
         }
@@ -118,10 +122,76 @@ namespace OCP
         {
             if (Match == null)
                 return;
+            if (Debug.isDebugBuild) UpdateTickTimingLog();
             Presentation.Render(Match.Advance(Time.deltaTime * simSpeed));
         }
 
-        void OnDestroy() => Presentation?.Dispose();
+        void OnDestroy()
+        {
+            CloseTickTimingLog();
+            Presentation?.Dispose();
+        }
+
+        System.IO.StreamWriter tickTimingLog;
+        int tickTimingRows;
+
+        void UpdateTickTimingLog()
+        {
+            if (logTickTimings == (tickTimingLog != null)) return;
+            if (!logTickTimings)
+            {
+                CloseTickTimingLog();
+                return;
+            }
+
+            try
+            {
+                string directory = System.IO.Path.Combine(Application.persistentDataPath, "TickTimings");
+                System.IO.Directory.CreateDirectory(directory);
+                string file = System.IO.Path.Combine(directory,
+                    System.FormattableString.Invariant($"{scenario}-{System.DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}.csv"));
+                tickTimingLog = new System.IO.StreamWriter(new System.IO.FileStream(file, System.IO.FileMode.CreateNew,
+                    System.IO.FileAccess.Write, System.IO.FileShare.Read));
+                tickTimingLog.WriteLine(MatchRunner.TickTimingSample.CsvHeader);
+                tickTimingLog.Flush();
+                tickTimingRows = 0;
+                Match.RecordTickTiming = WriteTickTiming;
+                Debug.Log($"OCP tick timing log at {file}", this);
+            }
+            catch (System.Exception error) when (error is System.IO.IOException || error is System.UnauthorizedAccessException)
+            {
+                logTickTimings = false;
+                CloseTickTimingLog();
+                Debug.LogWarning($"OCP tick timing log could not start. {error.Message}", this);
+            }
+        }
+
+        void WriteTickTiming(MatchRunner.TickTimingSample sample)
+        {
+            try
+            {
+                tickTimingLog.WriteLine(sample.ToCsv(Time.frameCount, Presentation.LastTickTimings, Script.LastDeathProcessing));
+                if (++tickTimingRows % SimMath.TickRate == 0) tickTimingLog.Flush();
+            }
+            catch (System.Exception error) when (error is System.IO.IOException || error is System.UnauthorizedAccessException)
+            {
+                logTickTimings = false;
+                CloseTickTimingLog();
+                Debug.LogWarning($"OCP tick timing log stopped. {error.Message}", this);
+            }
+        }
+
+        void CloseTickTimingLog()
+        {
+            if (Match != null) Match.RecordTickTiming = null;
+            var writer = tickTimingLog;
+            tickTimingLog = null;
+            try { writer?.Dispose(); }
+            catch (System.IO.IOException error)
+            {
+                Debug.LogWarning($"OCP tick timing log could not finish writing. {error.Message}", this);
+            }
+        }
         void OnGUI() => Script?.Draw();
 
         SimTerrainQueries CreateScenarioWorld()

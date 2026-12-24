@@ -69,6 +69,9 @@ internal static class PropelledEngagementChecks
                 ? new[] { Mode(gun, EngageMode.AnyTarget) }
                 : new[] { Mode(gun, EngageMode.AnyTarget), Distance(gun, range, 1) };
             Require(sim.world.Step(commands).ToArray().All(r => r == CommandResult.Accepted), "world applies the mode and range");
+            sim.Step(19);
+            Require(sim.world.IndirectLaunchCount == 0, "enabling Fire at Will waits for the next Idle check");
+            sim.Step();
             Require(sim.world.IndirectLaunchCount == (offset <= 0f ? 1 : 0), $"{meters} m boundary at {offset:+0.00;-0.00;0.00} m");
         }
     }
@@ -115,7 +118,10 @@ internal static class PropelledEngagementChecks
             Require(sim.Order(gun, UnitOrder.Chase, target: aircraft) ==
                 (canTargetAir ? CommandResult.Accepted : CommandResult.Invalid), "Chase obeys the aircraft capability");
             if (!canTargetAir)
+            {
                 sim.world.Step(new[] { Mode(gun, EngageMode.AnyTarget), Distance(gun, AutoEngageDistance.Half, 1) });
+                sim.Step(38);
+            }
             var shot = sim.world.IndirectLaunches.Single();
             Require(shot.Impact.Y == (canTargetAir ? 125000 : 145000) && shot.IsGroundBurst == !canTargetAir,
                 "ground-only acquisition skips a closer aircraft and the opt-in can burst in the air");
@@ -173,13 +179,19 @@ internal static class PropelledEngagementChecks
             else
                 Require(sim.Order(owa, order, 1000, 1000, target) == CommandResult.Accepted, "OWA order " + order);
 
+            bool quiet = order == UnitOrder.HoldFire || order == UnitOrder.Move;
+            sim.world.MeasureGameplayTicks = true;
             bool detonation = false;
-            for (int tick = 0; tick < 400 && !detonation; tick++)
+            int tickBudget = order == UnitOrder.Idle ? 800 : 400;
+            for (int tick = 0; tick < tickBudget && !detonation; tick++)
             {
                 sim.Step();
+                if (quiet)
+                    Require(sim.world.LastGameplayTickTimings.PropelledTargetChecks == 0,
+                        "terminal payload never checks targets on " + order);
                 detonation = sim.world.AirEvents.Any(e => e.unitId == owa && e.kind == AirEventKind.Detonated);
             }
-            Require(detonation == (order != UnitOrder.HoldFire && order != UnitOrder.Move), "terminal detonation on " + order);
+            Require(detonation != quiet, "terminal detonation on " + order);
             Require(sim.View.TryGetPropelledWeaponStatus(owa, 0, out _, out _, out _) == !detonation,
                 "payload status remains available only while the aircraft survives");
             Require(sim.View.HP(aircraft) == Health, "closer aircraft is skipped by terminal acquisition");

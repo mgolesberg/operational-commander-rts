@@ -19,7 +19,9 @@ namespace Sim.Core
         private const uint EngagementCeilingCheckpointSchema = 0x47504C0C;
         private const uint FrontalHullCheckpointSchema = 0x47504C0D;
         private const uint TrenchCheckCheckpointSchema = 0x47504C0E;
-        private const uint GameplayCheckpointSchema = 0x47504C0F;
+        private const uint PropelledCheckpointSchema = 0x47504C0F;
+        private const uint MountMemoryCheckpointSchema = 0x47504C10;
+        private const uint GameplayCheckpointSchema = 0x47504C11;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -42,7 +44,7 @@ namespace Sim.Core
                     writer.Write(box.Max.X); writer.Write(box.Max.Y); writer.Write(box.Max.Z);
                     writer.Write((uint)box.Flags);
                     buildingHealth.TryGetValue(id, out var state);
-                    writer.Write(state.HP); writer.Write(state.Direct); writer.Write(state.Blast);
+                    writer.Write(state.HP); writer.Write(state.Direct); writer.Write(state.Blast); writer.Write(state.Side);
                 }
             }
             writer.Write(indirectWeapons != null);
@@ -71,7 +73,9 @@ namespace Sim.Core
                 if (hp < 0 || direct < 0 || blast < 0 || buildingRayBoxes?.ContainsKey(id) == true)
                     throw new InvalidDataException("Invalid building state.");
                 SetBuildingRayBox(box);
-                if (hp > 0) buildingHealth.Add(id, (hp, direct, blast));
+                int buildingSide = schema >= GameplayCheckpointSchema ? reader.ReadInt32() : -1;
+                if (buildingSide < -1) throw new InvalidDataException("Invalid building side.");
+                if (hp > 0) buildingHealth.Add(id, (hp, direct, blast, buildingSide));
             }
             if (reader.ReadBoolean())
             {
@@ -275,12 +279,24 @@ namespace Sim.Core
                 if (seats != null)
                     foreach (int passenger in seats) writer.Write(passenger);
 
+                var leg = clearanceLeg[id];
+                writer.Write(leg.target);
+                writer.Write((int)leg.order);
+                writer.Write(leg.retry);
+                writer.Write(leg.valid);
+                writer.Write(leg.x);
+                writer.Write(leg.z);
                 for (int i = id * MaxSlots; i < (id + 1) * MaxSlots; i++)
                 {
                     writer.Write(dmg[i]);
                     writer.Write(slotWeaponIds[i]);
                     writer.Write(avoidInf[i]);
                     directMounts[i].WriteState(writer);
+                    writer.Write(mountTarget[i]);
+                    writer.Write(sampleIndex[i]);
+                    writer.Write(mountAim[i].X);
+                    writer.Write(mountAim[i].Y);
+                    writer.Write(mountAim[i].Z);
                 }
             }
 
@@ -348,7 +364,7 @@ namespace Sim.Core
                 }
                 detonates[id] = reader.ReadBoolean();
                 engageAny[id] = reader.ReadBoolean();
-                if (schema >= GameplayCheckpointSchema)
+                if (schema >= PropelledCheckpointSchema)
                 {
                     autoEngageDistance[id] = (AutoEngageDistance)reader.ReadByte();
                     warheadCanTargetAir[id] = reader.ReadBoolean();
@@ -497,12 +513,24 @@ namespace Sim.Core
                     passengers[id] = seats;
                 }
 
-                for (int i = id * MaxSlots; i < (id + 1) * MaxSlots; i++)
+                if (schema >= MountMemoryCheckpointSchema)
+                    clearanceLeg[id] = (reader.ReadInt32(), (UnitOrder)reader.ReadInt32(), reader.ReadInt64(),
+                        reader.ReadBoolean(), reader.ReadSingle(), reader.ReadSingle());
+                int slots = schema >= MountMemoryCheckpointSchema ? MaxSlots : 3;
+                for (int i = id * MaxSlots; i < id * MaxSlots + slots; i++)
                 {
                     dmg[i] = reader.ReadInt32();
                     slotWeaponIds[i] = reader.ReadInt32();
                     avoidInf[i] = reader.ReadBoolean();
                     directMounts[i] = new DirectMount(reader);
+                    if (schema >= MountMemoryCheckpointSchema)
+                    {
+                        mountTarget[i] = schema >= GameplayCheckpointSchema ? reader.ReadInt64() : reader.ReadInt32();
+                        sampleIndex[i] = reader.ReadByte();
+                        if (mountTarget[i] < -(long)uint.MaxValue - 1 || mountTarget[i] > maxUnits || sampleIndex[i] > 9)
+                            throw new InvalidDataException("Invalid stored mount target or aim sample.");
+                        mountAim[i] = new WeaponPoint(reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64());
+                    }
                 }
             }
 

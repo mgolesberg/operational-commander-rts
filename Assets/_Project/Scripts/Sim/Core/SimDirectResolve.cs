@@ -85,7 +85,7 @@ namespace Sim.Core
             return tEnter <= tExit && tExit >= 0;
         }
 
-        static long RayBodyT(SimShot shot, SimBody body, long baseY)
+        internal static long RayBodyT(SimShot shot, SimBody body, long baseY)
         {
             long x = shot.ox - body.x, z = shot.oz - body.z;
             long dx = shot.dx, dz = shot.dz;
