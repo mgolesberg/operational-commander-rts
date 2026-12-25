@@ -52,7 +52,7 @@ internal static class BarrageBenchmark
                     long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                     for (int b = 0; b < count; b++)
                     {
-                        scene.Resolve(centers[row, (b + Math.Abs(i)) % 10], eq, (ulong)((i + 101) * 100 + b), 1);
+                        scene.Resolve(centers[row, (b + Math.Abs(i)) % 10], eq, (ulong)((i + 101) * 100 + b), 1, false);
                         if (i < 0) continue;
                         tests += scene.Tests;
                         rays += scene.Rays;

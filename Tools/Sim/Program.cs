@@ -23,6 +23,7 @@ if (args.Length == 0)
     SharkChecks.Run();
     RotationChecks.Run();
     TargetAcquisitionChecks.Run();
+    ExplosiveDudChecks.Run();
 }
 else if (args[0] == "export-editor-presets")
     LargeMapEditorChecks.Export();
@@ -44,6 +45,8 @@ else if (args[0] == "shark")
     SharkChecks.Run();
 else if (args[0] == "target-acquisition")
     TargetAcquisitionChecks.Run();
+else if (args[0] == "explosive-dud")
+    ExplosiveDudChecks.Run();
 else if (args[0] == "rotation")
     RotationChecks.Run();
 else if (args[0] == "movement-cards")

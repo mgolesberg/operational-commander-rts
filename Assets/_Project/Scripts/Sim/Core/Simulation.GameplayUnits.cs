@@ -646,6 +646,21 @@ namespace Sim.Core
                     QueueAirWarhead(id, u, now, contact);
                     return;
                 }
+                // F-049 cookoff: a non-infantry unit that dies with propelled
+                // ammunition still loaded detonates its largest explosive at
+                // its center. The charge is queued and resolved after the
+                // hitbox delete, so the dead unit cannot shield its own blast.
+                // Like a detonating aircraft, this fires even for vaporized
+                // (deleted) units. The wreck below is stamped only after the
+                // cookoff resolves, so the fresh hull cannot shield it either.
+                Cookoff pending = null;
+                if (airWorld != null && airWorld.TryGetCookoffCharge(id, out var charge))
+                {
+                    var source = new PointCm((int)Math.Round(u.x * 100d), (int)Math.Round(u.z * 100d),
+                        (int)Math.Round((BaseY(id) + TopHeightM(id) * 0.5f) * 100d));
+                    pending = new Cookoff(id, source, charge, CookoffDudScope((ulong)airWorld.Tick, id), now);
+                    cookoffs.Enqueue(pending);
+                }
                 if (IsAir(id) && !IsInside(id))
                     EmitAirEvent(id, airDeath, u);
                 if (vaporize[id])
@@ -654,7 +669,97 @@ namespace Sim.Core
                 long size = Math.Clamp(SimFixed.RatioQ30(maxHp[id], 250000),
                     SimFixed.OneQ30 / 10, SimFixed.OneQ30 * 4 / 5);
                 if (simRng.NextQ30() < size * remaining / SimFixed.OneQ30)
-                    terrain.AddHull(u.x, u.z, radius[id]);
+                {
+                    if (pending != null)
+                    {
+                        // The wreck is stamped after this victim's cookoff
+                        // resolves so the fresh 1 m hull cannot shield it.
+                        pending.Hull = true;
+                        pending.HullX = u.x;
+                        pending.HullZ = u.z;
+                        pending.HullRadius = radius[id];
+                    }
+                    else terrain.AddHull(u.x, u.z, radius[id]);
+                }
+            }
+
+            sealed class Cookoff
+            {
+                internal readonly int Id;
+                internal readonly PointCm Source;
+                internal readonly IndirectWeaponSettings Settings;
+                internal readonly ulong Scope;
+                internal readonly float Time;
+                internal bool Hull;
+                internal float HullX, HullZ, HullRadius;
+
+                internal Cookoff(int id, PointCm source, IndirectWeaponSettings settings, ulong scope, float time)
+                {
+                    Id = id;
+                    Source = source;
+                    Settings = settings;
+                    Scope = scope;
+                    Time = time;
+                }
+            }
+
+            readonly Queue<Cookoff> cookoffs = new Queue<Cookoff>();
+            bool resolvingCookoffs;
+
+            // Warhead unit ids dudded on the current tick, for the presenter
+            // (dudded detonations show breakup without the flash). Cleared
+            // every tick like AirEvents; never checkpointed.
+            internal readonly List<int> dudWarheads = new List<int>();
+
+            internal IReadOnlyList<int> DudWarheads => dudWarheads;
+
+            // Flash radius for the presenter, matching the indirect visual
+            // scale: yield-derived when the charge has one, else the lethal
+            // radius with a 2 m floor.
+            static float CookoffRadiusM(IndirectWeaponSettings settings) =>
+                settings.ExplosiveYieldGrams > 0
+                    ? Math.Max(2f, 7f * MathF.Pow(settings.ExplosiveYieldGrams / 950f, 1f / 3f))
+                    : Math.Max(2f, settings.LethalUm / 1000000f);
+
+            // F-049: resolve every queued cookoff after the victims have left
+            // the hitbox index, same tick they died. Dead units already fail
+            // the blast geometry's alive check, so the queue mainly orders
+            // chained cookoffs after their victims. Reentrant: nested kills
+            // queue while draining and the outer loop picks them up.
+            internal void ResolveCookoffs()
+            {
+                if (airWorld == null || resolvingCookoffs || cookoffs.Count == 0)
+                    return;
+                resolvingCookoffs = true;
+                try
+                {
+                    ExplosionScene scene = null;
+                    while (cookoffs.TryDequeue(out var cookoff))
+                    {
+                        bool dud = RollExplosiveDud(airWorld.Seed, cookoff.Scope);
+                        if (dud)
+                            airWorld.LogDud((long)airWorld.Tick, DudCause.Cookoff, cookoff.Id, cookoff.Scope);
+                        else
+                        {
+                            scene ??= new ExplosionScene(airWorld, terrain);
+                            scene.Resolve(cookoff.Source, cookoff.Settings.Equations, cookoff.Scope, cookoff.Time, dud: false);
+                            phase.cookoffs.Add(new CookoffEvent
+                            {
+                                unitId = cookoff.Id,
+                                x = cookoff.Source.X / 100f,
+                                y = cookoff.Source.Z / 100f,
+                                z = cookoff.Source.Y / 100f,
+                                radiusM = CookoffRadiusM(cookoff.Settings)
+                            });
+                        }
+                        if (cookoff.Hull)
+                            terrain.AddHull(cookoff.HullX, cookoff.HullZ, cookoff.HullRadius);
+                    }
+                }
+                finally
+                {
+                    resolvingCookoffs = false;
+                }
             }
 
             // Critical roll on dropping below 25%: on fire / smoking (empty:

@@ -62,6 +62,7 @@ namespace Sim.Core
             internal readonly GameplayShot[] shots;
             internal readonly List<OCP.FiredShot> fired;
             internal readonly List<OCP.AirEvent> air;
+            internal readonly List<OCP.CookoffEvent> cookoffs;
             internal int shotCount;
             internal long nowUs, stepUs;
 
@@ -70,6 +71,7 @@ namespace Sim.Core
                 shots = new GameplayShot[maxUnits * GameplayUnits.MaxSlots];
                 fired = new List<OCP.FiredShot>(shots.Length);
                 air = new List<OCP.AirEvent>();
+                cookoffs = new List<OCP.CookoffEvent>();
             }
         }
 
@@ -89,10 +91,12 @@ namespace Sim.Core
             units.ResolveCombat(now);
             RecordPhase(ref timingStart, ref gameplayTickTimings.DirectCombat);
             units.ResolveAirWarheads();
+            units.ResolveCookoffs();
             RecordPhase(ref timingStart, ref gameplayTickTimings.AirWarheads);
             UpdateDamageAndRemoveDead(units, phase.nowUs, phase.stepUs, now);
             RecordPhase(ref timingStart, ref gameplayTickTimings.DamageCleanup);
             units.ResolveAirWarheads();
+            units.ResolveCookoffs();
             RecordPhase(ref timingStart, ref gameplayTickTimings.AirWarheads);
         }
 

@@ -172,9 +172,17 @@ namespace Sim.Core
                 }
             }
 
-            internal void Resolve(PointCm source, in ExplosionEquations eq, ulong round, float time)
+            internal void Resolve(PointCm source, in ExplosionEquations eq, ulong round, float time, bool dud)
             {
                 Rays = Tests = Rejected = 0;
+                if (dud)
+                {
+                    // A dudded munition is deleted without effect: no rays,
+                    // no damage. The caller records the dud event.
+                    world.gameplayOrders?.ResolveAirWarheads();
+                    world.gameplayOrders?.ResolveCookoffs();
+                    return;
+                }
                 Gather(source, eq.SearchCm);
                 changes.Clear();
                 uint seed = SimXorShift.MixSeed((uint)(world.Seed ^ round));
@@ -202,6 +210,7 @@ namespace Sim.Core
                     }
                 }
                 world.gameplayOrders?.ResolveAirWarheads();
+                world.gameplayOrders?.ResolveCookoffs();
             }
 
             private int Evaluate(int index, PointCm source, in ExplosionEquations eq, uint seed)

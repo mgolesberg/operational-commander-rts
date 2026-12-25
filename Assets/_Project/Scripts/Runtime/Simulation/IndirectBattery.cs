@@ -125,6 +125,10 @@ namespace OCP
                     Object.Destroy(marker.Marker);
                     markers.Remove(impact.Id);
                 }
+                // Dudded rounds are deleted without effect: the shell lands
+                // but there is no detonation flash or plume.
+                if (impact.IsDud)
+                    continue;
                 var position = ToWorld(impact.Impact, impact.ImpactHeightMm);
                 if (!map.InBounds(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.z)))
                     continue;

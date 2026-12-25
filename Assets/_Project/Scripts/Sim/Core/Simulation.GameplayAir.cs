@@ -1642,6 +1642,17 @@ namespace Sim.Core
                     while (airWarheads.TryDequeue(out var warhead))
                     {
                         int id = warhead.Id;
+                        // F-049: the dud roll happens at detonation. The unit
+                        // is already destroyed; a dud just deletes the
+                        // munition without its damage effect.
+                        ulong scope = WarheadDudScope((ulong)airWorld.Tick, id);
+                        bool dud = RollExplosiveDud(airWorld.Seed, scope);
+                        if (dud)
+                        {
+                            airWorld.LogDud((long)airWorld.Tick, DudCause.Warhead, id, scope);
+                            dudWarheads.Add(id);
+                            continue;
+                        }
                         if (warhead.Ray.maxDistMm > 0)
                         {
                             ResolveDirectionalWarhead(warhead.Ray, warheadMaxDirectMhp[id], warhead.Time,
@@ -1651,7 +1662,7 @@ namespace Sim.Core
                         var eq = new ExplosionEquations(warheadLethalCm[id], warheadCasualtyCm[id],
                             warheadBlast[id], warheadFrag[id]);
                         scene ??= new ExplosionScene(airWorld, terrain);
-                        scene.Resolve(warhead.Source, eq, (uint)(airWorld.Tick + 1), warhead.Time);
+                        scene.Resolve(warhead.Source, eq, (uint)(airWorld.Tick + 1), warhead.Time, dud: false);
                     }
                 }
                 finally

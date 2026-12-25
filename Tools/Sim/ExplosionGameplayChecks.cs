@@ -86,7 +86,7 @@ internal static class ExplosionGameplayChecks
             int id = sim.Spawn(new SpawnArgs { x = 100, z = 100, radius = .5f, topY = height / 100f, hp = 100000 });
             var scene = new Simulation.ExplosionScene(sim.world, sim.map);
             var eq = new ExplosionEquations(500, 1000, 0, 24000);
-            scene.Resolve(new PointCm(10000, 10000, height + dz), eq, 1, .1f);
+            scene.Resolve(new PointCm(10000, 10000, height + dz), eq, 1, .1f, false);
             uint seed = SimXorShift.MixSeed(SimXorShift.MixSeed(1234u ^ 1u) ^ (uint)id);
             int expected = eq.ResolveMhp(dz, 10000, new int[9], 0, false, dz > 0, 0, 0, seed);
             Require(expected > 0 && sim.View.HP(id) == 100000 - expected, "roof boundary " + dz);
@@ -106,7 +106,7 @@ internal static class ExplosionGameplayChecks
             new PointCm(9980, 10250, 300), SurfaceFlags.BlocksRays));
         var scene = new Simulation.ExplosionScene(sim.world, sim.map);
         var eq = new ExplosionEquations(500, 1000, 16000, frag);
-        scene.Resolve(new PointCm(10000, 10000, 150), eq, 1, .1f);
+        scene.Resolve(new PointCm(10000, 10000, 150), eq, 1, .1f, false);
         uint seed = SimXorShift.MixSeed(SimXorShift.MixSeed(1234u ^ 1u) ^ (uint)id);
         int[] depths = { 52, 51, 52, 0, 0, 0, 0, 0, 0 };
         bool front = yaw == MathF.PI;
@@ -127,7 +127,7 @@ internal static class ExplosionGameplayChecks
         sim.world.RegisterGameplayBuilding(new Occluder(8, new PointCm(10020, 9900, 0),
             new PointCm(10070, 10100, 100), SurfaceFlags.BlocksRays), 1, 0, 0);
         var scene = new Simulation.ExplosionScene(sim.world, sim.map) { Exhaustive = exhaustive, Reverse = exhaustive };
-        scene.Resolve(new PointCm(10000, 10000, 50), new ExplosionEquations(100, 300, 9000, 20000), 1, .1f);
+        scene.Resolve(new PointCm(10000, 10000, 50), new ExplosionEquations(100, 300, 9000, 20000), 1, .1f, false);
         Require(sim.world.BuildingHealthMhp(7) < 100000 && sim.world.BuildingHealthMhp(8) == 0, "closest wall and destruction");
         Require(sim.View.HP(id) < 100000 && scene.Rays >= 9 && scene.Tests > 0, "rotated target and cover");
         using var bytes = new MemoryStream();

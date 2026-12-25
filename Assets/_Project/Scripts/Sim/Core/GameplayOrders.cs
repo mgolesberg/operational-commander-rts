@@ -93,6 +93,7 @@ namespace Sim.Core
         {
             ApplyGameplayBlastDamage(id, damageMhp, time);
             gameplayOrders.ResolveAirWarheads();
+            gameplayOrders.ResolveCookoffs();
         }
 
         private void ApplyGameplayBlastDamage(int id, int damageMhp, float time)
@@ -163,6 +164,21 @@ namespace Sim.Core
         public IReadOnlyList<AirEvent> AirEvents => gameplayPhaseState != null
             ? (IReadOnlyList<AirEvent>)gameplayPhaseState.air : Array.Empty<AirEvent>();
 
+        public IReadOnlyList<CookoffEvent> CookoffEvents => gameplayPhaseState != null
+            ? (IReadOnlyList<CookoffEvent>)gameplayPhaseState.cookoffs : Array.Empty<CookoffEvent>();
+
+        public IReadOnlyList<int> DudWarheads => gameplayOrders == null
+            ? Array.Empty<int>() : gameplayOrders.DudWarheads;
+
+        public bool IsDudWarhead(int unitId)
+        {
+            if (gameplayOrders == null) return false;
+            var duds = gameplayOrders.DudWarheads;
+            for (int i = 0; i < duds.Count; i++)
+                if (duds[i] == unitId) return true;
+            return false;
+        }
+
         public bool TraceAirDetonations { get; set; }
 
         internal List<AirEvent> GameplayAirEvents() => gameplayPhaseState?.air;
@@ -176,12 +192,15 @@ namespace Sim.Core
             PrepareCommands(batch, ref gameplayCommands, ref gameplayResults);
             constructionAccepted = construction.IsEmpty || TryConstructTerrain(construction);
             gameplayPhaseState.air.Clear();
+            gameplayPhaseState.cookoffs.Clear();
+            gameplayOrders.dudWarheads.Clear();
             float dt = 1f / SimMath.TickRate;
             float now = nextTick / (float)SimMath.TickRate;
             for (int i = 0; i < batch.Length; i++)
                 gameplayResults[i] = ApplyGameplayCommand(gameplayCommands[i], now);
             RecordPhase(ref timingStart, ref gameplayTickTimings.Commands);
             gameplayOrders.ResolveAirWarheads();
+            gameplayOrders.ResolveCookoffs();
             RecordPhase(ref timingStart, ref gameplayTickTimings.AirWarheads);
             RunGameplayPhases(gameplayOrders, gameplayPhaseState, dt, now,
                 checked((long)nextTick * (1000000 / SimMath.TickRate)), ref timingStart);

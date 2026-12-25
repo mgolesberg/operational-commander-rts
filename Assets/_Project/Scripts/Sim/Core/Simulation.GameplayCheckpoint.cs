@@ -21,7 +21,8 @@ namespace Sim.Core
         private const uint TrenchCheckCheckpointSchema = 0x47504C0E;
         private const uint PropelledCheckpointSchema = 0x47504C0F;
         private const uint MountMemoryCheckpointSchema = 0x47504C10;
-        private const uint GameplayCheckpointSchema = 0x47504C11;
+        private const uint PreDudLogCheckpointSchema = 0x47504C11;
+        private const uint GameplayCheckpointSchema = DudLogCheckpointSchema;
 
         private void WriteGameplayCheckpoint(BinaryWriter writer, SimTerrainQueries map)
         {
@@ -49,6 +50,7 @@ namespace Sim.Core
             }
             writer.Write(indirectWeapons != null);
             indirectWeapons?.WriteState(writer);
+            WriteDudLog(writer);
         }
 
         private void ReadGameplayCheckpoint(BinaryReader reader, ITerrainQueries paint, TerrainSpeedTable speeds, uint schema)
@@ -82,6 +84,8 @@ namespace Sim.Core
                 indirectWeapons = new IndirectWeaponState(this);
                 indirectWeapons.ReadState(reader, schema);
             }
+            if (schema >= DudLogCheckpointSchema)
+                ReadDudLog(reader);
             if (reader.BaseStream.ReadByte() != -1)
                 throw new InvalidDataException("Unexpected data after gameplay checkpoint.");
         }

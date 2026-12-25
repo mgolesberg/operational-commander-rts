@@ -113,6 +113,7 @@ namespace OCP
             long indirect = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             SpawnAssistPlumes();
             SpawnAirBursts();
+            SpawnCookoffBursts();
             long air = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var shots = Sim.FiredShots;
             for (int i = 0; i < shots.Count; i++)
@@ -393,6 +394,13 @@ namespace OCP
                 }
                 if (e.kind != AirEventKind.Detonated)
                     continue;
+                // A dudded warhead is deleted without effect: no flash or
+                // plume, just the breakup debris of the destroyed munition.
+                if (world.IsDudWarhead(e.unitId))
+                {
+                    SpawnAircraftBreakup(e);
+                    continue;
+                }
                 float radius = 6f;
                 if (e.unitId >= 0 && e.unitId < units.Length && units[e.unitId] != null &&
                     units[e.unitId].def != null && units[e.unitId].def.TerminalWarhead is PropelledWeaponDef payload)
@@ -421,6 +429,46 @@ namespace OCP
                     plume.AddComponent<MeshFilter>();
                     plume.AddComponent<MeshRenderer>().sharedMaterial = AirDustMaterial();
                     plume.AddComponent<DirtPlumeView>().Initialize(radius,
+                        (ulong)(e.unitId + 1) * 7919u + (ulong)world.Tick);
+                    airBursts.Add(plume);
+                }
+            }
+        }
+
+        // Cookoff bursts reuse the ground-burst flash and dirt plume at the
+        // victim's center. Dudded charges emit no event and show nothing.
+        void SpawnCookoffBursts()
+        {
+            var bursts = world.CookoffEvents;
+            if (bursts.Count == 0)
+                return;
+            for (int i = 0; i < bursts.Count; i++)
+            {
+                var e = bursts[i];
+                var position = new Vector3(e.x, e.y, e.z);
+                var flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Object.Destroy(flash.GetComponent<Collider>());
+                flash.name = "Cookoff burst " + e.unitId;
+                flash.GetComponent<Renderer>().sharedMaterial = AirBurstMaterial();
+                flash.transform.SetPositionAndRotation(position, Quaternion.identity);
+                flash.transform.localScale = Vector3.one;
+                flash.AddComponent<IndirectBurstView>().radius = Mathf.Max(1f, e.radiusM);
+                airBursts.RemoveAll(existing => existing == null);
+                airBursts.Add(flash);
+                float ground = position.y;
+                if (scene.Terrain != null)
+                {
+                    int gx = Mathf.FloorToInt(position.x), gz = Mathf.FloorToInt(position.z);
+                    if (gx >= 0 && gx < scene.Terrain.Width && gz >= 0 && gz < scene.Terrain.Height)
+                        ground = scene.Terrain.Read(gx, gz).Elevation;
+                }
+                if (position.y - ground <= e.radiusM + 2f)
+                {
+                    var plume = new GameObject("Cookoff dirt plume " + e.unitId);
+                    plume.transform.position = new Vector3(position.x, ground + 0.15f, position.z);
+                    plume.AddComponent<MeshFilter>();
+                    plume.AddComponent<MeshRenderer>().sharedMaterial = AirDustMaterial();
+                    plume.AddComponent<DirtPlumeView>().Initialize(Mathf.Max(1f, e.radiusM),
                         (ulong)(e.unitId + 1) * 7919u + (ulong)world.Tick);
                     airBursts.Add(plume);
                 }

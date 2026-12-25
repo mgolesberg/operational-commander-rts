@@ -107,7 +107,7 @@ internal static class AirChecks
         var sim = GameplaySim.Flat(2000, 2000, 1234, 4);
         int tank = sim.Spawn(GroundBase(1000, 1000, 1));
         var scene = new Sim.Core.Simulation.ExplosionScene(sim.world, new SimTerrainQueries(sim.world, 2000, 2000));
-        scene.Resolve(new PointCm(99776, 100012, 63), eq, 999, 0f);
+        scene.Resolve(new PointCm(99776, 100012, 63), eq, 999, 0f, false);
         Console.WriteLine("  isolated scene: rays=" + scene.Rays + " tests=" + scene.Tests +
             " rejected=" + scene.Rejected + " tankhp=" + sim.View.HP(tank));
         // Full roster replication: tank plus the two nearby infantry.
@@ -116,7 +116,7 @@ internal static class AirChecks
         int near2 = sim2.Spawn(GroundBase(1015, 1000, 1, 10000, 0, 0));
         int far2 = sim2.Spawn(GroundBase(1100, 1000, 1, 10000, 0, 0));
         var scene2 = new Sim.Core.Simulation.ExplosionScene(sim2.world, new SimTerrainQueries(sim2.world, 2000, 2000));
-        scene2.Resolve(new PointCm(99776, 100012, 63), eq, 999, 0f);
+        scene2.Resolve(new PointCm(99776, 100012, 63), eq, 999, 0f, false);
         Console.WriteLine("  roster scene: rays=" + scene2.Rays + " tests=" + scene2.Tests +
             " rejected=" + scene2.Rejected + " tankhp=" + sim2.View.HP(tank2) +
             " nearhp=" + sim2.View.HP(near2) + " farhp=" + sim2.View.HP(far2));
@@ -126,7 +126,7 @@ internal static class AirChecks
         int near3 = sim3.Spawn(GroundBase(1015, 1000, 1, 10000, 0, 0));
         int far3 = sim3.Spawn(GroundBase(1100, 1000, 1, 10000, 0, 0));
         var scene3 = new Sim.Core.Simulation.ExplosionScene(sim3.world, new SimTerrainQueries(sim3.world, 2000, 2000));
-        scene3.Resolve(new PointCm(99776, 100012, 63), eq, 166, 16.5f);
+        scene3.Resolve(new PointCm(99776, 100012, 63), eq, 166, 16.5f, false);
         Console.WriteLine("  liveseed scene: rays=" + scene3.Rays + " tests=" + scene3.Tests +
             " rejected=" + scene3.Rejected + " tankhp=" + sim3.View.HP(tank3) +
             " nearhp=" + sim3.View.HP(near3) + " farhp=" + sim3.View.HP(far3));

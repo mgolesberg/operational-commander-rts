@@ -46,6 +46,7 @@ namespace Sim.Core
     {
         public readonly ulong Id;
         public readonly bool IsGroundBurst;
+        public readonly bool IsDud;
         public readonly long ExplosiveYieldGrams;
         public float EffectRadiusM => ExplosiveYieldGrams > 0
             ? Math.Max(2f, 7f * MathF.Pow(ExplosiveYieldGrams / 950f, 1f / 3f))
@@ -54,7 +55,8 @@ namespace Sim.Core
         public readonly long OriginHeightMm, ImpactHeightMm, ArcHeightMm, FiredAtMs, DurationMs, LethalUm;
 
         internal IndirectRoundView(ulong id, IndirectFireForecast forecast, IndirectPointMm impact,
-            long heightMm, long arcMm, long firedAt, long duration, IndirectWeaponSettings settings, bool groundBurst)
+            long heightMm, long arcMm, long firedAt, long duration, IndirectWeaponSettings settings, bool groundBurst,
+            bool dud = false)
         {
             Id = id;
             Origin = forecast.Origin;
@@ -67,7 +69,14 @@ namespace Sim.Core
             LethalUm = settings.LethalUm;
             IsGroundBurst = groundBurst;
             ExplosiveYieldGrams = settings.ExplosiveYieldGrams;
+            IsDud = dud;
         }
+
+        internal IndirectRoundView MarkDud() => new IndirectRoundView(Id,
+            new IndirectFireForecast(Origin, Impact, OriginHeightMm, ImpactHeightMm, 0),
+            Impact, ImpactHeightMm, ArcHeightMm, FiredAtMs, DurationMs,
+            new IndirectWeaponSettings { LethalUm = LethalUm, ExplosiveYieldGrams = ExplosiveYieldGrams },
+            IsGroundBurst, dud: true);
     }
 
     public sealed partial class Simulation
@@ -114,6 +123,12 @@ namespace Sim.Core
 
         public int IndirectAmmo(int id, int slot) => indirectWeapons?.Ammo(id, slot) ?? 0;
         public int IndirectAmmoCapacity(int id, int slot) => indirectWeapons?.AmmoCapacity(id, slot) ?? 0;
+
+        internal bool TryGetCookoffCharge(int id, out IndirectWeaponSettings settings)
+        {
+            settings = default;
+            return indirectWeapons != null && indirectWeapons.TryGetLargestLoadedMount(id, out settings);
+        }
 
         public bool TryGetPropelledWeaponStatus(int id, int slot, out int rounds, out int capacity,
             out long? millisecondsUntilReady)
@@ -352,6 +367,37 @@ namespace Sim.Core
             internal int Ammo(int id, int slot) => ReadMount(id, slot)?.Rounds ?? 0;
 
             internal int AmmoCapacity(int id, int slot) => ReadMount(id, slot)?.Capacity ?? 0;
+
+            // F-049 cookoff: the largest currently loaded explosive on the
+            // unit. Largest means widest casualty radius, breaking ties by
+            // lethal radius then combined damage. Mounts with no rounds left
+            // never cook off.
+            internal bool TryGetLargestLoadedMount(int id, out IndirectWeaponSettings settings)
+            {
+                settings = default;
+                bool found = false;
+                for (int slot = 0; slot < GameplayUnits.MaxSlots; slot++)
+                {
+                    var mount = ReadMount(id, slot);
+                    if (mount == null || mount.Rounds == 0) continue;
+                    var candidate = mount.Settings;
+                    if (!found || Larger(candidate, settings))
+                    {
+                        settings = candidate;
+                        found = true;
+                    }
+                }
+                return found;
+            }
+
+            static bool Larger(IndirectWeaponSettings candidate, IndirectWeaponSettings current)
+            {
+                if (candidate.CasualtyUm != current.CasualtyUm)
+                    return candidate.CasualtyUm > current.CasualtyUm;
+                if (candidate.LethalUm != current.LethalUm)
+                    return candidate.LethalUm > current.LethalUm;
+                return candidate.BlastMhp + candidate.FragMhp > current.BlastMhp + current.FragMhp;
+            }
 
             internal bool TryGetMountStatus(int id, int slot, long now, out int rounds, out int capacity,
                 out long? millisecondsUntilReady)
@@ -730,11 +776,16 @@ namespace Sim.Core
                     correction[key] = Math.Min(observations + 1, 6);
                 }
                 var view = round.View;
-                impacts.Add(view);
-                if (!Inside(view.Impact)) return;
+                // F-049: the global dud roll happens at impact. A dud is
+                // deleted without effect but still counts as an impact.
+                bool dud = RollExplosiveDud(world.Seed, IndirectDudScope(view.Id));
+                if (dud)
+                    world.LogDud((view.FiredAtMs + view.DurationMs) / (1000 / SimMath.TickRate), DudCause.Indirect, round.Target, view.Id);
+                impacts.Add(dud ? view.MarkDud() : view);
+                if (dud || !Inside(view.Impact)) return;
                 var settings = round.Settings;
                 var burst = new PointCm(CmFromMm(view.Impact.X), CmFromMm(view.Impact.Y), CmFromMm(view.ImpactHeightMm));
-                scene.Resolve(burst, settings.Equations, view.Id, (view.FiredAtMs + view.DurationMs) / 1000f);
+                scene.Resolve(burst, settings.Equations, view.Id, (view.FiredAtMs + view.DurationMs) / 1000f, dud: false);
             }
 
             private static IndirectPointMm Planar(PointCm p) => new IndirectPointMm(p.X * 10L, p.Y * 10L);

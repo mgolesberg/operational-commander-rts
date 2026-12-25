@@ -130,6 +130,16 @@ namespace OCP
         public AirDetonationTrace? detonation;
     }
 
+    // Transient per-tick cookoff burst for the Unity presenter (flash and
+    // dirt plume at the victim's center). Emitted only for live cookoffs;
+    // dudded charges show nothing. Cleared every tick; never checkpointed.
+    public struct CookoffEvent
+    {
+        public int unitId;
+        public float x, y, z;
+        public float radiusM;
+    }
+
     public struct SpawnArgs
     {
         public LocomotionClass locomotion;
