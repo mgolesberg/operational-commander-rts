@@ -14,9 +14,8 @@ namespace OCP.Editor
     {
         const string VehicleTexturePath = "Assets/_Project/Art/Textures/Dark_grey_stainless_steel_heavily_scratched_worn_indented_top_edge_metal_surface_texture.jpg";
 
-        const string InfantryAssetName = "Futuristic_Grayscale_Mech_Infantry_Transparent";
-        const string BuggyPortraitName = "300px-Halo_Reach_Warthog";
-        const string TankPortraitName = "Futuristic_Tank_Hull_and_Turret_Showcase";
+        // Deleted AI portrait textures are gone; HUD and command card portraits
+        // now come from the StrategicSymbols atlas (see CommandWindow).
 
         [MenuItem("OCP/Build All Test Scenes")]
         public static void BuildAllTestScenes()
@@ -43,9 +42,6 @@ namespace OCP.Editor
             ApplyDirtToGroundPlane(ground);
 
             var weapon = RequireFixtureAsset<DirectWeaponDef>("Weapons/PulseRifle");
-            var infantryTexture = FindTexture(InfantryAssetName);
-            if (infantryTexture == null)
-                Debug.LogWarning("OCP: infantry texture not found: " + InfantryAssetName);
             var infantryDef = RequireFixtureAsset<UnitDef>("Units/Grunt");
 
             var shooter300 = UnitFactory.Spawn(infantryDef, new Vector3(0f, 0f, 0f), "Shooter300");
@@ -79,10 +75,12 @@ namespace OCP.Editor
                     RequireFixtureAsset<DirectWeaponDef>("Weapons/AsteroidBelt"),
                     RequireFixtureAsset<DirectWeaponDef>("Weapons/MediumCannon")
                 };
-            var placeholder = EnsurePlaceholderPortrait();
-            command.portraits = new Texture2D[]
-                { infantryTexture, FindTexture(BuggyPortraitName), FindTexture(TankPortraitName),
-                  placeholder, placeholder };
+            // Weapon card portraits use the StrategicSymbols atlas (SVG source),
+            // keyed by each weapon's typical carrier: rifle/infantry, heavy MG,
+            // tank cannon, buggy gun, medium cannon.
+            command.portraitSymbols = new string[]
+                { "infantry", "heavy-infantry", "armor",
+                  "motorized-reconnaissance", "mechanized-artillery" };
 
             var settingsObject = new GameObject("SettingsWindow");
             settingsObject.AddComponent<SettingsWindow>();
@@ -1668,28 +1666,6 @@ namespace OCP.Editor
             def.turretBillboard = null;
             EditorUtility.SetDirty(def);
             return def;
-        }
-
-        // Shared magenta placeholder portrait (missing-art convention) for
-        // weapons with no art yet. Persisted as a real PNG so scene
-        // references survive save/load; tagged in the Textures README.
-        static Texture2D EnsurePlaceholderPortrait()
-        {
-            var found = FindTexture("Placeholder");
-            if (found != null)
-                return found;
-            var tex = new Texture2D(128, 128);
-            var pixels = new Color32[128 * 128];
-            for (var i = 0; i < pixels.Length; i++)
-                pixels[i] = new Color32(255, 0, 255, 255);
-            tex.SetPixels32(pixels);
-            tex.Apply();
-            var absolute = Path.Combine(Application.dataPath,
-                "_Project/Art/Textures/Placeholder.png");
-            File.WriteAllBytes(absolute, tex.EncodeToPNG());
-            AssetDatabase.Refresh();
-            Object.DestroyImmediate(tex);
-            return FindTexture("Placeholder");
         }
 
         static DirectWeaponMount Mount(string spot, float traverse, float traverseRate,

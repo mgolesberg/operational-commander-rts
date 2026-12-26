@@ -615,6 +615,12 @@ namespace Sim.Tests
                     "policy and order use authoritative commands");
                 Require(world.IndirectLaunches.Count == (expected ? 1 : 0) &&
                     world.IndirectAmmo(gun, 0) == (expected ? 1 : 2), $"ammo policy for {order}, save={save}");
+                if (automatic || order == OCP.UnitOrder.AttackMove)
+                {
+                    bool aimed = world.TryReadIndirectAim(gun, 0, out var aim);
+                    Require(aimed == expected && (!aimed || aim.Aim.X == 150000),
+                        $"retained visual aim for {order}, save={save}");
+                }
                 if (expected)
                     Require(world.IndirectLaunches[0].Impact.X == 150000 && world.IndirectLaunches[0].IsGroundBurst,
                         "ammo acquisition ignores closer friendlies and reports a ground burst");

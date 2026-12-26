@@ -201,7 +201,7 @@ namespace OCP
                     // One centered mount transform carries both door guns;
                     // the prototype renderer does not swivel mounts.
                     mountOffset = new Vector3(0f, h * 0.55f, 0f);
-                    float doorX = QuadFuselageWidth(w) * 0.5f;
+                    float doorX = QuadFuselageWidth(w, authoredShape == PrototypeVehicleShape.BlockyQuad) * 0.5f;
                     var doorGunSize = new Vector3(Mathf.Min(w * 0.08f, 0.32f), h * 0.10f, l * 0.08f);
                     weapon = new[]
                     {
@@ -276,7 +276,7 @@ namespace OCP
         }
 
         // The spars and bells account for 0.8 m outside the fuselage on each side.
-        static float QuadFuselageWidth(float span) => span - Mathf.Min(1.6f, span * 0.4f);
+        static float QuadFuselageWidth(float span, bool blocky) => blocky ? span * .4f : span - Mathf.Min(1.6f, span * 0.4f);
 
         static Mesh BuildAircraftHull(string name, Vector3 size, bool delta, bool blocky = false)
         {
@@ -287,7 +287,7 @@ namespace OCP
             var seams = new List<(int first, int last)>();
 
             // Sections run from tail to nose. The quad profile peaks at 0.30 of its width scale.
-            float fuselageWidth = delta ? size.x : QuadFuselageWidth(size.x);
+            float fuselageWidth = delta ? size.x : QuadFuselageWidth(size.x, blocky);
             float widthScale = delta ? size.x : fuselageWidth / 0.60f;
             if (blocky)
                 AddBlockFuselage(fuselageWidth);
@@ -318,7 +318,7 @@ namespace OCP
             if (!delta)
             {
                 // Each spar runs from inside the fuselage to the center of a rocket housing.
-                float bellRadius = (size.x - fuselageWidth) * 0.25f;
+                float bellRadius = (size.x - QuadFuselageWidth(size.x, false)) * 0.25f;
                 var nozzle = new (float y, float radius)[]
                 {
                     (.71f, .59f), (.66f, .88f), (.46f, .88f), (.38f, .69f),
@@ -573,14 +573,17 @@ namespace OCP
         {
             new Box(new Vector3(0f, 0.66f, 0f), new Vector3(0.66f, 0.38f, 0.48f), 0.93f, 0.87f, 0f),
             new Box(new Vector3(0f, 0.91f, 0.02f), new Vector3(0.42f, 0.18f, 0.36f), 0.72f, 0.76f, 0f),
-            new Box(new Vector3(-0.41f, 0.66f, 0.12f), new Vector3(0.18f, 0.27f, 0.28f), 0.85f, 0.89f, 0f),
-            new Box(new Vector3(0.41f, 0.66f, 0.14f), new Vector3(0.18f, 0.24f, 0.32f), 0.85f, 0.89f, 0f)
         });
 
         public static Mesh BuildInfantryLeg() => BuildMesh("Infantry leg", new[]
         {
-            new Box(new Vector3(0f, -0.23f, 0f), new Vector3(0.24f, 0.46f, 0.26f), 1.15f, 1.14f, 0f),
-            new Box(new Vector3(0f, -0.43f, 0.07f), new Vector3(0.26f, 0.06f, 0.39f))
+            new Box(new Vector3(0f, -0.115f, 0f), new Vector3(0.24f, 0.23f, 0.26f), 1.15f, 1.14f, 0f)
+        }, teamStrips: false);
+
+        public static Mesh BuildInfantryShin() => BuildMesh("Shin", new[]
+        {
+            new Box(new Vector3(0f, -0.1f, 0f), new Vector3(0.22f, 0.2f, 0.24f), 1.15f, 1.14f, 0f),
+            new Box(new Vector3(0f, -0.2f, 0.07f), new Vector3(0.26f, 0.06f, 0.39f))
         }, teamStrips: false);
 
         // Separate kneeling pose, not a Y-squish of the standing rig. Deep
@@ -591,8 +594,6 @@ namespace OCP
         {
             new Box(new Vector3(0f, 0.25f, 0.03f), new Vector3(0.66f, 0.38f, 0.48f), 0.93f, 0.87f, 0f),
             new Box(new Vector3(0f, 0.43f, 0.05f), new Vector3(0.42f, 0.18f, 0.36f), 0.72f, 0.76f, 0f),
-            new Box(new Vector3(-0.41f, 0.25f, 0.13f), new Vector3(0.18f, 0.27f, 0.28f), 0.85f, 0.89f, 0f),
-            new Box(new Vector3(0.41f, 0.25f, 0.15f), new Vector3(0.18f, 0.24f, 0.32f), 0.85f, 0.89f, 0f)
         });
 
         public static Mesh BuildInfantryKneelingLower() => BuildMesh("Infantry kneeling legs", new[]
@@ -807,3 +808,4 @@ namespace OCP
         }
     }
 }
+

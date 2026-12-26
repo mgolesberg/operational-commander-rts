@@ -69,7 +69,7 @@ MonoBehaviour:
   weapons:
   - {fileID: 11400000, guid: 49d78075203b419890406d40383303b3, type: 2}
   - {fileID: 11400000, guid: 2970538ef0f83c5439b5bafcbbc14b5a, type: 2}
-  projectileAmmoCapacity: 72000000
+  projectileAmmoCapacity: 72000000i
   directMounts:
   - mountSpot: 
     mountDirectionDeg: 0

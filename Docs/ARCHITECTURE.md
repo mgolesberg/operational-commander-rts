@@ -161,9 +161,7 @@ ProjectSettings/  Unity project settings (created by Unity)
   1m gaps, 20m apart), not hand-written YAML.
   Billboards are back-to-back quads (stock transparent shaders cull
   backfaces). The test camera carries `OrbitCamera` (right-drag orbit,
-  wheel zoom, middle-drag pan). The test scene uses the original `Marine_sc2.png`
-  (dirt backdrop intact); the experimental Clean Marine Background tool
-  stays in the OCP menu but its output was rejected.
+  wheel zoom, middle-drag pan).
 - Direct weapons use fixed-point Gaussian dispersion in `SimDirectAim`,
   ray traversal in `SimDirectResolve`, and integer milli-HP damage in
   `SimDirectFire`. The authored accuracy calibration uses a 1 mÂ² target
@@ -181,8 +179,8 @@ ProjectSettings/  Unity project settings (created by Unity)
   card: base stats plus derived DPS, expected DPS (DPS x accuracy), and
   the 90% hit range for the 1m^2 box (Pulse Rifle: 3.5 / 2.1 / 187m).
   Derived math lives in `WeaponStats` (pure C#, Monte Carlo verified).
-  The card shows the marine icon as its portrait; view it in the
-  `OCP/Build Command Card Scene` test scene (single marine close-up).
+  The card shows the weapon's StrategicSymbols atlas portrait; view it in the
+  firing-range scene.
   The command window pages across weapons (< Prev / Next >): Pulse Rifle
   plus the M2 Pulsar (13dmg/0.5s, 0.1 @ 1500m; DPS 26, expected 2.6,
   warthog stand-in portrait) and the Laser Cannon (100dmg/6s, 0.35 @

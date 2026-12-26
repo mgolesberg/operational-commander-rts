@@ -81,15 +81,23 @@ namespace OCP
 
         internal Symbol Find(UnitDef def, bool friendly)
         {
-            if (!string.IsNullOrWhiteSpace(def.strategicSymbol))
+            var name = ResolveSymbolName(def, (candidate, side) => symbols.ContainsKey((candidate, side)));
+            return name != null && symbols.TryGetValue((name, friendly), out var symbol) ? symbol : default;
+        }
+
+        // Shared name resolution for the world batch and the IMGUI portraits:
+        // an explicit valid name wins, otherwise fall back to the automatic pick.
+        internal static string ResolveSymbolName(UnitDef def, System.Func<string, bool, bool> exists)
+        {
+            if (def != null && !string.IsNullOrWhiteSpace(def.strategicSymbol))
             {
                 var authoredName = def.strategicSymbol.Trim().ToLowerInvariant();
-                if (symbols.TryGetValue((authoredName, friendly), out var authored))
-                    return authored;
+                if (exists(authoredName, true) || exists(authoredName, false))
+                    return authoredName;
                 Debug.LogWarning($"Unknown strategic symbol '{def.strategicSymbol}' on {def.name}. Using the automatic symbol.", def);
             }
 
-            string name = def.prototypeVehicleShape switch
+            return def == null ? null : def.prototypeVehicleShape switch
             {
                 PrototypeVehicleShape.Tank or PrototypeVehicleShape.Mech => "armor",
                 PrototypeVehicleShape.Buggy => "motorized-reconnaissance",
@@ -99,7 +107,6 @@ namespace OCP
                 _ when def.unitClass == "infantry" => "infantry",
                 _ => null
             };
-            return name != null && symbols.TryGetValue((name, friendly), out var symbol) ? symbol : default;
         }
 
         internal void Begin(Camera camera)

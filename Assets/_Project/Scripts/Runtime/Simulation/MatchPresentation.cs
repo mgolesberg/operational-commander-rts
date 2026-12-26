@@ -601,17 +601,28 @@ namespace OCP
         void SyncPrototypeMount(int id, float hullYaw)
         {
             var yaw = Sim.VisualMountYaw(id, 0, hullYaw);
-            if (units[id].def.prototypeVehicleShape == PrototypeVehicleShape.MortarCarrier && Battery != null)
+            var shape = units[id].def.prototypeVehicleShape;
+            float elevation = 0f;
+            if ((shape == PrototypeVehicleShape.MortarCarrier || shape == PrototypeVehicleShape.Sovereign) && Battery != null)
             {
                 var slot = Battery.At(id, 0);
-                if (slot != null && Sim.TryGetIndirectFireOrder(id, out float x, out float z, out int target))
+                if (slot != null)
                 {
-                    var point = new Vector3(x, 0f, z);
-                    if (Battery.Forecast(id, slot, point, target, out var origin, out var aim, out _))
+                    Vector3 origin, aim;
+                    bool valid = Sim.TryGetIndirectFireOrder(id, out float x, out float z, out int target)
+                        ? Battery.Forecast(id, slot, new Vector3(x, 0f, z), target, out origin, out aim, out _)
+                        : Battery.RetainedAim(id, slot, out origin, out aim);
+                    var delta = aim - origin;
+                    if (valid && (delta.x != 0f || delta.z != 0f))
                     {
-                        var delta = aim - origin;
-                        if (delta.x != 0f || delta.z != 0f)
-                            yaw = Mathf.Atan2(delta.x, delta.z);
+                        yaw = Mathf.Atan2(delta.x, delta.z);
+                        if (shape == PrototypeVehicleShape.Sovereign)
+                        {
+                            float range = new Vector2(delta.x, delta.z).magnitude;
+                            // Initial slope of the displayed parabolic indirect trajectory.
+                            float arc = slot.weapon.highArc ? .65f * range + 8f : .18f * range + 4f;
+                            elevation = Mathf.Clamp(Mathf.Atan2(delta.y + 4f * arc, range) * Mathf.Rad2Deg, 0f, 60f);
+                        }
                     }
                 }
             }
@@ -622,7 +633,9 @@ namespace OCP
             if (browningGuns[id] != null)
                 UnitFactory.PoseBrowning(browningGuns[id], Sim.VisualMountYaw(id, 1, hullYaw) * Mathf.Rad2Deg,
                     Sim.VisualMountPitch(id, 1) * Mathf.Rad2Deg);
-            if (units[id].def.prototypeVehicleShape == PrototypeVehicleShape.Tank && mount.childCount != 0)
+            if (shape == PrototypeVehicleShape.Sovereign && mount.childCount != 0)
+                mount.GetChild(0).localRotation = Quaternion.Euler(-elevation, 0f, 0f);
+            if (shape == PrototypeVehicleShape.Tank && mount.childCount != 0)
             {
                 var barrel = mount.GetChild(0);
                 barrel.localRotation = Quaternion.Euler(-Sim.VisualMountPitch(id, 0) * Mathf.Rad2Deg, 0f, 0f);

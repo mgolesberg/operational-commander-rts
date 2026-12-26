@@ -470,6 +470,14 @@ namespace Sim.Core
                 return squared <= limit && box.z <= maxTargetZ[shooter] * 1000;
             }
 
+            internal bool TryReadPropelledAim(int id, int slot, out IndirectPointMm point, out int target)
+            {
+                long stored = mountTarget[id * MaxSlots + slot];
+                target = stored > 0 ? (int)stored - 1 : -1;
+                point = stored < -1 ? PropelledBuildingPoint(id, slot) : default;
+                return stored < -1 || IsAlive(target);
+            }
+
             internal IndirectPointMm PropelledBuildingPoint(int id, int slot)
             {
                 var aim = mountAim[id * MaxSlots + slot];

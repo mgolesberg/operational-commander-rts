@@ -41,5 +41,6 @@ MonoBehaviour:
   burstRoundLimit: 8
   reloadPerTubeS: 0
   flight: 0
+  canTargetAir: 0
   launchSpeedMS: 300
   ballisticDrag: 0.0001

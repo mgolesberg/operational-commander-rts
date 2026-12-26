@@ -8,6 +8,7 @@ namespace OCP
         [SerializeField] Transform[] steering;
         [SerializeField] Transform[] wheels;
         [SerializeField] Transform[] legs;
+        [SerializeField] Transform[] knees, shoulders, elbows;
         [SerializeField] float radius;
         [SerializeField] float stride;
         GameObject standingPose;
@@ -26,6 +27,27 @@ namespace OCP
             this.steering = steering;
             this.wheels = wheels;
             this.radius = radius;
+        }
+
+        internal void SetInfantryJoints(Transform[] knees, Transform[] shoulders, Transform[] elbows)
+        {
+            this.knees = knees;
+            this.shoulders = shoulders;
+            this.elbows = elbows;
+        }
+
+        void PoseInfantry(float phase, bool moving)
+        {
+            if (knees == null || knees.Length != 2) return;
+            float lift = moving ? Mathf.Cos(phase) * 44f : 0f;
+            knees[0].localRotation = Quaternion.Euler(-Mathf.Max(0f, -lift), 0f, 0f);
+            knees[1].localRotation = Quaternion.Euler(-Mathf.Max(0f, lift), 0f, 0f);
+            float swing = Mathf.Sin(phase);
+            shoulders[0].localRotation = Quaternion.Euler(-22f * swing, 0f, 0f);
+            shoulders[1].localRotation = Quaternion.Euler(7f * swing, 0f, 0f);
+            elbows[0].localRotation = Quaternion.Euler(-60f - 12f * swing, 0f, 0f);
+            // Counter the shoulder swing to keep the laser level during a stride.
+            elbows[1].localRotation = Quaternion.Euler(-90f - 7f * swing, 0f, 0f);
         }
 
         internal void SetLegs(Transform[] legs, float height)
@@ -54,6 +76,7 @@ namespace OCP
             if (legs != null)
             {
                 gait = 0f;
+                PoseInfantry(0f, false);
                 for (int i = 0; i < legs.Length; i++)
                 {
                     if (legs[i] != null)
@@ -115,7 +138,9 @@ namespace OCP
                 if (kneeling)
                     return;
                 gait = moving ? Mathf.Repeat(gait + distance / stride, 1f) : 0f;
-                float swing = Mathf.Sin(gait * 2f * Mathf.PI) * 24f;
+                float phase = gait * 2f * Mathf.PI;
+                PoseInfantry(phase, moving);
+                float swing = Mathf.Sin(phase) * 24f;
                 legs[0].localRotation = Quaternion.Euler(swing, 0f, 0f);
                 legs[1].localRotation = Quaternion.Euler(-swing, 0f, 0f);
             }

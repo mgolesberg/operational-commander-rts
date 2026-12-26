@@ -104,6 +104,14 @@ namespace OCP
                 mounts[id, slot] = null;
         }
 
+        internal bool RetainedAim(int id, Mount mount, out Vector3 origin, out Vector3 aim)
+        {
+            bool valid = simulation.TryReadIndirectAim(id, mount.Slot, out var forecast);
+            origin = ToWorld(forecast.Origin, forecast.OriginHeightMm);
+            aim = ToWorld(forecast.Aim, forecast.AimHeightMm);
+            return valid;
+        }
+
         public bool Forecast(int id, Mount mount, Vector3 point, int target,
             out Vector3 origin, out Vector3 aim, out float cep)
         {

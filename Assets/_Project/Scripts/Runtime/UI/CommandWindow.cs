@@ -8,7 +8,8 @@ namespace OCP
     public sealed class CommandWindow : MonoBehaviour
     {
         public DirectWeaponDef[] weapons = new DirectWeaponDef[3];
-        public Texture2D[] portraits = new Texture2D[3];
+        // Atlas symbol per weapon slot (e.g. "infantry", "armor"); replaces the deleted AI portraits.
+        public string[] portraitSymbols = new string[3];
         public bool visible = true;
 
         int index;
@@ -63,7 +64,7 @@ namespace OCP
                 GUILayout.EndHorizontal();
             }
             var weapon = CurrentWeapon();
-            var portrait = CurrentPortrait();
+            var portrait = CurrentPortraitSymbol();
             if (weapon == null)
             {
                 GUILayout.Label("No weapon assigned.");
@@ -77,12 +78,12 @@ namespace OCP
                 var range90Text = float.IsPositiveInfinity(range90)
                     ? "any" : range90.ToString("F0") + "m";
 
-                if (portrait != null)
+                if (!string.IsNullOrEmpty(portrait)
+                    && StrategicSymbolIcons.TryGetAspect(portrait, true, out var aspect))
                 {
                     var size = 128f;
-                    var picture = GUILayoutUtility.GetRect(
-                        size, size * portrait.height / portrait.width);
-                    GUI.DrawTexture(picture, portrait);
+                    var picture = GUILayoutUtility.GetRect(size, size * aspect);
+                    StrategicSymbolIcons.Draw(picture, portrait, true);
                 }
                 GUILayout.Label(weapon.weaponName.ToUpper());
                 GUILayout.Label(weapon.flavorText);
@@ -119,11 +120,11 @@ namespace OCP
             return weapons[index % weapons.Length];
         }
 
-        Texture2D CurrentPortrait()
+        string CurrentPortraitSymbol()
         {
-            if (portraits == null || portraits.Length == 0)
+            if (portraitSymbols == null || portraitSymbols.Length == 0)
                 return null;
-            return portraits[index % portraits.Length];
+            return portraitSymbols[index % portraitSymbols.Length];
         }
     }
 }

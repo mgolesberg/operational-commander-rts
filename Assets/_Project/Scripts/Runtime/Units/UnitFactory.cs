@@ -12,7 +12,7 @@ namespace OCP
             new Dictionary<Texture2D, Material>();
         static Mesh blockMesh;
         static Mesh infantryBody;
-        static Mesh infantryLeg;
+        static Mesh infantryLeg, infantryShin;
         static Mesh infantryKneelingBody;
         static Mesh infantryKneelingLower;
         static Material rubber;
@@ -77,12 +77,47 @@ namespace OCP
             return root;
         }
 
+        static void InfantryArms(Transform parent, Material uniform, float height, float forward, Transform[] arms = null, Transform[] elbows = null)
+        {
+            if (blockMesh == null) blockMesh = PrototypeVehicleGeometry.BuildInfantryBox();
+
+            var cloth = new[] { uniform };
+            for (int i = 0; i < 2; i++)
+            {
+                string side = i == 0 ? "Left " : "Right ";
+                var shoulder = new GameObject(side + "shoulder").transform;
+                shoulder.SetParent(parent, false);
+                shoulder.localPosition = new Vector3(i == 0 ? -.41f : .41f, height, forward);
+                if (arms != null) arms[i] = shoulder;
+                var sleeve = AddMesh(shoulder, "Upper arm", blockMesh, cloth);
+                sleeve.localPosition = Vector3.down * .112f;
+                sleeve.localScale = new Vector3(.17f,.25f,.22f);
+                var elbow = new GameObject(side + "elbow").transform;
+                if (elbows != null) elbows[i] = elbow;
+                elbow.SetParent(shoulder, false);
+                elbow.localPosition = Vector3.down * .225f;
+                elbow.localRotation = Quaternion.Euler(i == 0 ? -60f : -90f,0,0);
+                var lower = AddMesh(elbow, i == 0 ? "Forearm" : "Laser receiver", blockMesh, cloth);
+                lower.localPosition = Vector3.down * .12f;
+                lower.localScale = new Vector3(.14f,.26f,.16f);
+                if (i == 0) continue;
+                var metal = new[] { BlockMaterial(null) };
+                var barrel = AddMesh(elbow, "Laser barrel", blockMesh, metal);
+                barrel.localPosition = Vector3.down * .37f;
+                barrel.localScale = new Vector3(.075f,.29f,.085f);
+                var muzzle = AddMesh(elbow, "Laser muzzle", blockMesh, cloth);
+                muzzle.localPosition = Vector3.down * .51f;
+                muzzle.localScale = new Vector3(.1f,.06f,.11f);
+            }
+        }
+
         public static GameObject SpawnInfantry(UnitDef def, Vector3 position, string name, bool friendly)
         {
             var size = new Vector3(Mathf.Max(0.5f, def.widthM), Mathf.Max(0.5f, def.heightM),
                 Mathf.Max(0.5f, def.lengthM));
             var root = CreateRoot(def, position, name, size);
             if (infantryBody == null) infantryBody = PrototypeVehicleGeometry.BuildInfantryBody();
+            if (infantryShin == null) infantryShin = PrototypeVehicleGeometry.BuildInfantryShin();
             if (infantryLeg == null) infantryLeg = PrototypeVehicleGeometry.BuildInfantryLeg();
             if (infantryKneelingBody == null) infantryKneelingBody = PrototypeVehicleGeometry.BuildInfantryKneelingBody();
             if (infantryKneelingLower == null) infantryKneelingLower = PrototypeVehicleGeometry.BuildInfantryKneelingLower();
@@ -94,11 +129,14 @@ namespace OCP
             var standing = new GameObject("Standing pose").transform;
             standing.SetParent(body, false);
             AddMesh(standing, "Helmet and uniform", infantryBody, new[] { uniform, panels });
+            var knees = new Transform[2];
             var legs = new Transform[2];
             for (int i = 0; i < legs.Length; i++)
             {
                 legs[i] = AddMesh(standing, i == 0 ? "Left leg" : "Right leg", infantryLeg, new[] { uniform });
                 legs[i].localPosition = new Vector3(i == 0 ? -0.17f : 0.17f, 0.46f, 0f);
+                knees[i] = AddMesh(legs[i], i == 0 ? "Left knee" : "Right knee", infantryShin, new[] { uniform });
+                knees[i].localPosition = Vector3.down * .23f;
             }
             var kneeling = new GameObject("Kneeling pose").transform;
             kneeling.SetParent(body, false);
@@ -106,6 +144,11 @@ namespace OCP
             AddMesh(kneeling, "Kneeling legs", infantryKneelingLower, new[] { uniform });
             kneeling.gameObject.SetActive(false);
             var locomotion = body.gameObject.AddComponent<UnitLocomotionView>();
+            var shoulders = new Transform[2];
+            var elbows = new Transform[2];
+            InfantryArms(standing, uniform, .78f, 0f, shoulders, elbows);
+            InfantryArms(kneeling, uniform, .37f, .03f);
+            locomotion.SetInfantryJoints(knees, shoulders, elbows);
             locomotion.SetLegs(legs, size.y);
             locomotion.SetPoses(standing.gameObject, kneeling.gameObject);
             return root;

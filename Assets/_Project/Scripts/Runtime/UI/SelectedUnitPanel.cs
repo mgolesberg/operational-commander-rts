@@ -67,7 +67,9 @@ namespace OCP
                 var y = row * (tileHeight + Gap);
                 if (y + tileHeight < scroll.y || y > scroll.y + view.height)
                     continue;
-                DrawUnit(new Rect(i % columns * (tileWidth + Gap), y, tileWidth, tileHeight), units[i]);
+                var tileUnit = units[i];
+                DrawUnit(new Rect(i % columns * (tileWidth + Gap), y, tileWidth, tileHeight),
+                    tileUnit, tileUnit.side == driver.playerSide);
             }
             GUI.EndScrollView();
         }
@@ -169,7 +171,8 @@ namespace OCP
                 GUI.Label(new Rect(0, weaponY, content.width, 17f), weapon.Status, nameStyle);
                 weaponY += 17f;
             }
-            DrawUnit(new Rect(0, weaponHeight, wide ? 108f : content.width, 67f), unit);
+            DrawUnit(new Rect(0, weaponHeight, wide ? 108f : content.width, 67f),
+                unit, unit.side == driver.playerSide);
             float x = wide ? 114f : 0f;
             float y = weaponHeight + (wide ? 0f : 71f);
             void Row(string label, float value, string suffix)
@@ -192,7 +195,7 @@ namespace OCP
 
         static float Seconds(float speed, float rate) => rate > 0f ? speed / rate : 0f;
 
-        void DrawUnit(Rect rect, Unit unit)
+        void DrawUnit(Rect rect, Unit unit, bool friendly)
         {
             Fill(rect, new Color(0.12f, 0.20f, 0.26f));
             var name = unit.def != null ? unit.def.name : unit.gameObject.name;
@@ -205,11 +208,12 @@ namespace OCP
                 line.y += 15f;
                 DrawCritical(line, critical);
             }
-            var portrait = unit.def != null ? unit.def.billboard : null;
+            var symbol = StrategicSymbolIcons.ResolveUnitSymbol(unit.def);
             var portraitTop = critical == CriticalCondition.None ? 16f : 32f;
-            if (portrait != null && rect.height > portraitTop + 24f)
-                GUI.DrawTexture(new Rect(rect.x + 4f, rect.y + portraitTop, rect.width - 8f, rect.height - portraitTop - 22f),
-                    portrait, ScaleMode.ScaleToFit);
+            if (!string.IsNullOrEmpty(symbol) && rect.height > portraitTop + 24f)
+                StrategicSymbolIcons.Draw(new Rect(rect.x + 4f, rect.y + portraitTop, rect.width - 8f,
+                    rect.height - portraitTop - 22f), symbol, friendly,
+                    StrategicSymbolIcons.TeamTint(friendly));
             float health = snapshot.Health / 1000f;
             float maximumHealth = unit.CurrentMaxHealth;
             if (rect.height >= (critical == CriticalCondition.None ? 35f : 54f))

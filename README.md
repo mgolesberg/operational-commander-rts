@@ -32,6 +32,6 @@ Unity project layout lives under `Assets/_Project/`. Start with
 
 # AI statement
 Like almost all modern software, this code base is heavily developed by generative AI. Humans remain in charge of project design, prompting, validation, and verification.
-This game will not ship with any AI generated art assets. We may use AI generated placeholders in development. Let's be honest--this is just an experiment and is unlikely to go very far. It's not practical or quick to hire/license art for a game with no dev budget or intent of making money. But every AI created or modified art asset will be tagged and replaced by paid, human created art if this ever becomes more than an experiment.
-AI may be used to develop code which modifies animations or textures.
+This game will not ship with any AI generated images, videos, or textures. Most textures will be open source creative commons created by humans. It's not practical or quick to hire/license art for a game with no dev budget or intent of making money. But every AI created or modified art asset will be tagged, human created art if this ever becomes more than an experiment.
+Human directed AI may be used to create and rig models, generate simple animations, and assign human created textures to objects.
 We intend to use Machine Learning to deliver high quality computer opponents (the original AI) and check game balance, but I know you're worried about gen AI in art rather than a neural network learning to play.

@@ -153,6 +153,15 @@ namespace Sim.Core
         public IReadOnlyList<IndirectRoundView> IndirectLaunches => indirectWeapons?.Launches ?? Array.Empty<IndirectRoundView>();
         public IReadOnlyList<IndirectRoundView> IndirectImpacts => indirectWeapons?.Impacts ?? Array.Empty<IndirectRoundView>();
 
+        // Read the retained target without running acquisition from the render loop.
+        public bool TryReadIndirectAim(int id, int slot, out IndirectFireForecast forecast)
+        {
+            forecast = default;
+            return indirectWeapons != null && indirectWeapons.HasMount(id, slot) &&
+                gameplayOrders.TryReadPropelledAim(id, slot, out var point, out int target) &&
+                indirectWeapons.Forecast(id, slot, point, 0, target, out forecast);
+        }
+
         public bool TryForecastIndirectFire(int id, int slot, IndirectPointMm point, long heightMm,
             int target, out IndirectFireForecast forecast)
         {

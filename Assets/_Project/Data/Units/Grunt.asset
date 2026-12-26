@@ -109,8 +109,8 @@ MonoBehaviour:
   angularTurret: 0
   prototypeBarrelLengthM: 0
   prototypeVehicleTexture: {fileID: 2800000, guid: 0940c9d74b66639418e347916dd3e463, type: 3}
-  billboard: {fileID: 2800000, guid: fa83f362171729d469bd6b3c36a2b2dc, type: 3}
+  billboard: {fileID: 0}
   billboardRear: {fileID: 0}
-  billboardKneelFront: {fileID: 2800000, guid: d7188b6715394e44eaaa27860f1adc21, type: 3}
+  billboardKneelFront: {fileID: 0}
   billboardKneelRear: {fileID: 0}
   turretBillboard: {fileID: 0}
